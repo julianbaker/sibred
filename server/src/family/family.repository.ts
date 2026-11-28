@@ -906,10 +906,20 @@ export class FamilyRepository {
       .select((eb) =>
         eb
           .selectFrom('asset_face')
+          // only faces on photos the family can see, as the person's photos and covers are: not trashed, not
+          // Locked or hidden, and owned by a member (a trashed photo used to keep counting)
+          .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+          .innerJoin('family_member', (join) =>
+            join
+              .onRef('family_member.userId', '=', 'asset.ownerId')
+              .onRef('family_member.familyId', '=', 'family_person.familyId'),
+          )
           .select((eb) => eb.fn.countAll<number>().as('count'))
           .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
           .where('asset_face.deletedAt', 'is', null)
           .where('asset_face.isVisible', '=', true)
+          .where('asset.deletedAt', 'is', null)
+          .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
           .as('faceCount'),
       )
       // a pet when its faces were all found by pet recognition: one stray pet box assigned to a person

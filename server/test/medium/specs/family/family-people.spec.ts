@@ -482,6 +482,20 @@ describe(FamilyPeopleService.name, () => {
       expect(covers.every((cover) => cover.faceAssetId === sharedFace.id)).toBe(true);
     });
 
+    it('counts only the photos the family can see: not trashed or Locked ones', async () => {
+      const setupResult = setup();
+      const { ctx, sut } = setupResult;
+      const { admin, memberAuth, amyId } = await newFamily(setupResult);
+      const { asset: shared } = await ctx.newAsset({ ownerId: admin.id });
+      const { asset: trashed } = await ctx.newAsset({ ownerId: admin.id, deletedAt: new Date() });
+      const { asset: locked } = await ctx.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Locked });
+      for (const asset of [shared, trashed, locked]) {
+        await ctx.newAssetFace({ assetId: asset.id, personGroupId: amyId });
+      }
+      const amy = await sut.get(memberAuth, amyId);
+      expect(amy.faceCount).toBe(1);
+    });
+
     it('treats someone as a pet only when all their faces were found by pet recognition', async () => {
       const setupResult = setup();
       const { ctx, sut } = setupResult;

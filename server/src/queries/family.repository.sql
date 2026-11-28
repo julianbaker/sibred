@@ -546,10 +546,15 @@ select
       count(*) as "count"
     from
       "asset_face"
+      inner join "asset" on "asset"."id" = "asset_face"."assetId"
+      inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+      and "family_member"."familyId" = "family_person"."familyId"
     where
       "asset_face"."personGroupId" = "family_person"."personGroupId"
       and "asset_face"."deletedAt" is null
       and "asset_face"."isVisible" = $1
+      and "asset"."deletedAt" is null
+      and "asset"."visibility" in ('timeline', 'archive')
   ) as "faceCount",
   (
     exists (
