@@ -39,6 +39,14 @@ class FaceNamesState {
     }
   }
 
+  /** Something on the photo was just tapped: on a touch screen, count the few seconds from now. */
+  keep() {
+    if (this.shown && !canHover()) {
+      clearTimeout(this.#timer);
+      this.#startTimer();
+    }
+  }
+
   hide() {
     clearTimeout(this.#timer);
     this.shown = false;

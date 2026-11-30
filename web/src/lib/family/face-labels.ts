@@ -1,13 +1,12 @@
 // family fork: where the name labels go on a photo. A port of the mobile app's placement (FaceTagsView in
 // immich-app modules/sibred-photos/ios/PhotoViewerView.swift), so both draw the same thing:
 // a name goes under its face, else above it, each centred or lined up with either side of the face; it takes the
-// first place that touches no other name and covers no other face; a name with no place joins whoever is in the
-// way, and such a crowd gets one badge with a count instead of names.
+// first place that touches no other name and covers no other face. Where the two differ is a name with no place:
+// see placeLabels.
 
 export type LabelFace = { id: string; name: string; left: number; top: number; width: number; height: number };
 export type Rect = { left: number; top: number; width: number; height: number };
 export type PlacedLabel = { faceId: string; rect: Rect };
-export type Crowd = { faceIds: string[]; rect: Rect };
 
 // the mobile app's numbers
 const LABEL_GAP = 4;
@@ -22,8 +21,6 @@ const CHARACTER = 8.2;
 const PADDING = 20;
 /** The round "+" of a face nobody has named: a 16px symbol with 6px round it. */
 export const PLUS_SIZE = 28;
-/** A crowd's badge: a people symbol and a count. */
-const BADGE = { width: 52, height: LABEL_HEIGHT };
 
 /** About how wide a name's label is. */
 export const labelWidth = (name: string) =>
@@ -67,78 +64,37 @@ const place = (options: Rect[], taken: Rect[], covered: Rect[]) => {
   return best === -1 ? options.findIndex((rect) => clear(rect)) : best;
 };
 
+/**
+Places a name for every face that has room for one. A face whose name would touch another name gets none
+(`unplaced`): its box is still drawn, and pointing at or tapping it brings its name up, at `spotFor`.
+The web app does not gather such faces under a count as the mobile app does: that leans on zooming the photo
+in to read them, which the web viewer doesn't do the same way (owner 2026-11-30).
+*/
 export const placeLabels = (
   faces: LabelFace[],
   size: { width: number },
-): { labels: PlacedLabel[]; crowds: Crowd[] } => {
+): { labels: PlacedLabel[]; unplaced: string[] } => {
   // named people first, so they get the best spots; then left to right
   const order = [...faces].sort((a, b) =>
     !!a.name === !!b.name ? a.left + a.width / 2 - (b.left + b.width / 2) : a.name ? -1 : 1,
   );
-  const parent = new Map(faces.map((face) => [face.id, face.id]));
-  const root = (id: string): string => {
-    let current = id;
-    while (parent.get(current) !== current) {
-      current = parent.get(current)!;
-    }
-    return current;
-  };
-
-  // first pass: each name in the first free place; a name with none joins whoever is in the way
-  const first = new Map<string, Rect>();
-  for (const face of order) {
-    const options = candidates(face, labelSize(face.name), size);
-    const others = order.filter((other) => other.id !== face.id);
-    const spot = place(options, [...first.values()], others);
-    if (spot !== -1) {
-      first.set(face.id, options[spot]);
-      continue;
-    }
-    for (const [otherId, rect] of first) {
-      if (options.some((option) => intersects(withSpacing(rect), option))) {
-        parent.set(root(face.id), root(otherId));
-        break;
-      }
-    }
-  }
-
-  const groups = new Map<string, LabelFace[]>();
-  for (const face of faces) {
-    const key = root(face.id);
-    groups.set(key, [...(groups.get(key) ?? []), face]);
-  }
-
-  // second pass, now the crowds are known: the names on their own, then a badge per crowd
   const taken: Rect[] = [];
   const labels: PlacedLabel[] = [];
+  const unplaced: string[] = [];
   for (const face of order) {
-    if (groups.get(root(face.id))?.length !== 1) {
-      continue;
-    }
     const options = candidates(face, labelSize(face.name), size);
     const others = order.filter((other) => other.id !== face.id);
-    const spot = Math.max(place(options, taken, others), 0);
+    const spot = place(options, taken, others);
+    if (spot === -1) {
+      unplaced.push(face.id);
+      continue;
+    }
     labels.push({ faceId: face.id, rect: options[spot] });
     taken.push(options[spot]);
   }
-
-  const crowds: Crowd[] = [];
-  for (const members of groups.values()) {
-    if (members.length < 2) {
-      continue;
-    }
-    const left = Math.min(...members.map((face) => face.left));
-    const top = Math.min(...members.map((face) => face.top));
-    const union: Rect = {
-      left,
-      top,
-      width: Math.max(...members.map((face) => face.left + face.width)) - left,
-      height: Math.max(...members.map((face) => face.top + face.height)) - top,
-    };
-    const options = candidates(union, BADGE, size);
-    const rect = options[Math.max(place(options, taken, []), 0)];
-    taken.push(rect);
-    crowds.push({ faceIds: [...members].sort((a, b) => a.left - b.left).map((face) => face.id), rect });
-  }
-  return { labels, crowds };
+  return { labels, unplaced };
 };
+
+/** Where a face's name goes when it is brought up on its own: centred under the face. */
+export const spotFor = (face: LabelFace, size: { width: number }): Rect =>
+  candidates(face, labelSize(face.name), size)[0];

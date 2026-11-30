@@ -4,10 +4,9 @@
   // as it is. Click or tap a name for what can
   // be done with that face (FamilyFaceModal: on the mobile app the same choices are the name's touch-and-hold
   // menu, which a web page doesn't have). Viewers see names only.
-  import FamilyCrowdModal from '#lib/family/FamilyCrowdModal.svelte';
   import FamilyFaceModal from '#lib/family/FamilyFaceModal.svelte';
   import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
-  import { placeLabels } from '#lib/family/face-labels.ts';
+  import { placeLabels, spotFor } from '#lib/family/face-labels.ts';
   import { faceNamesState } from '#lib/family/face-names-state.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -16,7 +15,7 @@
   import { getBoundingBox, zoomImageToBase64 } from '#lib/utils/people-utils.ts';
   import type { AssetFaceResponseDto, AssetResponseDto } from '@immich/sdk';
   import { Icon, modalManager } from '@immich/ui';
-  import { mdiAccountMultiple, mdiPlus } from '@mdi/js';
+  import { mdiPlus } from '@mdi/js';
 
   type Props = { asset: AssetResponseDto; overlaySize: Size };
   let { asset, overlaySize }: Props = $props();
@@ -53,22 +52,19 @@
   const picture = (face: AssetFaceResponseDto) =>
     zoomImageToBase64(face, asset.id, asset.type, assetViewerManager.imgRef).catch(() => null);
 
-  const openCrowd = async (faceIds: string[]) => {
-    const members = await Promise.all(
-      faceIds.flatMap((id) => {
-        const label = byFaceId.get(id);
-        return label ? [picture(label.face).then((image) => ({ faceId: id, name: label.name, picture: image }))] : [];
-      }),
-    );
-    faceNamesState.hold(true);
-    const chosen = await modalManager.show(FamilyCrowdModal, { members, canName: familyState.canContribute });
-    const label = chosen ? byFaceId.get(chosen) : undefined;
-    if (label) {
-      await open(label);
-    } else {
-      faceNamesState.hold(false);
-    }
+  // a face whose name had no room: pointing at it, or tapping it, brings that one name up over the others
+  let revealed = $state<string | null>(null);
+  // the mouse crosses a small gap between a box and its name: don't take the name away in between
+  let leaving: ReturnType<typeof setTimeout> | undefined;
+  const pointAt = (faceId: string) => {
+    clearTimeout(leaving);
+    revealed = faceId;
   };
+  const pointAway = () => {
+    clearTimeout(leaving);
+    leaving = setTimeout(() => (revealed = null), 200);
+  };
+  const unplaced = $derived(new Set(placement.unplaced));
 
   const open = async (label: { face: AssetFaceResponseDto; name: string; personId: string | null }) => {
     faceNamesState.hold(true);
@@ -93,53 +89,68 @@
 </script>
 
 <!-- Drawn as the mobile app draws them (FaceTagsView in immich-app): a white box round each face, 2 thick, with
-     rounded corners and a soft dark shadow, not touchable; the name in a small glass capsule just under it; a
-     small round plus for someone nobody has named; one badge with a count for faces too close for names. -->
+     rounded corners and a soft dark shadow; the name in a small glass capsule just under it; a small round plus
+     for someone nobody has named. A face whose name had no room keeps its box, and pointing at or tapping the box
+     brings its name up. -->
+{#snippet name(
+  label: (typeof labels)[number],
+  rect: { left: number; top: number; width: number; height: number },
+  front: boolean,
+)}
+  <button
+    type="button"
+    class="{GLASS} {front ? 'z-10 bg-white/90' : ''} {label.name
+      ? 'truncate px-2.5 text-[15px]/5 font-semibold'
+      : 'flex items-center justify-center'}"
+    style="left: {rect.left}px; top: {rect.top}px; height: {rect.height}px; {label.name
+      ? `max-width: ${rect.width + 12}px`
+      : `width: ${rect.width}px`};"
+    aria-label={label.name || 'Unnamed person, Add Name'}
+    onpointerenter={() => front && pointAt(label.face.id)}
+    onpointerleave={(event) => front && event.pointerType === 'mouse' && pointAway()}
+    onclick={(event) => {
+      event.stopPropagation();
+      void open(label);
+    }}
+  >
+    {#if label.name}
+      {label.name}
+    {:else}
+      <Icon icon={mdiPlus} size="16" aria-hidden />
+    {/if}
+  </button>
+{/snippet}
+
 {#each labels as label (label.face.id)}
+  {const waiting = $derived(unplaced.has(label.face.id))}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div
-    class="pointer-events-none absolute rounded-[10px] border-2 border-white shadow-[0_0_3px_rgba(0,0,0,0.35)]"
+    class="absolute rounded-[10px] border-2 border-white shadow-[0_0_3px_rgba(0,0,0,0.35)] {waiting
+      ? 'pointer-events-auto'
+      : 'pointer-events-none'}"
     style="left: {label.box.left}px; top: {label.box.top}px; width: {label.box.width}px; height: {label.box.height}px;"
+    onpointerenter={(event) => event.pointerType === 'mouse' && pointAt(label.face.id)}
+    onpointerleave={(event) => event.pointerType === 'mouse' && pointAway()}
+    onclick={(event) => {
+      event.stopPropagation();
+      clearTimeout(leaving);
+      revealed = revealed === label.face.id ? null : label.face.id;
+      // on a touch screen the names are on a timer: a tap on a face starts it again
+      faceNamesState.keep();
+    }}
   ></div>
 {/each}
 
 {#each placement.labels as placed (placed.faceId)}
   {const label = $derived(byFaceId.get(placed.faceId))}
   {#if label}
-    <button
-      type="button"
-      class="{GLASS} {label.name ? 'truncate px-2.5 text-[15px]/5 font-semibold' : 'flex items-center justify-center'}"
-      style="left: {placed.rect.left}px; top: {placed.rect.top}px; height: {placed.rect.height}px; {label.name
-        ? `max-width: ${placed.rect.width + 12}px`
-        : `width: ${placed.rect.width}px`};"
-      aria-label={label.name || 'Unnamed person, Add Name'}
-      onclick={(event) => {
-        event.stopPropagation();
-        void open(label);
-      }}
-    >
-      {#if label.name}
-        {label.name}
-      {:else}
-        <Icon icon={mdiPlus} size="16" aria-hidden />
-      {/if}
-    </button>
+    {@render name(label, placed.rect, false)}
   {/if}
 {/each}
 
-{#each placement.crowds as crowd (crowd.faceIds.join(','))}
-  <button
-    type="button"
-    class="{GLASS} flex items-center justify-center gap-1 px-2.5 text-[15px]/5 font-semibold"
-    style="left: {crowd.rect.left}px; top: {crowd.rect.top}px; height: {crowd.rect.height}px;"
-    aria-label="{crowd.faceIds.length} people: {crowd.faceIds
-      .map((id) => byFaceId.get(id)?.name || 'Unnamed')
-      .join(', ')}"
-    onclick={(event) => {
-      event.stopPropagation();
-      void openCrowd(crowd.faceIds);
-    }}
-  >
-    <Icon icon={mdiAccountMultiple} size="16" aria-hidden />
-    {crowd.faceIds.length}
-  </button>
-{/each}
+{#if revealed && unplaced.has(revealed)}
+  {const label = $derived(byFaceId.get(revealed))}
+  {#if label}
+    {@render name(label, spotFor({ ...label.box, id: label.face.id, name: label.name }, overlaySize), true)}
+  {/if}
+{/if}

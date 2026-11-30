@@ -1,12 +1,12 @@
-import { LABEL_HEIGHT, PLUS_SIZE, labelWidth, placeLabels, type LabelFace } from '#lib/family/face-labels.ts';
+import { LABEL_HEIGHT, PLUS_SIZE, labelWidth, placeLabels, spotFor, type LabelFace } from '#lib/family/face-labels.ts';
 
 const face = (id: string, left: number, top: number): LabelFace => ({ id, name: id, left, top, width: 60, height: 60 });
 const image = { width: 800 };
 
 describe("face labels (the mobile app's placement)", () => {
   it('puts a name centred under its face, 4 below it', () => {
-    const { labels, crowds } = placeLabels([face('Ann', 100, 100)], image);
-    expect(crowds).toEqual([]);
+    const { labels, unplaced } = placeLabels([face('Ann', 100, 100)], image);
+    expect(unplaced).toEqual([]);
     const { rect } = labels[0];
     expect(rect.top).toBe(164);
     expect(rect.left + rect.width / 2).toBeCloseTo(130, 0);
@@ -20,8 +20,8 @@ describe("face labels (the mobile app's placement)", () => {
 
   it('lines a name up with the side of its face before going above, when the centre is taken', () => {
     // two faces side by side: the names can't both sit centred below
-    const { labels, crowds } = placeLabels([face('Margaret', 100, 200), face('Benedict', 170, 200)], image);
-    expect(crowds).toEqual([]);
+    const { labels, unplaced } = placeLabels([face('Margaret', 100, 200), face('Benedict', 170, 200)], image);
+    expect(unplaced).toEqual([]);
     const second = labels.find((label) => label.faceId === 'Margaret')!;
     const firstPlaced = labels.find((label) => label.faceId === 'Benedict')!;
     // neither covers the other's face, and they don't touch
@@ -44,7 +44,7 @@ describe("face labels (the mobile app's placement)", () => {
     }
   });
 
-  it('gathers faces with no room for separate names into one crowd with a badge, left to right', () => {
+  it('leaves a face without a name when there is no room, and says where its name goes when asked for', () => {
     const faces = [
       face('Cy', 120, 200),
       face('Al', 100, 200),
@@ -54,12 +54,24 @@ describe("face labels (the mobile app's placement)", () => {
       face('Flo', 125, 195),
       face('Gil', 115, 200),
     ];
-    const { labels, crowds } = placeLabels(faces, image);
-    expect(crowds).toHaveLength(1);
-    expect(crowds[0].faceIds.length + labels.length).toBe(faces.length);
-    expect(crowds[0].faceIds.length).toBeGreaterThanOrEqual(2);
-    const lefts = crowds[0].faceIds.map((id) => faces.find((f) => f.id === id)!.left);
-    expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+    const { labels, unplaced } = placeLabels(faces, image);
+    expect(unplaced.length).toBeGreaterThanOrEqual(1);
+    expect(labels.length + unplaced.length).toBe(faces.length);
+    // no two placed names touch
+    for (const [index, a] of labels.entries()) {
+      for (const b of labels.slice(index + 1)) {
+        const apart =
+          a.rect.left >= b.rect.left + b.rect.width ||
+          b.rect.left >= a.rect.left + a.rect.width ||
+          a.rect.top >= b.rect.top + b.rect.height ||
+          b.rect.top >= a.rect.top + a.rect.height;
+        expect(apart).toBe(true);
+      }
+    }
+    const hidden = faces.find((f) => f.id === unplaced[0])!;
+    const spot = spotFor(hidden, image);
+    expect(spot.top).toBe(hidden.top + hidden.height + 4);
+    expect(spot.left + spot.width / 2).toBeCloseTo(hidden.left + hidden.width / 2, 0);
   });
 
   it('sizes an unnamed face as a small round plus and caps a long name at 200', () => {
