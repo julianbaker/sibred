@@ -20,6 +20,8 @@
   import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { PersonPageViewMode, QueryParameter, SessionStorageKey } from '#lib/constants.ts';
+  import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
@@ -367,7 +369,21 @@
       onSelect={handleSelectFeaturePhoto}
       onEscape={handleEscape}
     >
-      {#if viewMode === PersonPageViewMode.VIEW_ASSETS}
+      {#if viewMode === PersonPageViewMode.VIEW_ASSETS && familyState.inFamily}
+        <!-- family fork: in a family this page is the person's photos and nothing else. Who they are, and
+             everything that can be done to them, is on their family page (one page per person) -->
+        <div class="p-4 pt-12 sm:px-6">
+          <a href={Route.familyPerson({ id: person.id })} class="flex w-fit items-center gap-4">
+            <FamilyFace id={person.id} name={person.name} hasPhotos={true} class="size-13.5" textClass="text-xl" />
+            <span class="flex flex-col">
+              <span class="font-medium text-primary">Photos of {person.name || 'this person'}</span>
+              <span class="text-sm text-gray-500 dark:text-gray-400">
+                {numberOfAssets === 1 ? '1 photo' : `${numberOfAssets.toLocaleString()} photos`}
+              </span>
+            </span>
+          </a>
+        </div>
+      {:else if viewMode === PersonPageViewMode.VIEW_ASSETS}
         <!-- Person information block -->
         <div
           class="relative w-fit p-4 pt-12 sm:px-6"
@@ -524,13 +540,20 @@
     </AssetSelectControlBar>
   {:else}
     {#if viewMode === PersonPageViewMode.VIEW_ASSETS}
-      <ControlAppBar backIcon={mdiArrowLeft} onClose={() => goto(previousRoute)}>
+      <!-- family fork: Back goes to their family page; Immich's person tools (rename, merge, hide, featured
+           photo) are not offered, since the family page has the family's own -->
+      <ControlAppBar
+        backIcon={mdiArrowLeft}
+        onClose={() => goto(familyState.inFamily ? Route.familyPerson({ id: person.id }) : previousRoute)}
+      >
         {#snippet trailing()}
-          <ActionButton action={Access} />
-          <ContextMenuButton
-            items={[SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge, Favorite, Unfavorite]}
-            aria-label={$t('open')}
-          />
+          {#if !familyState.inFamily}
+            <ActionButton action={Access} />
+            <ContextMenuButton
+              items={[SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge, Favorite, Unfavorite]}
+              aria-label={$t('open')}
+            />
+          {/if}
         {/snippet}
       </ControlAppBar>
     {/if}

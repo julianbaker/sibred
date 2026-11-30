@@ -226,67 +226,45 @@
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <div class="mx-auto flex max-w-3xl flex-col gap-10 pb-16">
+  <div class="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16">
     {#if !family}
       <Alert color="secondary" title="You're not in a family library yet." />
     {:else}
+      <!-- who is in the family: first, for everyone. Each person is a row; an admin's controls sit under the name
+           on a phone and beside it on a computer -->
       <section>
-        <Heading size="small" class="mb-2">The iPhone app</Heading>
-        <Text size="small" color="muted" class="mb-4">
-          Sign the app in to this library without typing the server address or your password.
-        </Text>
-        {#if showOpenInApp}
-          <OpenInAppPanel />
-        {:else}
-          <Button shape="round" onclick={() => (showOpenInApp = true)}>Open in the App</Button>
-        {/if}
-      </section>
-
-      {#if isAdmin}
-        <section>
-          <Heading size="small" class="mb-4">Name and website</Heading>
-          <form onsubmit={saveBrand} class="flex flex-col gap-4">
-            <Field label="Family name" description="Shown on invite links and the join page.">
-              <Input bind:value={familyName} />
-            </Field>
-            <Field
-              label="Wordmark"
-              description={`Shown in place of a logo across the website, including the sign-in page. Leave empty for "${DEFAULT_WORDMARK}".`}
+        <Heading size="small" class="mb-3">Members</Heading>
+        <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
+          {#each family.members as member, index (member.userId)}
+            <li
+              class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 {index > 0
+                ? 'border-t border-gray-200 dark:border-gray-700'
+                : ''}"
             >
-              <Input bind:value={wordmark} placeholder={DEFAULT_WORDMARK} maxlength={40} />
-            </Field>
-            <div><Button type="submit" shape="round" loading={savingBrand}>Save</Button></div>
-          </form>
-        </section>
-      {/if}
-
-      <section>
-        <Heading size="small" class="mb-4">Members</Heading>
-        <ul class="flex flex-col gap-2">
-          {#each family.members as member (member.userId)}
-            <li class="flex flex-wrap items-center gap-3 rounded-lg border p-3 dark:border-gray-700">
               <div class="min-w-0 flex-1">
-                <Text fontWeight="semi-bold">{member.name}</Text>
-                <Text size="small" color="muted">{member.email}</Text>
+                <Text class="truncate">{member.name}{member.userId === authManager.user.id ? ' (you)' : ''}</Text>
+                <Text size="small" color="muted" class="truncate">{member.email}</Text>
               </div>
               {#if isAdmin && member.userId !== authManager.user.id}
-                <div class="w-40">
-                  <Select
-                    value={member.role}
-                    options={roleOptions.map(({ value }) => ({ value, label: roleLabel[value] }))}
-                    onChange={(value) => onRoleChange(member.userId, value as FamilyRole)}
-                  />
+                <div class="flex items-center gap-2">
+                  <div class="w-40">
+                    <Select
+                      value={member.role}
+                      options={roleOptions.map(({ value }) => ({ value, label: roleLabel[value] }))}
+                      onChange={(value) => onRoleChange(member.userId, value as FamilyRole)}
+                    />
+                  </div>
+                  <Button
+                    size="small"
+                    color="danger"
+                    variant="ghost"
+                    onclick={() => onRemove(member.userId, member.name)}
+                  >
+                    Remove
+                  </Button>
                 </div>
-                <Button
-                  size="small"
-                  color="danger"
-                  variant="ghost"
-                  onclick={() => onRemove(member.userId, member.name)}
-                >
-                  Remove
-                </Button>
               {:else}
-                <Badge>{roleLabel[member.role]}</Badge>
+                <Text size="small" color="muted">{roleLabel[member.role]}</Text>
               {/if}
             </li>
           {/each}
@@ -345,43 +323,6 @@
                 </Button>
               </div>
             </div>
-          {/if}
-        </section>
-
-        <section>
-          <Heading size="small" class="mb-4">Invite links</Heading>
-          {#if invites.length === 0}
-            <Text color="muted">No links yet.</Text>
-          {:else}
-            <ul class="flex flex-col gap-2">
-              {#each invites as invite (invite.id)}
-                <li class="flex flex-wrap items-center gap-3 rounded-lg border p-3 dark:border-gray-700">
-                  <div class="min-w-0 flex-1">
-                    <Text fontWeight="semi-bold">{invite.label || roleLabel[invite.role] + ' link'}</Text>
-                    {#if invite.personName}
-                      <Text size="small" color="muted">Will be linked to {invite.personName} in the family</Text>
-                    {/if}
-                    <Text size="small" color="muted">
-                      {roleLabel[invite.role]} · used {invite.uses}{invite.maxUses === null
-                        ? ''
-                        : ` of ${invite.maxUses}`}
-                      · expires {formatDate(invite.expiresAt)}
-                    </Text>
-                    {#if invite.usedBy.length > 0}
-                      <Text size="small" color="muted">Joined: {invite.usedBy.map(({ name }) => name).join(', ')}</Text>
-                    {/if}
-                  </div>
-                  <Badge color={invite.status === FamilyInviteStatus.Active ? 'success' : 'secondary'}>
-                    {statusLabel[invite.status]}
-                  </Badge>
-                  {#if invite.status === FamilyInviteStatus.Active}
-                    <Button size="small" color="danger" variant="ghost" onclick={() => onRevoke(invite)}
-                      >Turn off</Button
-                    >
-                  {/if}
-                </li>
-              {/each}
-            </ul>
           {/if}
         </section>
       {/if}
@@ -455,6 +396,79 @@
           </ul>
         </section>
       {/if}
+
+      {#if isAdmin}
+        <details class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
+          <summary class="cursor-pointer">Invite links ({invites.length})</summary>
+          <div class="mt-3">
+            {#if invites.length === 0}
+              <Text color="muted">No links yet.</Text>
+            {:else}
+              <ul class="flex flex-col gap-2">
+                {#each invites as invite (invite.id)}
+                  <li class="flex flex-wrap items-center gap-3 rounded-lg border p-3 dark:border-gray-700">
+                    <div class="min-w-0 flex-1">
+                      <Text fontWeight="semi-bold">{invite.label || roleLabel[invite.role] + ' link'}</Text>
+                      {#if invite.personName}
+                        <Text size="small" color="muted">Will be linked to {invite.personName} in the family</Text>
+                      {/if}
+                      <Text size="small" color="muted">
+                        {roleLabel[invite.role]} · used {invite.uses}{invite.maxUses === null
+                          ? ''
+                          : ` of ${invite.maxUses}`}
+                        · expires {formatDate(invite.expiresAt)}
+                      </Text>
+                      {#if invite.usedBy.length > 0}
+                        <Text size="small" color="muted"
+                          >Joined: {invite.usedBy.map(({ name }) => name).join(', ')}</Text
+                        >
+                      {/if}
+                    </div>
+                    <Badge color={invite.status === FamilyInviteStatus.Active ? 'success' : 'secondary'}>
+                      {statusLabel[invite.status]}
+                    </Badge>
+                    {#if invite.status === FamilyInviteStatus.Active}
+                      <Button size="small" color="danger" variant="ghost" onclick={() => onRevoke(invite)}
+                        >Turn off</Button
+                      >
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        </details>
+      {/if}
+
+      {#if isAdmin}
+        <details class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
+          <summary class="cursor-pointer">The family's name</summary>
+          <form onsubmit={saveBrand} class="mt-3 flex flex-col gap-4">
+            <Field label="Family name" description="Shown on invite links and the join page.">
+              <Input bind:value={familyName} />
+            </Field>
+            <Field
+              label="Name at the top of the web app"
+              description={`Shown in the top corner of every page and on the sign-in page. Leave empty for "${DEFAULT_WORDMARK}".`}
+            >
+              <Input bind:value={wordmark} placeholder={DEFAULT_WORDMARK} maxlength={40} />
+            </Field>
+            <div><Button type="submit" shape="round" loading={savingBrand}>Save</Button></div>
+          </form>
+        </details>
+      {/if}
+
+      <section>
+        <Heading size="small" class="mb-2">The iPhone app</Heading>
+        <Text size="small" color="muted" class="mb-4">
+          Sign the app in to this library without typing the server address or your password.
+        </Text>
+        {#if showOpenInApp}
+          <OpenInAppPanel />
+        {:else}
+          <Button shape="round" onclick={() => (showOpenInApp = true)}>Open in the App</Button>
+        {/if}
+      </section>
     {/if}
   </div>
 </UserPageLayout>
