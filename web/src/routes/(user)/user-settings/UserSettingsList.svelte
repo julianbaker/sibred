@@ -167,15 +167,18 @@
   <ChangePasswordSettings />
 </SettingAccordion>
 
-<SettingAccordion
-  icon={mdiLockSmart}
-  key="user-pin-code-settings"
-  title="Locked Folder PIN"
-  subtitle="The code that opens your Locked Folder. It is not used to sign in."
-  autoScrollTo={true}
->
-  <ChangePinCodeSettings />
-</SettingAccordion>
+<!-- family fork: the PIN only opens the Locked Folder, which a family doesn't have (owner 2026-11-30) -->
+{#if !familyState.inFamily}
+  <SettingAccordion
+    icon={mdiLockSmart}
+    key="user-pin-code-settings"
+    title={$t('user_pin_code_settings')}
+    subtitle={$t('user_pin_code_settings_description')}
+    autoScrollTo={true}
+  >
+    <ChangePinCodeSettings />
+  </SettingAccordion>
+{/if}
 
 <!-- family fork: buying Immich belongs to Immich's own app -->
 {#if !familyState.inFamily}

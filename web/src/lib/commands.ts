@@ -1,3 +1,4 @@
+import { familyState } from '#lib/family/family-state.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { readPreloadedQuery } from '#lib/queries/client.ts';
 import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
@@ -168,7 +169,8 @@ export const getPagesProvider = ($t: MessageFormatter) => {
       title: $t('locked_folder'),
       icon: mdiLockOutline,
       onAction: () => goto(Route.locked()),
-      $if: () => authManager.authenticated,
+      // family fork: no Locked Folder in a family (owner 2026-11-30)
+      $if: () => authManager.authenticated && !familyState.inFamily,
     },
     {
       title: $t('trash'),

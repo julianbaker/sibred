@@ -1,6 +1,7 @@
 <script lang="ts">
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import { AssetAction } from '#lib/constants.ts';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { AssetVisibility, updateAssets } from '@immich/sdk';
@@ -54,8 +55,11 @@
   };
 </script>
 
-<MenuOption
-  onClick={() => toggleLockedVisibility()}
-  text={isLocked ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
-  icon={isLocked ? mdiLockOpenVariantOutline : mdiLockOutline}
-/>
+<!-- family fork: no Locked Folder in a family (owner 2026-11-30) -->
+{#if !familyState.inFamily}
+  <MenuOption
+    onClick={() => toggleLockedVisibility()}
+    text={isLocked ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
+    icon={isLocked ? mdiLockOpenVariantOutline : mdiLockOutline}
+  />
+{/if}

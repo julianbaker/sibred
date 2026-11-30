@@ -1,5 +1,6 @@
 <script lang="ts">
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { OnSetVisibility } from '#lib/utils/actions.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
@@ -50,21 +51,24 @@
   };
 </script>
 
-{#if menuItem}
-  <MenuOption
-    onClick={setLockedVisibility}
-    text={unlock ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
-    icon={unlock ? mdiLockOpenVariantOutline : mdiLockOutline}
-  />
-{:else}
-  <Button
-    leadingIcon={unlock ? mdiLockOpenVariantOutline : mdiLockOutline}
-    disabled={loading}
-    size="medium"
-    color="secondary"
-    variant="ghost"
-    onclick={setLockedVisibility}
-  >
-    {unlock ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
-  </Button>
+<!-- family fork: no Locked Folder in a family (owner 2026-11-30) -->
+{#if !familyState.inFamily}
+  {#if menuItem}
+    <MenuOption
+      onClick={setLockedVisibility}
+      text={unlock ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
+      icon={unlock ? mdiLockOpenVariantOutline : mdiLockOutline}
+    />
+  {:else}
+    <Button
+      leadingIcon={unlock ? mdiLockOpenVariantOutline : mdiLockOutline}
+      disabled={loading}
+      size="medium"
+      color="secondary"
+      variant="ghost"
+      onclick={setLockedVisibility}
+    >
+      {unlock ? $t('move_off_locked_folder') : $t('move_to_locked_folder')}
+    </Button>
+  {/if}
 {/if}
