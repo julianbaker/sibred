@@ -1,7 +1,7 @@
 import { LABEL_HEIGHT, PLUS_SIZE, labelWidth, placeLabels, spotFor, type LabelFace } from '#lib/family/face-labels.ts';
 
 const face = (id: string, left: number, top: number): LabelFace => ({ id, name: id, left, top, width: 60, height: 60 });
-const image = { width: 800 };
+const image = { width: 800, height: 600 };
 
 describe("face labels (the mobile app's placement)", () => {
   it('puts a name centred under its face, 4 below it', () => {
@@ -72,6 +72,47 @@ describe("face labels (the mobile app's placement)", () => {
     const spot = spotFor(hidden, image);
     expect(spot.top).toBe(hidden.top + hidden.height + 4);
     expect(spot.left + spot.width / 2).toBeCloseTo(hidden.left + hidden.width / 2, 0);
+  });
+
+  it('keeps every name inside the picture: above a face at the bottom, below one at the top', () => {
+    const { labels, unplaced } = placeLabels([face('Low', 300, 540), face('High', 500, 0)], image);
+    expect(unplaced).toEqual([]);
+    for (const { rect } of labels) {
+      expect(rect.top).toBeGreaterThanOrEqual(0);
+      expect(rect.top + rect.height).toBeLessThanOrEqual(image.height);
+    }
+    expect(labels.find((label) => label.faceId === 'Low')!.rect.top).toBeLessThan(540);
+    expect(labels.find((label) => label.faceId === 'High')!.rect.top).toBeGreaterThan(60);
+  });
+
+  it('names both a face and a big box that overlaps it and fills the picture (a person holding a dog)', () => {
+    // the owner's photo, 2026-11-30: a face at the top edge, a dog's box from under it to the bottom edge
+    const person: LabelFace = { id: 'Julian', name: 'Julian', left: 340, top: 10, width: 140, height: 190 };
+    const dog: LabelFace = { id: 'Bindi', name: 'Bindi', left: 200, top: 180, width: 470, height: 415 };
+    const { labels, unplaced } = placeLabels([person, dog], image);
+    expect(unplaced).toEqual([]);
+    expect(labels).toHaveLength(2);
+    for (const { rect } of labels) {
+      expect(rect.top).toBeGreaterThanOrEqual(0);
+      expect(rect.top + rect.height).toBeLessThanOrEqual(image.height);
+    }
+    // the person's name goes under the face (over the dog's box, which is fine), never on the face itself
+    const julian = labels.find((label) => label.faceId === 'Julian')!.rect;
+    expect(julian.top).toBe(person.top + person.height + 4);
+    // the dog's name keeps off the person's face
+    const bindi = labels.find((label) => label.faceId === 'Bindi')!.rect;
+    const onTheFace =
+      bindi.left < person.left + person.width &&
+      person.left < bindi.left + bindi.width &&
+      bindi.top < person.top + person.height &&
+      person.top < bindi.top + bindi.height;
+    expect(onTheFace).toBe(false);
+  });
+
+  it('puts a name inside a box that fills the picture, along its bottom edge', () => {
+    const whole: LabelFace = { id: 'Rex', name: 'Rex', left: 10, top: 10, width: 780, height: 585 };
+    const { labels } = placeLabels([whole], image);
+    expect(labels[0].rect.top).toBe(10 + 585 - 4 - LABEL_HEIGHT);
   });
 
   it('sizes an unnamed face as a small round plus and caps a long name at 200', () => {

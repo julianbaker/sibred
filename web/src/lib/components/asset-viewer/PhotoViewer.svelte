@@ -282,35 +282,38 @@
           <rect width="100%" height="100%" fill="rgba(0,0,0,0.4)" mask="url(#face-dim-mask)" />
         </svg>
       </div>
-      {#each boundingBoxes as boundingbox (boundingbox.id)}
-        {const isActive = $derived(assetViewerManager.highlightedFaces.some((f) => f.id === boundingbox.id))}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="pointer-events-auto absolute rounded-lg {isActive && 'border-3 border-solid border-white'}"
-          style="top: {boundingbox.top}px; left: {boundingbox.left}px; height: {boundingbox.height}px; width: {boundingbox.width}px;"
-          onpointerenter={() => assetViewerManager.setHighlightedFaces([boundingbox.face])}
-          onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
-        >
-          {#if isActive && boundingbox.name}
-            {const labelAbove = $derived(
-              boundingbox.top + boundingbox.height + faceLabelOffset > overlaySize.height &&
-                boundingbox.top >= faceLabelOffset,
-            )}
-            <div
-              aria-hidden="true"
-              class="absolute rounded-sm bg-white/90 px-2 py-1 text-sm font-medium whitespace-nowrap text-black shadow-lg"
-              bind:clientWidth={boundingbox.labelWidth}
-              style="{labelAbove ? 'bottom' : 'top'}: {boundingbox.height + 4}px; {assetViewerManager.imgRef
-                ? boundingbox.left >= boundingbox.labelWidth - boundingbox.width
-                  ? `right: ${Math.max(boundingbox.left + boundingbox.width - assetViewerManager.imgRef.clientWidth, 0)}px;`
-                  : `left: ${-boundingbox.left}px;`
-                : ''}"
-            >
-              {boundingbox.name}
-            </div>
-          {/if}
-        </div>
-      {/each}
+      <!-- family fork: Immich's own boxes and name tags (shown on hover or press) give way to the family's -->
+      {#if !familyState.inFamily}
+        {#each boundingBoxes as boundingbox (boundingbox.id)}
+          {const isActive = $derived(assetViewerManager.highlightedFaces.some((f) => f.id === boundingbox.id))}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="pointer-events-auto absolute rounded-lg {isActive && 'border-3 border-solid border-white'}"
+            style="top: {boundingbox.top}px; left: {boundingbox.left}px; height: {boundingbox.height}px; width: {boundingbox.width}px;"
+            onpointerenter={() => assetViewerManager.setHighlightedFaces([boundingbox.face])}
+            onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
+          >
+            {#if isActive && boundingbox.name}
+              {const labelAbove = $derived(
+                boundingbox.top + boundingbox.height + faceLabelOffset > overlaySize.height &&
+                  boundingbox.top >= faceLabelOffset,
+              )}
+              <div
+                aria-hidden="true"
+                class="absolute rounded-sm bg-white/90 px-2 py-1 text-sm font-medium whitespace-nowrap text-black shadow-lg"
+                bind:clientWidth={boundingbox.labelWidth}
+                style="{labelAbove ? 'bottom' : 'top'}: {boundingbox.height + 4}px; {assetViewerManager.imgRef
+                  ? boundingbox.left >= boundingbox.labelWidth - boundingbox.width
+                    ? `right: ${Math.max(boundingbox.left + boundingbox.width - assetViewerManager.imgRef.clientWidth, 0)}px;`
+                    : `left: ${-boundingbox.left}px;`
+                  : ''}"
+              >
+                {boundingbox.name}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      {/if}
 
       <!-- family fork: a box and a name on every face while the mouse is over the photo, or for a few seconds after a
            tap on a touch screen (face-names-state.svelte.ts); to open, name or correct (owner 2026-11-30) -->

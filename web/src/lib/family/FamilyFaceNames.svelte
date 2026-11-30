@@ -38,7 +38,7 @@
 
   // the mobile app's glass capsule, as near as a web page gets: see-through, blurring the photo behind it
   const GLASS =
-    'pointer-events-auto absolute rounded-full bg-white/65 text-black shadow-[0_1px_4px_rgba(0,0,0,0.25)] backdrop-blur-md transition-colors hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-white';
+    'pointer-events-auto absolute rounded-full bg-white/65 text-black shadow-[0_1px_4px_rgba(0,0,0,0.25)] backdrop-blur-md transition-colors select-none [-webkit-touch-callout:none] hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-white';
 
   const byFaceId = $derived(new Map(labels.map((label) => [label.face.id, label])));
   // where each name goes, and which faces are too close for separate names (src/lib/family/face-labels.ts)
