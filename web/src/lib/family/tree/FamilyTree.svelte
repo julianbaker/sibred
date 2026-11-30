@@ -13,7 +13,16 @@
     type FamilyRelationResponseDto,
   } from '@immich/sdk';
   import { Button, Icon, IconButton, Text } from '@immich/ui';
-  import { mdiAccountCircleOutline, mdiClose, mdiFitToScreenOutline, mdiMagnify, mdiMinus, mdiPlus } from '@mdi/js';
+  import {
+    mdiAccountCircleOutline,
+    mdiChevronDown,
+    mdiChevronUp,
+    mdiClose,
+    mdiFitToScreenOutline,
+    mdiMagnify,
+    mdiMinus,
+    mdiPlus,
+  } from '@mdi/js';
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import PersonPicker from './PersonPicker.svelte';
@@ -102,6 +111,8 @@
 
   // ---- choosing someone: re-centre on them (the tiles slide), update the address quietly
   let panelOpen = $state(true);
+  /** On a phone the panel is one row (who is selected) until opened; on a computer it is always whole. */
+  let panelExpanded = $state(false);
   let adding = $state<{ kind: RelativeKind; forId: string } | null>(null);
   let searching = $state(false);
   let saving = $state(false);
@@ -564,7 +575,7 @@
   <!-- the side panel (below the tree on narrow screens) -->
   {#if panelOpen && focus}
     <aside
-      class="flex max-h-[38%] w-full shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl border bg-white p-4 md:max-h-none md:w-80 dark:border-gray-700 dark:bg-gray-800"
+      class="flex max-h-[60%] w-full shrink-0 flex-col gap-4 overflow-y-auto rounded-2xl border bg-white p-4 md:max-h-none md:w-80 dark:border-gray-700 dark:bg-gray-800"
       aria-label="{focus.name || 'This person'}: details"
     >
       <div class="flex items-start gap-3">
@@ -584,6 +595,18 @@
           {/if}
           {#if lifespan(focus)}<Text size="small" color="muted">{lifespan(focus)}</Text>{/if}
         </div>
+        <!-- on a phone the panel starts as this one row, so the tree keeps the screen; this opens the rest -->
+        <span class="md:hidden">
+          <IconButton
+            icon={panelExpanded || adding ? mdiChevronDown : mdiChevronUp}
+            aria-label={panelExpanded || adding ? 'Show less' : 'Show more'}
+            aria-expanded={!!(panelExpanded || adding)}
+            variant="ghost"
+            shape="round"
+            size="small"
+            onclick={() => (panelExpanded = !panelExpanded)}
+          />
+        </span>
         <IconButton
           icon={mdiClose}
           aria-label="Close"
@@ -594,78 +617,83 @@
         />
       </div>
 
-      {#if adding}
-        {const other = $derived(isPet(adding.forId) ? null : companion(graph, adding.kind, adding.forId))}
-        <div class="flex flex-col gap-2">
-          <Text fontWeight="semi-bold">Add {byId.get(adding.forId)?.name || 'their'}'s {KIND_LABEL[adding.kind]}</Text>
-          <PersonPicker
-            {people}
-            exclude={excludedFor(adding.forId)}
-            placeholder="Find someone, or type a new name"
-            onPick={(person) => finishAdd({ existingId: person.id })}
-            onCreate={(name) => finishAdd({ newName: name })}
-            onCancel={() => (adding = null)}
-          />
-          {#if other}
-            <label class="flex items-center gap-2 text-sm">
-              <input type="checkbox" bind:checked={linkCompanion} />
-              {other.text}
-            </label>
-          {/if}
-          <div><Button size="small" variant="ghost" shape="round" onclick={() => (adding = null)}>Cancel</Button></div>
-        </div>
-      {:else}
-        {#if bioPreview(focus.bio)}
-          <Text size="small" class="whitespace-pre-line">{bioPreview(focus.bio)}</Text>
-        {/if}
-
-        <div class="flex flex-wrap gap-2">
-          <Button size="small" shape="round" href={Route.familyPerson({ id: focus.id })}>Open page</Button>
-          {#if canEdit && !meId}
-            <Button size="small" shape="round" variant="outline" onclick={setMe}>This is me</Button>
-          {/if}
-        </div>
-
-        {#if canEdit}
+      <div class="{panelExpanded || adding ? 'flex' : 'hidden'} flex-col gap-4 md:flex">
+        {#if adding}
+          {const other = $derived(isPet(adding.forId) ? null : companion(graph, adding.kind, adding.forId))}
           <div class="flex flex-col gap-2">
-            <Text size="small" fontWeight="semi-bold" color="muted">ADD A RELATIVE</Text>
-            <div class="flex flex-wrap gap-2">
-              {#each [['father', 'Father'], ['mother', 'Mother'], ['partner', 'Partner'], ['child', 'Child'], ['sibling', 'Sibling']] as [kind, label] (kind)}
-                <Button
-                  size="small"
-                  variant="outline"
-                  shape="round"
-                  onclick={() => openAdd(kind as RelativeKind, focus.id)}
-                >
-                  + {label}
-                </Button>
-              {/each}
+            <Text fontWeight="semi-bold">Add {byId.get(adding.forId)?.name || 'their'}'s {KIND_LABEL[adding.kind]}</Text
+            >
+            <PersonPicker
+              {people}
+              exclude={excludedFor(adding.forId)}
+              placeholder="Find someone, or type a new name"
+              onPick={(person) => finishAdd({ existingId: person.id })}
+              onCreate={(name) => finishAdd({ newName: name })}
+              onCancel={() => (adding = null)}
+            />
+            {#if other}
+              <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" bind:checked={linkCompanion} />
+                {other.text}
+              </label>
+            {/if}
+            <div>
+              <Button size="small" variant="ghost" shape="round" onclick={() => (adding = null)}>Cancel</Button>
             </div>
           </div>
-        {/if}
-
-        <div class="flex flex-col gap-1">
-          <Text size="small" fontWeight="semi-bold" color="muted">RECORDED RELATIONS</Text>
-          {#if ownRelations.length === 0}
-            <Text size="small" color="muted">None yet.</Text>
+        {:else}
+          {#if bioPreview(focus.bio)}
+            <Text size="small" class="whitespace-pre-line">{bioPreview(focus.bio)}</Text>
           {/if}
-          {#each ownRelations as relation (relation.id)}
-            <div class="flex items-center gap-2">
-              <Text size="small" class="flex-1">{describe(relation)}</Text>
-              {#if canEdit}
-                <IconButton
-                  icon={mdiClose}
-                  aria-label="Remove: {describe(relation)}"
-                  variant="ghost"
-                  shape="round"
-                  size="tiny"
-                  onclick={() => removeRelation(relation)}
-                />
-              {/if}
+
+          <div class="flex flex-wrap gap-2">
+            <Button size="small" shape="round" href={Route.familyPerson({ id: focus.id })}>Open page</Button>
+            {#if canEdit && !meId}
+              <Button size="small" shape="round" variant="outline" onclick={setMe}>This is me</Button>
+            {/if}
+          </div>
+
+          {#if canEdit}
+            <div class="flex flex-col gap-2">
+              <Text size="small" fontWeight="semi-bold" color="muted">ADD A RELATIVE</Text>
+              <div class="flex flex-wrap gap-2">
+                {#each [['father', 'Father'], ['mother', 'Mother'], ['partner', 'Partner'], ['child', 'Child'], ['sibling', 'Sibling']] as [kind, label] (kind)}
+                  <Button
+                    size="small"
+                    variant="outline"
+                    shape="round"
+                    onclick={() => openAdd(kind as RelativeKind, focus.id)}
+                  >
+                    + {label}
+                  </Button>
+                {/each}
+              </div>
             </div>
-          {/each}
-        </div>
-      {/if}
+          {/if}
+
+          <div class="flex flex-col gap-1">
+            <Text size="small" fontWeight="semi-bold" color="muted">RECORDED RELATIONS</Text>
+            {#if ownRelations.length === 0}
+              <Text size="small" color="muted">None yet.</Text>
+            {/if}
+            {#each ownRelations as relation (relation.id)}
+              <div class="flex items-center gap-2">
+                <Text size="small" class="flex-1">{describe(relation)}</Text>
+                {#if canEdit}
+                  <IconButton
+                    icon={mdiClose}
+                    aria-label="Remove: {describe(relation)}"
+                    variant="ghost"
+                    shape="round"
+                    size="tiny"
+                    onclick={() => removeRelation(relation)}
+                  />
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </aside>
   {/if}
 </div>

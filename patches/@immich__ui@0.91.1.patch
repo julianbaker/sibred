@@ -1,0 +1,21 @@
+diff --git a/dist/components/Modal/Modal.svelte b/dist/components/Modal/Modal.svelte
+index fb67d736f2b81e188738264c75d10d57ea4aaadd..2e5870ec63a9ec141d321ca44c0e71e70eef5711 100644
+--- a/dist/components/Modal/Modal.svelte
++++ b/dist/components/Modal/Modal.svelte
+@@ -7,7 +7,6 @@
+   import CardTitle from '../Card/CardTitle.svelte';
+   import CloseButton from '../CloseButton/CloseButton.svelte';
+   import Icon from '../Icon/Icon.svelte';
+-  import Logo from '../Logo/Logo.svelte';
+   import TooltipProvider from '../Tooltip/TooltipProvider.svelte';
+   import { ChildKey, zIndex } from '../../constants.js';
+   import { modalState } from '../../state/modal-state.svelte.js';
+@@ -135,7 +134,7 @@
+                   {#if typeof icon === 'string'}
+                     <Icon {icon} size="1.5rem" aria-hidden />
+                   {:else if icon}
+-                    <Logo variant="icon" size="tiny" />
++                    <!-- sibred: no Immich logo in a dialog's title bar; a dialog with no icon of its own has none -->
+                   {/if}
+                   <CardTitle tag="p" class="text-dark/90 grow text-lg font-semibold">{title}</CardTitle>
+                   <CloseButton class="-me-2" onclick={() => onClose?.()} />

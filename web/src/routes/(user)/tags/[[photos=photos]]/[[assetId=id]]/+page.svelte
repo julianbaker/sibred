@@ -111,6 +111,13 @@
       </Timeline>
     {:else}
       <TreeItemThumbnails items={tag.children} icon={mdiTag} onClick={handleNavigation} />
+      <!-- family fork: an empty page says what will appear on it -->
+      {#if tags.length === 0}
+        <p class="px-4 py-6 text-gray-600 dark:text-gray-300">
+          No tags yet. A tag is a label you put on photos, such as “Christmas” or “Grandad’s farm”, to find them again
+          together. Add one from a photo’s info.
+        </p>
+      {/if}
     {/if}
   </section>
 </UserPageLayout>
