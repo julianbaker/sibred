@@ -8,7 +8,7 @@
   import type { FamilyInviteRequestCreateWithPersonDto } from '#lib/family/app-login.ts';
   import { renderBio } from '#lib/family/bio.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
-  import { BROWSE_KEYS, RELATIVE_GROUPS, bySurname, formatDate, lifespan } from '#lib/family/format.ts';
+  import { BROWSE_KEYS, RELATIVE_GROUPS, bySurname, formatDate } from '#lib/family/format.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
@@ -28,17 +28,30 @@
   } from '@immich/sdk';
   import {
     Alert,
-    Badge,
     Button,
+    ContextMenuButton,
     Field,
     Heading,
+    Icon,
     Input,
     Select,
     Text,
     Textarea,
     modalManager,
     toastManager,
+    type MenuItems,
   } from '@immich/ui';
+  import {
+    mdiAccountBoxOutline,
+    mdiAccountCheckOutline,
+    mdiAccountMultipleOutline,
+    mdiAccountOffOutline,
+    mdiChevronRight,
+    mdiEmailOutline,
+    mdiEyeOffOutline,
+    mdiEyeOutline,
+    mdiFamilyTree,
+  } from '@mdi/js';
   import { onMount } from 'svelte';
   import { goto, invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
@@ -200,6 +213,52 @@
     }
   };
 
+  // everything that isn't the tree or Edit, under one More button (so a phone shows one tidy row of buttons)
+  let mergeDetails = $state<HTMLDetailsElement>();
+  const moreItems = $derived.by((): MenuItems => {
+    const items: MenuItems = [];
+    if (familyState.canContribute) {
+      if (strip.length > 0) {
+        items.push({ title: 'Change Picture', icon: mdiAccountBoxOutline, onAction: () => (choosingPicture = true) });
+      }
+      if (isMe) {
+        items.push({ title: 'This Isn’t Me', icon: mdiAccountOffOutline, onAction: () => setMe(false) });
+      } else if (!person.linkedUserId && !linkedElsewhere) {
+        items.push({ title: 'This Is Me', icon: mdiAccountCheckOutline, onAction: () => setMe(true) });
+      }
+      items.push(
+        {
+          title: person.isHidden ? 'Show in People' : 'Hide from People',
+          icon: person.isHidden ? mdiEyeOutline : mdiEyeOffOutline,
+          onAction: () => setHidden(!person.isHidden),
+        },
+        {
+          title: 'Same Person As…',
+          icon: mdiAccountMultipleOutline,
+          onAction: () => {
+            if (mergeDetails) {
+              mergeDetails.open = true;
+              mergeDetails.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          },
+        },
+      );
+    }
+    if (canInvite) {
+      items.push(
+        familyState.isAdmin
+          ? { title: 'Invite to sibred…', icon: mdiEmailOutline, onAction: invite }
+          : {
+              title: 'Ask an Admin to Invite Them',
+              icon: mdiEmailOutline,
+              $if: () => !askedForInvite && !askingForInvite,
+              onAction: askForInvite,
+            },
+      );
+    }
+    return items;
+  });
+
   // one place to add a relative (the mobile app's Add Relative): the everyday kinds as buttons, the rest in a form
   let addingRelative = $state(false);
 
@@ -342,36 +401,54 @@
 
   const browseLinks = $derived(
     BROWSE_KEYS.map(({ title, keys }) => ({
-      title: `Photos of ${person.name || 'them'}'s ${title}`,
+      title: `Photos of ${person.name ? `${person.name.split(' ', 1)[0]}’s` : 'their'} ${title}`,
       ids: data.relatives.filter((relative) => keys.includes(relative.key)).map((relative) => relative.personId),
     })).filter((link) => link.ids.length > 0),
   );
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <div class="mx-auto flex max-w-3xl flex-col gap-8 pb-16">
-    <header class="flex flex-wrap items-center gap-6">
+  <div class="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16">
+    <!-- the person, centred, as on the mobile app: face, name, how they're related to you, dates, then what you
+         can do: the tree, Edit, and everything else under More -->
+    <header class="flex flex-col items-center gap-1 text-center">
       <FamilyFace
         id={person.id}
         name={person.name}
         hasPhotos={person.faceCount > 0}
         version={person.updatedAt}
-        class="size-28"
-        textClass="text-4xl"
+        class="mb-3 size-32"
+        textClass="text-5xl"
       />
-      <div class="flex min-w-0 flex-1 flex-col gap-1">
-        <Heading size="large">{person.name || 'Unnamed person'}</Heading>
-        {#if person.relationToMe && person.relationToMe.key !== 'self'}
-          <Text color="muted">Your {person.relationToMe.label}</Text>
-        {/if}
-        {#if isMe}
-          <Badge color="primary">This is you</Badge>
-        {/if}
-        {#if person.birthDate}<Text size="small">Born {formatDate(person.birthDate)}</Text>{/if}
-        {#if person.deathDate}<Text size="small">Died {formatDate(person.deathDate)}</Text>{/if}
-        {#if !person.birthDate && !person.deathDate && lifespan(person)}<Text size="small">{lifespan(person)}</Text
-          >{/if}
-      </div>
+      <Heading size="large">{person.name || 'Unnamed person'}</Heading>
+      {#if isMe}
+        <Text color="muted">This is you</Text>
+      {:else if person.relationToMe && person.relationToMe.key !== 'self'}
+        <Text color="muted">Your {person.relationToMe.label}</Text>
+      {/if}
+      {#if person.birthDate}<Text size="small" color="muted">Born {formatDate(person.birthDate)}</Text>{/if}
+      {#if person.deathDate}<Text size="small" color="muted">Died {formatDate(person.deathDate)}</Text>{/if}
+
+      {#if !editing}
+        <div class="mt-4 flex items-center justify-center gap-2">
+          <Button href={Route.familyTree({ focus: person.id })} shape="round" leadingIcon={mdiFamilyTree}>
+            Family Tree
+          </Button>
+          {#if familyState.canContribute}
+            <Button variant="outline" shape="round" onclick={startEditing}>Edit</Button>
+          {/if}
+          {#if moreItems.length > 0}
+            <ContextMenuButton
+              translations={{ open_menu: 'More' }}
+              aria-label="More"
+              variant="outline"
+              shape="round"
+              color="primary"
+              items={moreItems}
+            />
+          {/if}
+        </div>
+      {/if}
     </header>
 
     {#if familyState.canContribute && duplicates.length > 0}
@@ -390,63 +467,29 @@
       </Alert>
     {/if}
 
-    <div class="flex flex-wrap gap-2">
-      <Button href={Route.familyTree({ focus: person.id })} shape="round">Family Tree</Button>
-      {#if familyState.canContribute && !editing}
-        <Button variant="outline" shape="round" onclick={startEditing}>Edit</Button>
-        {#if isMe}
-          <Button variant="ghost" shape="round" onclick={() => setMe(false)}>This isn't me</Button>
-        {:else if !person.linkedUserId && !linkedElsewhere}
-          <Button variant="ghost" shape="round" onclick={() => setMe(true)}>This is me</Button>
-        {/if}
-        <Button variant="ghost" shape="round" onclick={() => setHidden(!person.isHidden)}>
-          {person.isHidden ? 'Show in People' : 'Hide from People'}
-        </Button>
-      {/if}
-      {#if canInvite && !editing}
-        {#if familyState.isAdmin}
-          <Button variant="ghost" shape="round" onclick={invite}>Invite to sibred</Button>
-        {:else}
-          <Button
-            variant="ghost"
-            shape="round"
-            loading={askingForInvite}
-            disabled={askedForInvite}
-            onclick={askForInvite}
-          >
-            {askedForInvite ? 'Asked an admin' : 'Ask an admin to invite them'}
-          </Button>
-        {/if}
-      {/if}
-    </div>
-
     {#if person.faceCount > 0 && !editing}
       <section class="flex flex-col gap-3">
-        <div class="flex items-baseline justify-between gap-3">
+        <div class="flex items-center justify-between gap-3">
           <Heading size="small">Photos</Heading>
-          <div class="flex items-center gap-1">
-            {#if familyState.canContribute && strip.length > 0}
-              <Button size="small" variant="ghost" shape="round" onclick={() => (choosingPicture = !choosingPicture)}>
-                {choosingPicture ? 'Cancel' : 'Change picture'}
-              </Button>
-            {/if}
-            <Button href={Route.viewPerson(person)} size="small" variant="ghost" shape="round">See All</Button>
-          </div>
+          <Button href={Route.viewPerson(person)} size="small" variant="ghost" shape="round">See All</Button>
         </div>
         {#if choosingPicture}
-          <Text size="small" color="muted">Choose the photo to use as {person.name || 'their'} picture.</Text>
+          <div class="flex items-center justify-between gap-3 rounded-xl bg-gray-100 px-4 py-2 dark:bg-gray-800">
+            <Text size="small">Choose the photo to use as {person.name || 'their'} picture.</Text>
+            <Button size="small" variant="ghost" shape="round" onclick={() => (choosingPicture = false)}>Cancel</Button>
+          </div>
         {/if}
         {#if strip.length === 0}
           <Text size="small" color="muted">Their photos couldn't be loaded. Try See All.</Text>
         {:else}
           <!-- one row that scrolls sideways, on a phone and on a computer -->
-          <ul class="-mx-2 flex gap-1 overflow-x-auto px-2 pb-2">
+          <ul class="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
             {#each strip as asset (asset.id)}
               <li class="shrink-0">
                 {#if choosingPicture}
                   <button
                     type="button"
-                    class="block size-28 overflow-hidden rounded-lg bg-gray-100 ring-primary hover:ring-2 focus-visible:ring-2 dark:bg-gray-800"
+                    class="block size-32 overflow-hidden rounded-xl bg-gray-100 ring-primary hover:ring-2 focus-visible:ring-2 dark:bg-gray-800"
                     aria-label="Use this photo as their picture"
                     disabled={settingPicture !== null}
                     onclick={() => setPicture(asset.id)}
@@ -465,7 +508,7 @@
                 {:else}
                   <a
                     href={Route.viewAsset(asset)}
-                    class="block size-28 overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800"
+                    class="block size-32 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
                     aria-label="Open photo"
                   >
                     <img
@@ -528,17 +571,20 @@
         <Text color="muted" class="mb-3">No relatives recorded yet.</Text>
       {/if}
       {#if groups.length > 0}
-        <div class="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2">
+        <!-- each kind of relative as a card of rows, as a grouped list on a phone -->
+        <div class="flex flex-col gap-5">
           {#each groups as group (group.title)}
             <div>
-              <Text fontWeight="semi-bold" class="mb-1">{group.title}</Text>
-              <ul>
-                {#each group.relatives as relative (relative.personId)}
+              <p class="mb-1.5 px-4 text-xs font-medium tracking-wide text-gray-500 uppercase dark:text-gray-400">
+                {group.title}
+              </p>
+              <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
+                {#each group.relatives as relative, index (relative.personId)}
                   {const them = $derived(byId.get(relative.personId))}
                   <li>
                     <a
                       href={Route.familyPerson({ id: relative.personId })}
-                      class="-mx-2 flex min-h-13 items-center gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+                      class="flex min-h-14 items-center gap-3 ps-4 transition-colors hover:bg-gray-200 dark:hover:bg-gray-700"
                     >
                       <FamilyFace
                         id={relative.personId}
@@ -548,9 +594,16 @@
                         class="size-10"
                         textClass="text-base"
                       />
-                      <span class="flex min-w-0 flex-col">
-                        <Text class="truncate">{relative.name || 'Unnamed'}</Text>
-                        <Text size="small" color="muted" class="first-letter:uppercase">{relative.label}</Text>
+                      <span
+                        class="flex min-h-14 min-w-0 flex-1 items-center gap-3 pe-3 {index > 0
+                          ? 'border-t border-gray-200 dark:border-gray-700'
+                          : ''}"
+                      >
+                        <span class="flex min-w-0 flex-1 flex-col py-2">
+                          <Text class="truncate">{relative.name || 'Unnamed'}</Text>
+                          <Text size="small" color="muted" class="first-letter:uppercase">{relative.label}</Text>
+                        </span>
+                        <Icon icon={mdiChevronRight} size="1.25em" class="shrink-0 text-gray-400" />
                       </span>
                     </a>
                   </li>
@@ -626,22 +679,31 @@
     </section>
 
     {#if browseLinks.length > 0}
-      <section class="flex flex-wrap gap-2">
-        {#each browseLinks as link (link.title)}
-          <Button
-            href={Route.familyBrowse({ people: link.ids.join(','), mode: 'any', title: link.title })}
-            variant="outline"
-            size="small"
-            shape="round">{link.title}</Button
-          >
-        {/each}
+      <section>
+        <p class="mb-1.5 px-4 text-xs font-medium tracking-wide text-gray-500 uppercase dark:text-gray-400">Browse</p>
+        <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
+          {#each browseLinks as link, index (link.title)}
+            <li>
+              <a
+                href={Route.familyBrowse({ people: link.ids.join(','), mode: 'any', title: link.title })}
+                class="flex min-h-13 items-center gap-3 px-4 transition-colors hover:bg-gray-200 dark:hover:bg-gray-700 {index >
+                0
+                  ? 'border-t border-gray-200 dark:border-gray-700'
+                  : ''}"
+              >
+                <span class="flex-1 py-2"><Text>{link.title}</Text></span>
+                <Icon icon={mdiChevronRight} size="1.25em" class="shrink-0 text-gray-400" />
+              </a>
+            </li>
+          {/each}
+        </ul>
       </section>
     {/if}
 
     <!-- the less common jobs, folded away until wanted -->
     {#if ownRelations.length > 0}
-      <details class="rounded-xl border p-4 dark:border-gray-700">
-        <summary class="cursor-pointer font-semibold">Recorded relations ({ownRelations.length})</summary>
+      <details class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
+        <summary class="cursor-pointer">Recorded relations ({ownRelations.length})</summary>
         <Text size="small" color="muted" class="mt-2">
           What has been recorded on {person.name || 'this person'}. The rest of their family is worked out from these.
         </Text>
@@ -661,8 +723,8 @@
     {/if}
 
     {#if familyState.canContribute && others.length > 0}
-      <details class="rounded-xl border p-4 dark:border-gray-700">
-        <summary class="cursor-pointer font-semibold">Same person as someone else?</summary>
+      <details bind:this={mergeDetails} class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
+        <summary class="cursor-pointer">Same person as someone else?</summary>
         <Text size="small" color="muted" class="mt-2">
           Merge a duplicate into {person.name || 'this person'}: their photos and relations move here, for everyone.
         </Text>
