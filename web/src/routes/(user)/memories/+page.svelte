@@ -88,5 +88,10 @@
     <div class="flex items-center justify-center py-16">
       <LoadingSpinner size="giant" />
     </div>
+  {:else}
+    <!-- family fork: an empty page says what will appear on it -->
+    <p class="px-4 py-6 text-gray-600 dark:text-gray-300">
+      Nothing here yet. Photos taken on this day in earlier years will show up here.
+    </p>
   {/if}
 </UserPageLayout>

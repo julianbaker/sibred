@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { uploadAssetsStore } from '#lib/stores/upload.ts';
   import { uploadExecutionQueue } from '#lib/utils/file-uploader.ts';
@@ -76,6 +77,10 @@
               {$t('upload_status_duplicates')}
               <span class="text-warning">{$stats.duplicates.toLocaleString($locale)}</span>
             </p>
+            <!-- family fork: say who will see what's being added -->
+            {#if familyState.inFamily}
+              <p class="text-xs text-gray-600 dark:text-gray-300">Everyone in the family will see these photos.</p>
+            {/if}
           </div>
           <div class="flex flex-col items-end">
             <div class="flex flex-row">

@@ -553,7 +553,7 @@
         </div>
         <Field
           label="About them"
-          description="Blank lines start a new paragraph. **bold**, *italic*, [link text](https://…)"
+          description="Their story: where they lived, what they did. Leave a blank line to start a new paragraph."
         >
           <Textarea bind:value={bio} rows={8} />
         </Field>
