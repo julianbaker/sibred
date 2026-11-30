@@ -108,6 +108,7 @@ export const Route = {
   sharing: () => '/sharing',
   // family fork
   family: () => '/family/settings',
+  familySetup: () => '/family/setup',
   familyPeople: () => '/family/people',
   familyPerson: ({ id }: { id: string }) => `/family/people/${id}`,
   familyUnidentified: () => '/family/people/unidentified',

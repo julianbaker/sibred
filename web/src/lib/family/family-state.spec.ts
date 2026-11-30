@@ -1,5 +1,6 @@
 import { FamilyState } from '#lib/family/family-state.svelte.ts';
 import { FamilyRole } from '@immich/sdk';
+import { HttpError } from '@oazapfts/runtime';
 
 const mocks = vi.hoisted(() => ({ getMyFamily: vi.fn() }));
 vi.mock('@immich/sdk', async (importOriginal) => ({
@@ -49,5 +50,22 @@ describe('FamilyState', () => {
     mocks.getMyFamily.mockResolvedValue({ role: FamilyRole.Member });
     await state.refresh();
     expect(state.role).toBe(FamilyRole.Member);
+  });
+
+  it('tells "in no family" (the server said so) from a question that failed', async () => {
+    const state = new FamilyState();
+    mocks.getMyFamily.mockRejectedValueOnce(new Error('offline'));
+    await state.load();
+    expect(state.inFamily).toBe(false);
+    expect(state.noFamily).toBe(false);
+
+    mocks.getMyFamily.mockRejectedValueOnce(new HttpError(404, { message: 'Not Found' }, new Headers()));
+    await state.load();
+    expect(state.noFamily).toBe(true);
+
+    mocks.getMyFamily.mockResolvedValueOnce({ role: FamilyRole.Admin });
+    await state.load();
+    expect(state.inFamily).toBe(true);
+    expect(state.noFamily).toBe(false);
   });
 });
