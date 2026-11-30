@@ -1,12 +1,14 @@
 <script lang="ts">
-  // family fork: names on the faces in a photo, drawn and placed as the mobile app does. Shown only while Show Names
-  // is on (face-names-state.svelte.ts), so the photo is otherwise seen as it is. Click or tap a name for what can
+  // family fork: names on the faces in a photo, drawn and placed as the mobile app does. Shown while the mouse is
+  // over the photo, or for a few seconds after a tap (face-names-state.svelte.ts), so the photo is otherwise seen
+  // as it is. Click or tap a name for what can
   // be done with that face (FamilyFaceModal: on the mobile app the same choices are the name's touch-and-hold
   // menu, which a web page doesn't have). Viewers see names only.
   import FamilyCrowdModal from '#lib/family/FamilyCrowdModal.svelte';
   import FamilyFaceModal from '#lib/family/FamilyFaceModal.svelte';
   import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
   import { placeLabels } from '#lib/family/face-labels.ts';
+  import { faceNamesState } from '#lib/family/face-names-state.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { faceManager } from '#lib/stores/face.svelte.ts';
@@ -58,14 +60,18 @@
         return label ? [picture(label.face).then((image) => ({ faceId: id, name: label.name, picture: image }))] : [];
       }),
     );
+    faceNamesState.hold(true);
     const chosen = await modalManager.show(FamilyCrowdModal, { members, canName: familyState.canContribute });
     const label = chosen ? byFaceId.get(chosen) : undefined;
     if (label) {
       await open(label);
+    } else {
+      faceNamesState.hold(false);
     }
   };
 
   const open = async (label: { face: AssetFaceResponseDto; name: string; personId: string | null }) => {
+    faceNamesState.hold(true);
     const image = await picture(label.face);
     const namedInPhoto = labels
       .filter((other) => other.face.id !== label.face.id && other.name && other.personId)
@@ -82,6 +88,7 @@
       faceManager.clear();
       await Promise.all([faceManager.getAssetFaces(asset.id), familyAssetPeople.load(asset.id)]);
     }
+    faceNamesState.hold(false);
   };
 </script>
 

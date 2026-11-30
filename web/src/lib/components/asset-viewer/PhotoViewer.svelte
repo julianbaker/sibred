@@ -7,7 +7,7 @@
   import OcrBoundingBox from '#lib/components/asset-viewer/OcrBoundingBox.svelte';
   import FaceEditor from '#lib/components/asset-viewer/face-editor/FaceEditor.svelte';
   import FamilyFaceNames from '#lib/family/FamilyFaceNames.svelte';
-  import { faceNamesState } from '#lib/family/face-names-state.svelte.ts';
+  import { canHover, faceNamesState } from '#lib/family/face-names-state.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager, type Faces } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { castManager } from '#lib/managers/cast-manager.svelte.ts';
@@ -160,6 +160,18 @@
 
   let adaptiveImage = $state<HTMLDivElement | undefined>();
 
+  // family fork: whether the mouse is over the picture itself (not the empty space round it), for the names
+  const isOverPicture = (event: PointerEvent) => {
+    const rect = assetViewerManager.imgRef?.getBoundingClientRect();
+    return (
+      !!rect &&
+      event.clientX >= rect.left &&
+      event.clientX <= rect.right &&
+      event.clientY >= rect.top &&
+      event.clientY <= rect.bottom
+    );
+  };
+
   const faceToNameMap = $derived.by(() => {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const map = new Map<Faces, string>();
@@ -225,6 +237,9 @@
   bind:clientHeight={containerHeight}
   role="presentation"
   ondblclick={onZoom}
+  onpointermove={(event) => event.pointerType === 'mouse' && faceNamesState.hover(isOverPicture(event))}
+  onpointerleave={(event) => event.pointerType === 'mouse' && faceNamesState.hover(false)}
+  onclick={() => !canHover() && faceNamesState.tap()}
   use:zoomImageAction={{ zoomTarget: adaptiveImage }}
   {...useSwipe((event) => onSwipe?.(event))}
 >
@@ -297,7 +312,8 @@
         </div>
       {/each}
 
-      <!-- family fork: with Show Names on, a box and a name on every face, to open, name or correct (owner 2026-11-30) -->
+      <!-- family fork: a box and a name on every face while the mouse is over the photo, or for a few seconds after a
+           tap on a touch screen (face-names-state.svelte.ts); to open, name or correct (owner 2026-11-30) -->
       {#if familyState.inFamily && faceNamesState.shown && !assetViewerManager.isFaceEditMode && !ocrManager.showOverlay && $slideshowState === SlideshowState.None}
         <FamilyFaceNames {asset} {overlaySize} />
       {/if}
