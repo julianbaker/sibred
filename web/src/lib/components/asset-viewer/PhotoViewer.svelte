@@ -7,6 +7,7 @@
   import OcrBoundingBox from '#lib/components/asset-viewer/OcrBoundingBox.svelte';
   import FaceEditor from '#lib/components/asset-viewer/face-editor/FaceEditor.svelte';
   import FamilyFaceNames from '#lib/family/FamilyFaceNames.svelte';
+  import { faceNamesState } from '#lib/family/face-names-state.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager, type Faces } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { castManager } from '#lib/managers/cast-manager.svelte.ts';
@@ -296,8 +297,8 @@
         </div>
       {/each}
 
-      <!-- family fork: a name under every face, to open, name or correct (owner 2026-11-30) -->
-      {#if familyState.inFamily && !assetViewerManager.isFaceEditMode && !ocrManager.showOverlay && $slideshowState === SlideshowState.None}
+      <!-- family fork: with Show Names on, a box and a name on every face, to open, name or correct (owner 2026-11-30) -->
+      {#if familyState.inFamily && faceNamesState.shown && !assetViewerManager.isFaceEditMode && !ocrManager.showOverlay && $slideshowState === SlideshowState.None}
         <FamilyFaceNames {asset} {overlaySize} />
       {/if}
 

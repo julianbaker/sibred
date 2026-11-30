@@ -7,6 +7,8 @@
   import SetVisibilityAction from '#lib/components/asset-viewer/actions/SetVisibilityAction.svelte';
   import type { OnAction, PreAction } from '#lib/components/asset-viewer/actions/action.ts';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import { faceNamesState } from '#lib/family/face-names-state.svelte.ts';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
@@ -27,7 +29,14 @@
     type StackResponseDto,
   } from '@immich/sdk';
   import { ActionButton, CommandPaletteDefaultProvider, Tooltip, type ActionItem } from '@immich/ui';
-  import { mdiArrowLeft, mdiArrowRight, mdiDotsVertical, mdiVideoOutline } from '@mdi/js';
+  import {
+    mdiArrowLeft,
+    mdiArrowRight,
+    mdiCardAccountDetails,
+    mdiCardAccountDetailsOutline,
+    mdiDotsVertical,
+    mdiVideoOutline,
+  } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
   interface Props {
@@ -76,6 +85,20 @@
     onAction: () => setPlayOriginalVideo(!isPlayingOriginalVideo),
   });
 
+  // family fork: the names on the faces are a view switched on and off here (as Show Names in the mobile app's
+  // More menu); off, the photo is seen as it is
+  const ShowNames: ActionItem = $derived({
+    title: faceNamesState.shown ? 'Hide Names' : 'Show Names',
+    icon: faceNamesState.shown ? mdiCardAccountDetails : mdiCardAccountDetailsOutline,
+    $if: () =>
+      familyState.inFamily &&
+      asset.type === AssetTypeEnum.Image &&
+      !assetViewerManager.isFaceEditMode &&
+      !assetViewerManager.isEditFacesPanelOpen,
+    onAction: () => faceNamesState.toggle(),
+    shortcuts: [{ key: 'n' }],
+  });
+
   const Actions = $derived(getAssetActions($t, { ...asset, stackPrimaryAssetId: stack?.primaryAssetId }, album));
   const StackActions = $derived(getStackActions($t, stack, asset));
   const sharedLink = getSharedLink();
@@ -113,6 +136,7 @@
     <ActionButton action={Actions.StopMotionPhoto} />
     <ActionButton action={Actions.Copy} />
     <ActionButton action={Actions.SharedLinkDownload} />
+    <ActionButton action={ShowNames} />
     <ActionButton action={Actions.Info} />
     <ActionButton action={Actions.Favorite} />
     <ActionButton action={Actions.Unfavorite} />

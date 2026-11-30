@@ -1,7 +1,8 @@
 <script lang="ts">
-  // family fork: names on the faces in a photo, the same way as the mobile app. Every face has a small label under
-  // it: the person's name, or a "+" for someone nobody has named. Click or tap a label for what can be done with
-  // that face (FamilyFaceModal). Viewers see names only.
+  // family fork: names on the faces in a photo, drawn and placed as the mobile app does. Shown only while Show Names
+  // is on (face-names-state.svelte.ts), so the photo is otherwise seen as it is. Click or tap a name for what can
+  // be done with that face (FamilyFaceModal: on the mobile app the same choices are the name's touch-and-hold
+  // menu, which a web page doesn't have). Viewers see names only.
   import FamilyCrowdModal from '#lib/family/FamilyCrowdModal.svelte';
   import FamilyFaceModal from '#lib/family/FamilyFaceModal.svelte';
   import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
@@ -13,7 +14,7 @@
   import { getBoundingBox, zoomImageToBase64 } from '#lib/utils/people-utils.ts';
   import type { AssetFaceResponseDto, AssetResponseDto } from '@immich/sdk';
   import { Icon, modalManager } from '@immich/ui';
-  import { mdiPlus } from '@mdi/js';
+  import { mdiAccountMultiple, mdiPlus } from '@mdi/js';
 
   type Props = { asset: AssetResponseDto; overlaySize: Size };
   let { asset, overlaySize }: Props = $props();
@@ -33,6 +34,10 @@
       })
       .filter((label) => label.name || familyState.canContribute);
   });
+
+  // the mobile app's glass capsule, as near as a web page gets: see-through, blurring the photo behind it
+  const GLASS =
+    'pointer-events-auto absolute rounded-full bg-white/65 text-black shadow-[0_1px_4px_rgba(0,0,0,0.25)] backdrop-blur-md transition-colors hover:bg-white/80 focus-visible:outline-2 focus-visible:outline-white';
 
   const byFaceId = $derived(new Map(labels.map((label) => [label.face.id, label])));
   // where each name goes, and which faces are too close for separate names (src/lib/family/face-labels.ts)
@@ -80,21 +85,14 @@
   };
 </script>
 
-<!-- a box round every face, as the mobile app draws them; the name (or +) sits just under it -->
+<!-- Drawn as the mobile app draws them (FaceTagsView in immich-app): a white box round each face, 2 thick, with
+     rounded corners and a soft dark shadow, not touchable; the name in a small glass capsule just under it; a
+     small round plus for someone nobody has named; one badge with a count for faces too close for names. -->
 {#each labels as label (label.face.id)}
-  <button
-    type="button"
-    class="pointer-events-auto absolute rounded-lg border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.25)] transition-colors hover:border-white focus-visible:outline-2 focus-visible:outline-white"
+  <div
+    class="pointer-events-none absolute rounded-[10px] border-2 border-white shadow-[0_0_3px_rgba(0,0,0,0.35)]"
     style="left: {label.box.left}px; top: {label.box.top}px; width: {label.box.width}px; height: {label.box.height}px;"
-    aria-label={label.name ? `${label.name}’s face` : 'The face of someone not named yet'}
-    tabindex="-1"
-    onpointerenter={() => assetViewerManager.setHighlightedFaces([label.face])}
-    onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
-    onclick={(event) => {
-      event.stopPropagation();
-      void open(label);
-    }}
-  ></button>
+  ></div>
 {/each}
 
 {#each placement.labels as placed (placed.faceId)}
@@ -102,15 +100,11 @@
   {#if label}
     <button
       type="button"
-      class="pointer-events-auto absolute rounded-full bg-white/90 text-sm font-medium text-black shadow-md transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-white {label.name
-        ? 'truncate px-2.5'
-        : 'flex items-center justify-center'}"
+      class="{GLASS} {label.name ? 'truncate px-2.5 text-[15px]/5 font-semibold' : 'flex items-center justify-center'}"
       style="left: {placed.rect.left}px; top: {placed.rect.top}px; height: {placed.rect.height}px; {label.name
-        ? `max-width: ${placed.rect.width + 16}px`
+        ? `max-width: ${placed.rect.width + 12}px`
         : `width: ${placed.rect.width}px`};"
-      aria-label={label.name || 'Someone not named yet: add a name'}
-      onpointerenter={() => assetViewerManager.setHighlightedFaces([label.face])}
-      onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
+      aria-label={label.name || 'Unnamed person, Add Name'}
       onclick={(event) => {
         event.stopPropagation();
         void open(label);
@@ -119,29 +113,26 @@
       {#if label.name}
         {label.name}
       {:else}
-        <!-- an icon, not the character: a "+" in text sits off-centre in a circle -->
-        <Icon icon={mdiPlus} size="18" aria-hidden />
+        <Icon icon={mdiPlus} size="16" aria-hidden />
       {/if}
     </button>
   {/if}
 {/each}
 
-<!-- faces too close for separate names: one badge with how many, opening the list of them -->
 {#each placement.crowds as crowd (crowd.faceIds.join(','))}
   <button
     type="button"
-    class="pointer-events-auto absolute flex items-center justify-center rounded-full bg-white/90 text-sm font-semibold text-black shadow-md transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-white"
-    style="left: {crowd.rect.left}px; top: {crowd.rect.top}px; width: {crowd.rect.width}px; height: {crowd.rect
-      .height}px;"
-    aria-label="{crowd.faceIds.length} people here"
-    onpointerenter={() =>
-      assetViewerManager.setHighlightedFaces(crowd.faceIds.flatMap((id) => byFaceId.get(id)?.face ?? []))}
-    onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
+    class="{GLASS} flex items-center justify-center gap-1 px-2.5 text-[15px]/5 font-semibold"
+    style="left: {crowd.rect.left}px; top: {crowd.rect.top}px; height: {crowd.rect.height}px;"
+    aria-label="{crowd.faceIds.length} people: {crowd.faceIds
+      .map((id) => byFaceId.get(id)?.name || 'Unnamed')
+      .join(', ')}"
     onclick={(event) => {
       event.stopPropagation();
       void openCrowd(crowd.faceIds);
     }}
   >
+    <Icon icon={mdiAccountMultiple} size="16" aria-hidden />
     {crowd.faceIds.length}
   </button>
 {/each}
