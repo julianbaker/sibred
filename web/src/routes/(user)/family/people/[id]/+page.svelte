@@ -11,8 +11,10 @@
   import { BROWSE_KEYS, RELATIVE_GROUPS, bySurname, formatDate, lifespan } from '#lib/family/format.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
+    AssetMediaSize,
     FamilyGender,
     FamilyRelationQualifier,
     FamilyRelationType,
@@ -20,6 +22,7 @@
     createFamilyRelation,
     deleteFamilyRelation,
     mergePeople,
+    setFamilyPersonCover,
     updateFamilyPerson,
     type FamilyRelationResponseDto,
   } from '@immich/sdk';
@@ -31,7 +34,6 @@
     Heading,
     Input,
     Select,
-    Stack,
     Text,
     Textarea,
     modalManager,
@@ -174,6 +176,32 @@
       handleError(error, isHidden ? 'Could not hide them' : 'Could not show them again');
     }
   };
+
+  // their photos, newest first: a strip under their name, and all of them from See All
+  const STRIP = 12;
+  const strip = $derived(data.photos.slice(0, STRIP));
+  const byId = $derived(new Map(data.people.map((item) => [item.id, item])));
+
+  // choosing their picture: "Change picture" turns the strip into a chooser (a tap or click on a photo sets it),
+  // since a web page has no touch-and-hold menu to put Make Key Photo in
+  let choosingPicture = $state(false);
+  let settingPicture = $state<string | null>(null);
+  const setPicture = async (assetId: string) => {
+    settingPicture = assetId;
+    try {
+      await setFamilyPersonCover({ id: person.id, familyPersonCoverDto: { assetId } });
+      choosingPicture = false;
+      toastManager.primary('Picture changed. It can take a moment to show.');
+      await invalidateAll();
+    } catch (error) {
+      handleError(error, 'Could not change the picture');
+    } finally {
+      settingPicture = null;
+    }
+  };
+
+  // one place to add a relative (the mobile app's Add Relative): the everyday kinds as buttons, the rest in a form
+  let addingRelative = $state(false);
 
   // quick add, like the tree: parent, partner, sibling, child
   let quickAdd = $state<RelativeKind | null>(null);
@@ -327,6 +355,7 @@
         id={person.id}
         name={person.name}
         hasPhotos={person.faceCount > 0}
+        version={person.updatedAt}
         class="size-28"
         textClass="text-4xl"
       />
@@ -362,10 +391,7 @@
     {/if}
 
     <div class="flex flex-wrap gap-2">
-      {#if person.faceCount > 0}
-        <Button href={Route.viewPerson(person)} shape="round">Photos of {person.name || 'them'}</Button>
-      {/if}
-      <Button href={Route.familyTree({ focus: person.id })} variant="outline" shape="round">Family tree</Button>
+      <Button href={Route.familyTree({ focus: person.id })} shape="round">Family Tree</Button>
       {#if familyState.canContribute && !editing}
         <Button variant="outline" shape="round" onclick={startEditing}>Edit</Button>
         {#if isMe}
@@ -393,6 +419,73 @@
         {/if}
       {/if}
     </div>
+
+    {#if person.faceCount > 0 && !editing}
+      <section class="flex flex-col gap-3">
+        <div class="flex items-baseline justify-between gap-3">
+          <Heading size="small">Photos</Heading>
+          <div class="flex items-center gap-1">
+            {#if familyState.canContribute && strip.length > 0}
+              <Button size="small" variant="ghost" shape="round" onclick={() => (choosingPicture = !choosingPicture)}>
+                {choosingPicture ? 'Cancel' : 'Change picture'}
+              </Button>
+            {/if}
+            <Button href={Route.viewPerson(person)} size="small" variant="ghost" shape="round">See All</Button>
+          </div>
+        </div>
+        {#if choosingPicture}
+          <Text size="small" color="muted">Choose the photo to use as {person.name || 'their'} picture.</Text>
+        {/if}
+        {#if strip.length === 0}
+          <Text size="small" color="muted">Their photos couldn't be loaded. Try See All.</Text>
+        {:else}
+          <!-- one row that scrolls sideways, on a phone and on a computer -->
+          <ul class="-mx-2 flex gap-1 overflow-x-auto px-2 pb-2">
+            {#each strip as asset (asset.id)}
+              <li class="shrink-0">
+                {#if choosingPicture}
+                  <button
+                    type="button"
+                    class="block size-28 overflow-hidden rounded-lg bg-gray-100 ring-primary hover:ring-2 focus-visible:ring-2 dark:bg-gray-800"
+                    aria-label="Use this photo as their picture"
+                    disabled={settingPicture !== null}
+                    onclick={() => setPicture(asset.id)}
+                  >
+                    <img
+                      src={getAssetMediaUrl({
+                        id: asset.id,
+                        size: AssetMediaSize.Thumbnail,
+                        cacheKey: asset.thumbhash,
+                      })}
+                      alt=""
+                      class="size-full object-cover {settingPicture === asset.id ? 'opacity-50' : ''}"
+                      loading="lazy"
+                    />
+                  </button>
+                {:else}
+                  <a
+                    href={Route.viewAsset(asset)}
+                    class="block size-28 overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800"
+                    aria-label="Open photo"
+                  >
+                    <img
+                      src={getAssetMediaUrl({
+                        id: asset.id,
+                        size: AssetMediaSize.Thumbnail,
+                        cacheKey: asset.thumbhash,
+                      })}
+                      alt=""
+                      class="size-full object-cover"
+                      loading="lazy"
+                    />
+                  </a>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
 
     {#if editing}
       <form onsubmit={save} class="flex flex-col gap-4 rounded-xl border p-4 dark:border-gray-700">
@@ -434,42 +527,31 @@
       {#if groups.length === 0}
         <Text color="muted" class="mb-3">No relatives recorded yet.</Text>
       {/if}
-      {#if familyState.canContribute}
-        <div class="mb-4 flex flex-wrap gap-2">
-          {#each quickButtons as button (button.kind)}
-            <Button size="small" variant="outline" shape="round" onclick={() => (quickAdd = button.kind)}>
-              + {button.label}
-            </Button>
-          {/each}
-        </div>
-        {#if quickAdd}
-          <div class="mb-4">
-            <AddRelative
-              {person}
-              people={data.people}
-              relations={data.relations}
-              kind={quickAdd}
-              onCancel={() => (quickAdd = null)}
-              onDone={async () => {
-                quickAdd = null;
-                await invalidateAll();
-              }}
-            />
-          </div>
-        {/if}
-      {/if}
       {#if groups.length > 0}
-        <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+        <div class="grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2">
           {#each groups as group (group.title)}
             <div>
               <Text fontWeight="semi-bold" class="mb-1">{group.title}</Text>
               <ul>
                 {#each group.relatives as relative (relative.personId)}
+                  {const them = $derived(byId.get(relative.personId))}
                   <li>
-                    <a href={Route.familyPerson({ id: relative.personId })} class="hover:text-primary">
-                      <Text size="small"
-                        >{relative.name || 'Unnamed'} <span class="text-gray-500">· {relative.label}</span></Text
-                      >
+                    <a
+                      href={Route.familyPerson({ id: relative.personId })}
+                      class="-mx-2 flex min-h-13 items-center gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+                    >
+                      <FamilyFace
+                        id={relative.personId}
+                        name={relative.name}
+                        hasPhotos={(them?.faceCount ?? 0) > 0}
+                        version={them?.updatedAt}
+                        class="size-10"
+                        textClass="text-base"
+                      />
+                      <span class="flex min-w-0 flex-col">
+                        <Text class="truncate">{relative.name || 'Unnamed'}</Text>
+                        <Text size="small" color="muted" class="first-letter:uppercase">{relative.label}</Text>
+                      </span>
                     </a>
                   </li>
                 {/each}
@@ -477,6 +559,69 @@
             </div>
           {/each}
         </div>
+      {/if}
+      {#if familyState.canContribute}
+        <div class="mt-4">
+          <Button
+            variant="outline"
+            shape="round"
+            onclick={() => ((addingRelative = !addingRelative), (quickAdd = null))}
+          >
+            {addingRelative ? 'Done' : 'Add a relative'}
+          </Button>
+        </div>
+        {#if addingRelative}
+          <div class="mt-4 flex flex-col gap-4 rounded-xl border p-4 dark:border-gray-700">
+            <div class="flex flex-wrap gap-2">
+              {#each quickButtons as button (button.kind)}
+                <Button size="small" variant="outline" shape="round" onclick={() => (quickAdd = button.kind)}>
+                  + {button.label}
+                </Button>
+              {/each}
+            </div>
+            {#if quickAdd}
+              <AddRelative
+                {person}
+                people={data.people}
+                relations={data.relations}
+                kind={quickAdd}
+                onCancel={() => (quickAdd = null)}
+                onDone={async () => {
+                  quickAdd = null;
+                  await invalidateAll();
+                }}
+              />
+            {/if}
+            <form onsubmit={addRelation} class="flex flex-col gap-3 border-t pt-4 dark:border-gray-700">
+              <Text fontWeight="semi-bold">Another kind of relation</Text>
+              <Text size="small" color="muted">Godparents, friends, step and adopted family, or anything else.</Text>
+              {#if others.length === 0}
+                <Alert color="secondary" title="Name some more people first." />
+              {:else}
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Field label="Who">
+                    <Select bind:value={otherId} options={[{ value: '', label: 'Choose a person' }, ...others]} />
+                  </Field>
+                  <Field label={`is ${person.name || 'their'}'s`}>
+                    <Select bind:value={choice} options={choices} onChange={() => (qualifier = '')} />
+                  </Field>
+                  {#if qualifiers[choice]}
+                    <Field label="Kind">
+                      <Select bind:value={qualifier} options={qualifiers[choice] ?? []} />
+                    </Field>
+                  {:else if choice === 'custom'}
+                    <Field label="Relation"><Input bind:value={customLabel} placeholder="e.g. best man" /></Field>
+                  {/if}
+                </div>
+                <div>
+                  <Button type="submit" size="small" shape="round" loading={addingRelation} disabled={!otherId}>
+                    Add relation
+                  </Button>
+                </div>
+              {/if}
+            </form>
+          </div>
+        {/if}
       {/if}
     </section>
 
@@ -493,31 +638,16 @@
       </section>
     {/if}
 
-    <section>
-      {#if familyState.canContribute}
-        <div class="mb-8 flex flex-col gap-3 rounded-xl border p-4 dark:border-gray-700">
-          <Text fontWeight="semi-bold">Same person as someone else?</Text>
-          <Text size="small" color="muted">
-            Merge a duplicate into {person.name || 'this person'}: their photos and relations move here, for everyone.
-          </Text>
-          <div class="flex flex-wrap items-end gap-2">
-            <div class="min-w-60 flex-1">
-              <Select bind:value={mergeId} options={[{ value: '', label: 'Choose the duplicate' }, ...others]} />
-            </div>
-            <Button size="small" shape="round" loading={merging} disabled={!mergeId} onclick={() => merge(mergeId)}>
-              Merge
-            </Button>
-          </div>
-        </div>
-      {/if}
-
-      <Heading size="small" class="mb-4">All recorded relations</Heading>
-      {#if ownRelations.length === 0}
-        <Text color="muted">None yet.</Text>
-      {:else}
-        <ul class="flex flex-col gap-2">
+    <!-- the less common jobs, folded away until wanted -->
+    {#if ownRelations.length > 0}
+      <details class="rounded-xl border p-4 dark:border-gray-700">
+        <summary class="cursor-pointer font-semibold">Recorded relations ({ownRelations.length})</summary>
+        <Text size="small" color="muted" class="mt-2">
+          What has been recorded on {person.name || 'this person'}. The rest of their family is worked out from these.
+        </Text>
+        <ul class="mt-3 flex flex-col gap-2">
           {#each ownRelations as relation (relation.id)}
-            <li class="flex items-center gap-3">
+            <li class="flex min-h-9 items-center gap-3">
               <Text size="small" class="flex-1">{describe(relation)}</Text>
               {#if familyState.canContribute}
                 <Button size="tiny" variant="ghost" color="danger" onclick={() => removeRelation(relation)}
@@ -527,40 +657,24 @@
             </li>
           {/each}
         </ul>
-      {/if}
+      </details>
+    {/if}
 
-      {#if familyState.canContribute}
-        <form onsubmit={addRelation} class="mt-4 flex flex-col gap-3 rounded-xl border p-4 dark:border-gray-700">
-          <Text fontWeight="semi-bold">Add another kind of relation</Text>
-          <Text size="small" color="muted">Godparents, friends, step and adopted family, or anything else.</Text>
-          {#if others.length === 0}
-            <Alert color="secondary" title="Name some more people first." />
-          {:else}
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field label="Who">
-                <Select bind:value={otherId} options={[{ value: '', label: 'Choose a person' }, ...others]} />
-              </Field>
-              <Field label={`is ${person.name || 'their'}'s`}>
-                <Select bind:value={choice} options={choices} onChange={() => (qualifier = '')} />
-              </Field>
-              {#if qualifiers[choice]}
-                <Field label="Kind">
-                  <Select bind:value={qualifier} options={qualifiers[choice] ?? []} />
-                </Field>
-              {:else if choice === 'custom'}
-                <Field label="Relation"><Input bind:value={customLabel} placeholder="e.g. best man" /></Field>
-              {/if}
-            </div>
-            <Stack>
-              <div>
-                <Button type="submit" size="small" shape="round" loading={addingRelation} disabled={!otherId}>
-                  Add relation
-                </Button>
-              </div>
-            </Stack>
-          {/if}
-        </form>
-      {/if}
-    </section>
+    {#if familyState.canContribute && others.length > 0}
+      <details class="rounded-xl border p-4 dark:border-gray-700">
+        <summary class="cursor-pointer font-semibold">Same person as someone else?</summary>
+        <Text size="small" color="muted" class="mt-2">
+          Merge a duplicate into {person.name || 'this person'}: their photos and relations move here, for everyone.
+        </Text>
+        <div class="mt-3 flex flex-wrap items-end gap-2">
+          <div class="min-w-60 flex-1">
+            <Select bind:value={mergeId} options={[{ value: '', label: 'Choose the duplicate' }, ...others]} />
+          </div>
+          <Button size="small" shape="round" loading={merging} disabled={!mergeId} onclick={() => merge(mergeId)}>
+            Merge
+          </Button>
+        </div>
+      </details>
+    {/if}
   </div>
 </UserPageLayout>

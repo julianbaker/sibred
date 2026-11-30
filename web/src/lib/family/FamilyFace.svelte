@@ -6,8 +6,16 @@
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
   import type { PersonResponseDto } from '@immich/sdk';
 
-  type Props = { id: string; name: string; hasPhotos: boolean; class?: string; textClass?: string };
-  let { id, name, hasPhotos, class: className = 'size-24', textClass = 'text-3xl' }: Props = $props();
+  type Props = {
+    id: string;
+    name: string;
+    hasPhotos: boolean;
+    /** The person's updatedAt: a new value means a new picture, so the browser fetches it again. */
+    version?: string;
+    class?: string;
+    textClass?: string;
+  };
+  let { id, name, hasPhotos, version = '', class: className = 'size-24', textClass = 'text-3xl' }: Props = $props();
 
   let failed = $state(false);
   const initial = $derived(name.slice(0, 1) || '?');
@@ -15,7 +23,7 @@
 
 {#if hasPhotos && !failed}
   <img
-    src={getPeopleThumbnailUrl({ id } as PersonResponseDto, '')}
+    src={getPeopleThumbnailUrl({ id } as PersonResponseDto, version)}
     alt=""
     class="{className} shrink-0 rounded-full bg-gray-200 object-cover dark:bg-gray-700"
     loading="lazy"
