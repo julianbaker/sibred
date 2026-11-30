@@ -1,7 +1,6 @@
 <script lang="ts">
   // family fork: the family's name and the website wordmark, members, invite links and invite requests
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
-  import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
   import type { FamilyInviteRequestWithPersonDto, FamilyInviteWithPersonDto } from '#lib/family/app-login.ts';
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
@@ -37,7 +36,6 @@
   let family = $state<FamilyResponseDto | null>(data.family);
   let invites = $state<FamilyInviteWithPersonDto[]>([]);
   let requests = $state<FamilyInviteRequestWithPersonDto[]>([]);
-  let showOpenInApp = $state(false);
   let newLink = $state<string | null>(null);
 
   // new link form
@@ -457,18 +455,6 @@
           </form>
         </details>
       {/if}
-
-      <section>
-        <Heading size="small" class="mb-2">The iPhone app</Heading>
-        <Text size="small" color="muted" class="mb-4">
-          Sign the app in to this library without typing the server address or your password.
-        </Text>
-        {#if showOpenInApp}
-          <OpenInAppPanel />
-        {:else}
-          <Button shape="round" onclick={() => (showOpenInApp = true)}>Open in the App</Button>
-        {/if}
-      </section>
     {/if}
   </div>
 </UserPageLayout>

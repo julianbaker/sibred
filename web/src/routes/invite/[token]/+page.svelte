@@ -79,7 +79,7 @@
   <Stack gap={4}>
     {#if joined}
       <Text>You've joined the {preview?.familyName ?? 'family'} photo library.</Text>
-      <Text fontWeight="semi-bold">Got an iPhone? Open the app, already signed in.</Text>
+      <Text fontWeight="semi-bold">Got the sibred app on your iPhone?</Text>
       <OpenInAppPanel />
       <Button shape="round" fullWidth loading={continuing} onclick={onContinue} class="mt-2">
         Continue to the photos

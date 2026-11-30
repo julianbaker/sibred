@@ -1,73 +1,76 @@
 <script lang="ts">
   // family fork: "Open in the App". Makes a one-time sign-in code and shows it as a button on a phone,
   // or as a QR code to scan with a phone on a computer. The app opens signed in to this server.
+  // One thing to do and one line saying what it does; left-aligned (owner 2026-11-30).
   import Qrcode from '#lib/components/shared-components/Qrcode.svelte';
   import {
-    APP_LOGIN_MINUTES,
     createFamilyAppLoginCode,
     isMobileDevice,
     type FamilyAppLoginCodeResponseDto,
   } from '#lib/family/app-login.ts';
   import { getServerErrorMessage } from '#lib/utils/handle-error.ts';
-  import { Alert, Button, Stack, Text } from '@immich/ui';
+  import { Alert, Button, Text } from '@immich/ui';
   import { onDestroy, onMount } from 'svelte';
 
   let login = $state<FamilyAppLoginCodeResponseDto | null>(null);
-  let loading = $state(false);
-  let expired = $state(false);
   let errorMessage = $state('');
   let mobile = $state(false);
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // A code works once and for a few minutes. Nobody should have to think about that, so a fresh one is made
+  // just before the old one runs out and whenever the page is come back to (the old one may have been used).
   const makeCode = async () => {
-    loading = true;
-    errorMessage = '';
-    clearTimeout(expiryTimer);
+    clearTimeout(renewTimer);
     try {
       login = await createFamilyAppLoginCode();
-      expired = false;
-      // the server refuses the code after this, so stop offering it rather than let a scan fail
-      expiryTimer = setTimeout(() => (expired = true), new Date(login.expiresAt).getTime() - Date.now());
+      errorMessage = '';
+      const life = new Date(login.expiresAt).getTime() - Date.now();
+      renewTimer = setTimeout(() => void makeCode(), Math.max(life - 30_000, 30_000));
     } catch (error) {
       login = null;
       errorMessage =
-        getServerErrorMessage(error) || (error instanceof Error ? error.message : '') || 'Could not make a code';
-    } finally {
-      loading = false;
+        getServerErrorMessage(error) || (error instanceof Error ? error.message : '') || 'Could not reach the server';
+    }
+  };
+
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') {
+      void makeCode();
     }
   };
 
   onMount(() => {
     mobile = isMobileDevice(navigator.userAgent, navigator.maxTouchPoints);
     void makeCode();
+    document.addEventListener('visibilitychange', onVisible);
   });
 
-  onDestroy(() => clearTimeout(expiryTimer));
+  onDestroy(() => {
+    clearTimeout(renewTimer);
+    document.removeEventListener('visibilitychange', onVisible);
+  });
 </script>
 
-<Stack gap={3}>
+<div class="flex flex-col items-start gap-3">
   {#if errorMessage}
     <Alert color="danger" title={errorMessage} />
-  {:else if login && !expired}
+    <Button size="small" variant="outline" shape="round" onclick={makeCode}>Try Again</Button>
+  {:else if login}
     {#if mobile}
-      <Text size="small">Opens the app on this phone, already signed in.</Text>
       <!--
         The sibred:// link rather than the https one: iOS doesn't hand a link to an app when it's tapped on
-        a page of the same site, so the https link would just open this website again.
+        a page of the same site, so the https link would just open this page again.
       -->
-      <div><Button href={login.appUrl} shape="round" size="large">Open in the App</Button></div>
+      <Button href={login.appUrl} shape="round" size="large">Open in the App</Button>
+      <Text size="small" color="muted"
+        >Opens the sibred app on this phone, signed in as you. The app has to be installed first.</Text
+      >
     {:else}
-      <div class="flex flex-col items-center gap-2 self-start">
-        <Qrcode value={login.url} width={220} alt="QR code that signs the app in" />
-        <Text size="small" fontWeight="semi-bold">Scan with your iPhone camera</Text>
-      </div>
+      <Qrcode value={login.url} width={200} alt="QR code that signs the app in" />
+      <Text size="small" color="muted">
+        Point your iPhone's camera at this and tap the link that comes up. The sibred app opens, signed in as you. The
+        app has to be installed first.
+      </Text>
     {/if}
-    <Text size="small" color="muted">This works once and expires in {APP_LOGIN_MINUTES} minutes.</Text>
-  {:else if expired}
-    <Text size="small" color="muted">That code has expired. Make a new one.</Text>
   {/if}
-
-  <div>
-    <Button size="small" variant="outline" shape="round" {loading} onclick={makeCode}>New code</Button>
-  </div>
-</Stack>
+</div>

@@ -66,9 +66,10 @@
     icon={mdiCellphone}
     key="iphone-app"
     title="The iPhone app"
-    subtitle="Open sibred on your iPhone, already signed in"
+    subtitle="Sign in to the sibred app without typing anything"
   >
-    <OpenInAppPanel />
+    <!-- the accordion insets its contents; this lines them up with the heading above -->
+    <div class="-ms-4 mt-4"><OpenInAppPanel /></div>
   </SettingAccordion>
 {/if}
 
@@ -169,8 +170,8 @@
 <SettingAccordion
   icon={mdiLockSmart}
   key="user-pin-code-settings"
-  title={$t('user_pin_code_settings')}
-  subtitle={$t('user_pin_code_settings_description')}
+  title="Locked Folder PIN"
+  subtitle="The code that opens your Locked Folder. It is not used to sign in."
   autoScrollTo={true}
 >
   <ChangePinCodeSettings />
