@@ -1,5 +1,6 @@
 <script lang="ts">
   import { focusTrap } from '#lib/actions/focus-trap.ts';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import AvatarEditModal from '#lib/modals/AvatarEditModal.svelte';
   import HelpAndFeedbackModal from '#lib/modals/HelpAndFeedbackModal.svelte';
@@ -100,17 +101,20 @@
       color="secondary">{$t('sign_out')}</Button
     >
 
-    <button
-      type="button"
-      class="mt-4 text-center text-xs text-primary underline"
-      onclick={async () => {
-        onClose?.();
-        if (info) {
-          await modalManager.show(HelpAndFeedbackModal, { info });
-        }
-      }}
-    >
-      {$t('support_and_feedback')}
-    </button>
+    <!-- family fork: Immich's support pages are for whoever runs the server -->
+    {#if !familyState.inFamily || authManager.user.isAdmin}
+      <button
+        type="button"
+        class="mt-4 text-center text-xs text-primary underline"
+        onclick={async () => {
+          onClose?.();
+          if (info) {
+            await modalManager.show(HelpAndFeedbackModal, { info });
+          }
+        }}
+      >
+        {$t('support_and_feedback')}
+      </button>
+    {/if}
   </div>
 </div>

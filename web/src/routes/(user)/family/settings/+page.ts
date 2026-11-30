@@ -8,5 +8,5 @@ export const load = (async ({ url }) => {
 
   const family: FamilyResponseDto | null = await getMyFamily().catch(() => null);
 
-  return { family, meta: { title: 'Family Settings' } };
+  return { family, meta: { title: 'Family' } };
 }) satisfies PageLoad;

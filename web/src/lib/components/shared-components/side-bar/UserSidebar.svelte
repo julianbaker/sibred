@@ -2,6 +2,7 @@
   import BottomInfo from '#lib/components/shared-components/side-bar/BottomInfo.svelte';
   import RecentAlbums from '#lib/components/shared-components/side-bar/RecentAlbums.svelte';
   import Sidebar from '#lib/components/sidebar/Sidebar.svelte';
+  import { branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
@@ -53,7 +54,7 @@
 
 <Sidebar ariaLabel={$t('primary')}>
   <!-- family fork: a family library's menu (owner 2026-11-29). The places to browse, then each person's own
-       library tools, then the admin's settings. Explore, Sharing, Shared Links, Folders and Recently Added are
+       library. Explore, Sharing, Shared Links, Folders and Recently Added are
        not offered (src/lib/family/retired-pages.ts); Memories and Tags are always here, whatever the person's
        own sidebar preferences say. Search is in the top bar. -->
   {#if familyState.inFamily}
@@ -65,6 +66,8 @@
     />
     <NavbarItem title={$t('people')} href={Route.familyPeople()} icon={mdiAccountOutline} activeIcon={mdiAccount} />
     <NavbarItem title="Family Tree" href={Route.familyTree()} icon={mdiFamilyTree} />
+    <!-- who is in the family, and inviting someone: for everyone (owner 2026-11-30); the admin's tools are inside -->
+    <NavbarItem title="Family" href={Route.family()} icon={mdiAccountGroupOutline} activeIcon={mdiAccountGroup} />
     {#if config.map.enabled}
       <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
     {/if}
@@ -86,7 +89,10 @@
     </NavbarItem>
     <NavbarItem title={$t('memories')} href={Route.memories()} icon={mdiCardsOutline} activeIcon={mdiCards} />
     <NavbarItem title={$t('tags')} href={Route.tags()} icon={{ icon: mdiTagMultipleOutline, flipped: true }} />
-    <NavbarItem title={$t('utilities')} href={Route.utilities()} icon={mdiToolboxOutline} activeIcon={mdiToolbox} />
+    <!-- Immich's library tools (duplicates, large files, locations) are for whoever runs the server -->
+    {#if authManager.user.isAdmin}
+      <NavbarItem title={$t('utilities')} href={Route.utilities()} icon={mdiToolboxOutline} activeIcon={mdiToolbox} />
+    {/if}
     <NavbarItem
       title={$t('archive')}
       href={Route.archive()}
@@ -96,16 +102,6 @@
     <NavbarItem title={$t('locked_folder')} href={Route.locked()} icon={mdiLockOutline} activeIcon={mdiLock} />
     {#if config.trash.enabled}
       <NavbarItem title={$t('trash')} href={Route.trash()} icon={mdiTrashCanOutline} activeIcon={mdiTrashCan} />
-    {/if}
-
-    {#if familyState.isAdmin}
-      <NavbarGroup title="Family" size="tiny" />
-      <NavbarItem
-        title="Family Settings"
-        href={Route.family()}
-        icon={mdiAccountGroupOutline}
-        activeIcon={mdiAccountGroup}
-      />
     {/if}
   {:else}
     <!-- Immich's own menu, for a server with no family set up -->
@@ -190,5 +186,14 @@
     {/if}
   {/if}
 
-  <BottomInfo />
+  <!-- the server's disk space, status and version: for whoever runs it, not for the family -->
+  {#if !familyState.inFamily || authManager.user.isAdmin}
+    <BottomInfo />
+  {:else}
+    <!-- the credit stays for everyone (AGPL) -->
+    <p class="ms-4 mt-auto mb-6 pt-4 text-xs text-gray-500 dark:text-gray-400">
+      {branding.wordmark} · Built on
+      <a href="https://immich.app" target="_blank" rel="noopener noreferrer" class="underline">Immich</a>
+    </p>
+  {/if}
 </Sidebar>

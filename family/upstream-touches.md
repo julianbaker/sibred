@@ -95,4 +95,7 @@ Every upstream file the fork changes, and why. Check these first when merging an
 | `web/src/routes/(user)/user-settings/UserSettingsList.svelte` | in a family: usage statistics, API Keys and Features only for the server's admin; purchase and partner-sharing settings hidden; "The iPhone app" added for every member | members see the settings that are about them |
 | `web/src/lib/components/asset-viewer/DetailPanelPeople.svelte` | in a family, each person in a photo links to their family page and shows how they're related to you (`familyAssetPeople`, matched by face) | one People section in the photo's info panel instead of Immich's plus a second family list |
 | `web/src/lib/route.ts` | adds `Route.familyUnidentified()` and `Route.familyHidden()` | the People page's Unidentified and Hidden pages |
+| `web/src/lib/components/shared-components/side-bar/UserSidebar.svelte` | "Family" in the menu for every member; Utilities and the server box (disk space, status, version) only for the server's admin, with the "Built on Immich" credit kept for everyone | the family's page is for the whole family; Immich's tools and server details are for whoever runs it (owner 2026-11-30) |
+| `web/src/routes/(user)/utilities/**/+page.ts`, `web/src/lib/family/retired-pages.ts` | `leaveServerAdminPage()`: in a family, Utilities pages send anyone but the server's admin to Photos | as above |
+| `web/src/lib/components/shared-components/navigation-bar/AccountInfoPanel.svelte` | Immich's "Support & Feedback" link only for the server's admin | it leads to Immich's support pages |
 

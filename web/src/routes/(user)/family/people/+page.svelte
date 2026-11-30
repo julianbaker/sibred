@@ -187,7 +187,7 @@
             </Text>
           </div>
           <Button href={Route.family()} shape="round" variant="outline">
-            {familyState.isAdmin ? 'Family Settings' : 'Ask for an Invite'}
+            {familyState.isAdmin ? 'Invite Someone' : 'Ask for an Invite'}
           </Button>
         </section>
       {/if}
