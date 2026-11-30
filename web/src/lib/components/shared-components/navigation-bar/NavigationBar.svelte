@@ -8,6 +8,7 @@
   import SearchBar from '#lib/components/shared-components/search-bar/SearchBar.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import Wordmark from '#lib/family/Wordmark.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
@@ -30,6 +31,9 @@
   };
 
   let { onUploadClick, noBorder = false }: Props = $props();
+
+  // family fork
+  const familyViewer = $derived(familyState.inFamily && !familyState.canContribute);
 
   let shouldShowAccountInfoPanel = $state(false);
   let shouldShowNotificationPanel = $state(false);
@@ -92,7 +96,8 @@
           aria-label={$t('go_to_search')}
         />
 
-        {#if !page.url.pathname.includes('/admin') && onUploadClick}
+        <!-- family fork: a family's viewers look and download; they add nothing -->
+        {#if !page.url.pathname.includes('/admin') && onUploadClick && !familyViewer}
           <Button
             leadingIcon={mdiTrayArrowUp}
             onclick={onUploadClick}

@@ -18,7 +18,10 @@
   {/if}
 </div>
 
-<PurchaseInfo />
+<!-- family fork: Immich's buy and supporter prompts belong to Immich's own app, not a family's library -->
+{#if branding.stock}
+  <PurchaseInfo />
+{/if}
 
 <div class="mt-2 mb-6">
   <ServerStatus />

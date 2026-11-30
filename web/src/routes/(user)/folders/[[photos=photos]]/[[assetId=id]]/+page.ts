@@ -1,4 +1,5 @@
 import { QueryParameter } from '#lib/constants.ts';
+import { leaveRetiredPage } from '#lib/family/retired-pages.ts';
 import { queryClient } from '#lib/queries/client.ts';
 import { getAssetsByOriginalPathQuery, getFolderTreeQuery } from '#lib/queries/view.query.ts';
 import { authenticate } from '#lib/utils/auth.ts';
@@ -7,6 +8,8 @@ import type { PageLoad } from './$types';
 
 export const load = (async ({ url }) => {
   await authenticate(url);
+  // family fork
+  await leaveRetiredPage();
   const [root, $t] = await Promise.all([queryClient.query(getFolderTreeQuery()), getFormatter()]);
 
   let tree = root;

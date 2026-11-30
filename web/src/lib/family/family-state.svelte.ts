@@ -23,7 +23,8 @@ export class FamilyState {
 
   /**
   Loads the membership once. A failed request is not kept: the next call asks again. The in-flight
-  request is shared, and forgotten as soon as it settles.
+  request is shared, and forgotten as soon as it settles. Resolves once the membership is known for the
+  user as they are now, even if it was invalidated on the way.
   */
   load(): Promise<void> {
     if (this.#loaded) {
@@ -54,7 +55,9 @@ export class FamilyState {
         }
       });
     this.#loading = request;
-    return request;
+    // Forgotten while it was in flight (signing in announces the user more than once as a page loads): its answer
+    // was dropped, so whoever is waiting asks again rather than being told "not in a family"
+    return request.then(() => (generation === this.#generation ? undefined : this.load()));
   }
 
   /** Forgets the membership: after signing in or out, or when a role may have changed. */

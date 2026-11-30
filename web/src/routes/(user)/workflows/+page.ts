@@ -1,3 +1,4 @@
+import { leaveRetiredPage } from '#lib/family/retired-pages.ts';
 import { pluginManager } from '#lib/managers/plugin-manager.svelte.ts';
 import { queryClient } from '#lib/queries/client.ts';
 import { searchWorkflowsQuery } from '#lib/queries/workflow.query.ts';
@@ -7,6 +8,8 @@ import type { PageLoad } from './$types';
 
 export const load = (async ({ url }) => {
   await authenticate(url);
+  // family fork
+  await leaveRetiredPage();
 
   await Promise.all([queryClient.query({ ...searchWorkflowsQuery(), staleTime: 0 }), pluginManager.ready()]);
   const $t = await getFormatter();

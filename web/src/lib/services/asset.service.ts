@@ -1,4 +1,5 @@
 import { ProjectionType } from '#lib/constants.ts';
+import { familyState } from '#lib/family/family-state.svelte.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -99,6 +100,8 @@ export const getAssetBulkActions = ($t: MessageFormatter, album?: AlbumResponseD
   const CreateSharedLink: ActionItem = {
     title: $t('share'),
     icon: mdiShareVariantOutline,
+    // family fork: public links are off in a family library; photos leave by download
+    $if: () => !familyState.inFamily,
     onAction: () => modalManager.show(SharedLinkCreateModal, { assetIds }),
   };
 
@@ -187,7 +190,8 @@ export const getAssetActions = (
   const Share: ActionItem = {
     title: $t('share'),
     icon: mdiShareVariantOutline,
-    $if: () => !!(authUser && !asset.isTrashed && asset.visibility !== AssetVisibility.Locked),
+    // family fork: no public links in a family library
+    $if: () => !!(authUser && !asset.isTrashed && asset.visibility !== AssetVisibility.Locked) && !familyState.inFamily,
     onAction: () => modalManager.show(SharedLinkCreateModal, { assetIds: [asset.id] }),
   };
 

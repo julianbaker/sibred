@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import type { Snippet } from 'svelte';
   import { page } from '$app/state';
@@ -26,7 +27,10 @@
 <div class:display-none={assetViewerManager.isViewing}>
   {@render children?.()}
 </div>
-<UploadCover />
+<!-- family fork: a family's viewers add nothing, so dropping or pasting a file does nothing for them -->
+{#if !familyState.inFamily || familyState.canContribute}
+  <UploadCover />
+{/if}
 
 <style>
   :root {

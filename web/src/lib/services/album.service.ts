@@ -1,3 +1,4 @@
+import { familyState } from '#lib/family/family-state.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import AddUsersModal from '#lib/modals/AddUsersModal.svelte';
@@ -72,6 +73,8 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     title: $t('create_link'),
     icon: mdiLink,
     color: 'primary',
+    // family fork: public links are off in a family library
+    $if: () => !familyState.inFamily,
     onAction: () => modalManager.show(SharedLinkCreateModal, { albumId: album.id }),
   };
 
@@ -113,7 +116,8 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
   const Share: ActionItem = {
     title: $t('share'),
     icon: mdiShareVariantOutline,
-    $if: () => isOwned,
+    // family fork: a family's albums are shared with every member already
+    $if: () => isOwned && !familyState.inFamily,
     onAction: () => modalManager.show(AlbumOptionsModal, { album }),
   };
 

@@ -36,9 +36,12 @@ describe('FamilyState', () => {
     mocks.getMyFamily.mockReturnValueOnce(new Promise((r) => (resolve = r)));
     const loading = state.load();
     state.invalidate();
+    // whoever was waiting gets the membership as it is now, never the dropped answer and never "no family"
+    mocks.getMyFamily.mockResolvedValueOnce({ role: FamilyRole.Viewer });
     resolve({ role: FamilyRole.Admin });
     await loading;
-    expect(state.role).toBeNull();
+    expect(state.role).toBe(FamilyRole.Viewer);
+    expect(state.inFamily).toBe(true);
 
     mocks.getMyFamily.mockResolvedValue({ role: FamilyRole.Viewer });
     await state.refresh();

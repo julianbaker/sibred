@@ -1,6 +1,9 @@
 <script lang="ts">
   import SettingAccordion from '#lib/components/shared-components/settings/SettingAccordion.svelte';
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
+  import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { oauth } from '#lib/utils.ts';
@@ -9,6 +12,7 @@
     mdiAccountOutline,
     mdiApi,
     mdiBellOutline,
+    mdiCellphone,
     mdiCogOutline,
     mdiDevices,
     mdiDownload,
@@ -37,6 +41,9 @@
   import UserPurchaseSettings from './UserPurchaseSettings.svelte';
   import UserUsageStatistic from './UserUsageStatistic.svelte';
 
+  // family fork: in a family, members see the settings that are about them; the server's admin sees everything
+  const showInternals = $derived(!familyState.inFamily || authManager.user.isAdmin);
+
   const query = createPreloadedQuery(getUserConfigQuery);
   const config = $derived(query.data);
   let oauthOpen =
@@ -52,22 +59,41 @@
   <AppSettings />
 </SettingAccordion>
 
+<!-- family fork: every member can sign the iPhone app in from here (it was only in Family Settings, which
+     members can't open) -->
+{#if familyState.inFamily}
+  <SettingAccordion
+    icon={mdiCellphone}
+    key="iphone-app"
+    title="The iPhone app"
+    subtitle="Open sibred on your iPhone, already signed in"
+  >
+    <OpenInAppPanel />
+  </SettingAccordion>
+{/if}
+
 <SettingAccordion icon={mdiAccountOutline} key="account" title={$t('account')} subtitle={$t('manage_your_account')}>
   <UserProfileSettings />
 </SettingAccordion>
 
-<SettingAccordion
-  icon={mdiServerOutline}
-  key="user-usage-info"
-  title={$t('user_usage_stats')}
-  subtitle={$t('user_usage_stats_description')}
->
-  <UserUsageStatistic />
-</SettingAccordion>
+<!-- family fork: Immich's internals are for whoever runs the server -->
+{#if showInternals}
+  <SettingAccordion
+    icon={mdiServerOutline}
+    key="user-usage-info"
+    title={$t('user_usage_stats')}
+    subtitle={$t('user_usage_stats_description')}
+  >
+    <UserUsageStatistic />
+  </SettingAccordion>
+{/if}
 
-<SettingAccordion icon={mdiApi} key="api-keys" title={$t('api_keys')} subtitle={$t('manage_your_api_keys')}>
-  <UserApiKeyList />
-</SettingAccordion>
+<!-- family fork: as above -->
+{#if showInternals}
+  <SettingAccordion icon={mdiApi} key="api-keys" title={$t('api_keys')} subtitle={$t('manage_your_api_keys')}>
+    <UserApiKeyList />
+  </SettingAccordion>
+{/if}
 
 <SettingAccordion
   icon={mdiDevices}
@@ -87,14 +113,17 @@
   <DownloadSettings />
 </SettingAccordion>
 
-<SettingAccordion
-  icon={mdiFeatureSearchOutline}
-  key="feature"
-  title={$t('features')}
-  subtitle={$t('features_setting_description')}
->
-  <FeatureSettings />
-</SettingAccordion>
+<!-- family fork: as above -->
+{#if showInternals}
+  <SettingAccordion
+    icon={mdiFeatureSearchOutline}
+    key="feature"
+    title={$t('features')}
+    subtitle={$t('features_setting_description')}
+  >
+    <FeatureSettings />
+  </SettingAccordion>
+{/if}
 
 <SettingAccordion
   icon={mdiBellOutline}
@@ -147,21 +176,27 @@
   <ChangePinCodeSettings />
 </SettingAccordion>
 
-<SettingAccordion
-  icon={mdiKeyOutline}
-  key={OpenQueryParam.PURCHASE_SETTINGS}
-  title={$t('user_purchase_settings')}
-  subtitle={$t('user_purchase_settings_description')}
-  autoScrollTo={true}
->
-  <UserPurchaseSettings />
-</SettingAccordion>
+<!-- family fork: buying Immich belongs to Immich's own app -->
+{#if !familyState.inFamily}
+  <SettingAccordion
+    icon={mdiKeyOutline}
+    key={OpenQueryParam.PURCHASE_SETTINGS}
+    title={$t('user_purchase_settings')}
+    subtitle={$t('user_purchase_settings_description')}
+    autoScrollTo={true}
+  >
+    <UserPurchaseSettings />
+  </SettingAccordion>
+{/if}
 
-<SettingAccordion
-  icon={mdiAccountGroupOutline}
-  key={OpenQueryParam.SHARING}
-  title={$t('sharing')}
-  subtitle={$t('manage_sharing_with_other_users')}
->
-  <SharingSettings />
-</SettingAccordion>
+<!-- family fork: the family shares everything; partner sharing is managed by the server -->
+{#if !familyState.inFamily}
+  <SettingAccordion
+    icon={mdiAccountGroupOutline}
+    key={OpenQueryParam.SHARING}
+    title={$t('sharing')}
+    subtitle={$t('manage_sharing_with_other_users')}
+  >
+    <SharingSettings />
+  </SettingAccordion>
+{/if}

@@ -52,36 +52,54 @@
 </script>
 
 <Sidebar ariaLabel={$t('primary')}>
-  <NavbarItem title={$t('photos')} href={Route.photos()} icon={mdiImageMultipleOutline} activeIcon={mdiImageMultiple} />
-
-  <NavbarItem title={$t('explore')} href={Route.explore()} icon={mdiMagnify} />
-
-  {#if config.map.enabled}
-    <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
-  {/if}
-
-  {#if authManager.preferences.memories.enabled && authManager.preferences.memories.sidebarWeb}
-    <NavbarItem title={$t('memories')} href={Route.memories()} icon={mdiCardsOutline} activeIcon={mdiCards} />
-  {/if}
-
-  <!-- family fork: in a family, People is the family's people (faces, bios, relatives), always shown -->
-  {#if familyState.inFamily || (authManager.preferences.people.enabled && authManager.preferences.people.sidebarWeb)}
-    <NavbarItem
-      title={$t('people')}
-      href={familyState.inFamily ? Route.familyPeople() : Route.people()}
-      icon={mdiAccountOutline}
-      activeIcon={mdiAccount}
-    />
-  {/if}
-
-  {#if authManager.preferences.sharedLinks.enabled && authManager.preferences.sharedLinks.sidebarWeb}
-    <NavbarItem title={$t('shared_links')} href={Route.sharedLinks()} icon={mdiLink} />
-  {/if}
-
-  <!-- family fork -->
+  <!-- family fork: a family library's menu (owner 2026-11-29). The places to browse, then each person's own
+       library tools, then the admin's settings. Explore, Sharing, Shared Links, Folders and Recently Added are
+       not offered (src/lib/family/retired-pages.ts); Memories and Tags are always here, whatever the person's
+       own sidebar preferences say. Search is in the top bar. -->
   {#if familyState.inFamily}
+    <NavbarItem
+      title={$t('photos')}
+      href={Route.photos()}
+      icon={mdiImageMultipleOutline}
+      activeIcon={mdiImageMultiple}
+    />
+    <NavbarItem title={$t('people')} href={Route.familyPeople()} icon={mdiAccountOutline} activeIcon={mdiAccount} />
     <NavbarItem title="Family Tree" href={Route.familyTree()} icon={mdiFamilyTree} />
+    {#if config.map.enabled}
+      <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
+    {/if}
+
+    <NavbarGroup title={$t('library')} size="tiny" />
+
+    <NavbarItem title={$t('favorites')} href={Route.favorites()} icon={mdiHeartOutline} activeIcon={mdiHeart} />
+    <NavbarItem
+      title={$t('albums')}
+      href={Route.albums()}
+      icon={{ icon: mdiImageAlbum, flipped: true }}
+      bind:expanded={$recentAlbumsDropdown}
+    >
+      {#snippet items()}
+        <span in:fly={{ y: -20 }} class="hidden md:block">
+          <RecentAlbums />
+        </span>
+      {/snippet}
+    </NavbarItem>
+    <NavbarItem title={$t('memories')} href={Route.memories()} icon={mdiCardsOutline} activeIcon={mdiCards} />
+    <NavbarItem title={$t('tags')} href={Route.tags()} icon={{ icon: mdiTagMultipleOutline, flipped: true }} />
+    <NavbarItem title={$t('utilities')} href={Route.utilities()} icon={mdiToolboxOutline} activeIcon={mdiToolbox} />
+    <NavbarItem
+      title={$t('archive')}
+      href={Route.archive()}
+      icon={mdiArchiveArrowDownOutline}
+      activeIcon={mdiArchiveArrowDown}
+    />
+    <NavbarItem title={$t('locked_folder')} href={Route.locked()} icon={mdiLockOutline} activeIcon={mdiLock} />
+    {#if config.trash.enabled}
+      <NavbarItem title={$t('trash')} href={Route.trash()} icon={mdiTrashCanOutline} activeIcon={mdiTrashCan} />
+    {/if}
+
     {#if familyState.isAdmin}
+      <NavbarGroup title="Family" size="tiny" />
       <NavbarItem
         title="Family Settings"
         href={Route.family()}
@@ -89,61 +107,87 @@
         activeIcon={mdiAccountGroup}
       />
     {/if}
-  {/if}
-
-  <NavbarItem
-    title={$t('sharing')}
-    href={Route.sharing()}
-    icon={mdiAccountMultipleOutline}
-    activeIcon={mdiAccountMultiple}
-  />
-
-  <NavbarGroup title={$t('library')} size="tiny" />
-
-  <NavbarItem title={$t('favorites')} href={Route.favorites()} icon={mdiHeartOutline} activeIcon={mdiHeart} />
-
-  <NavbarItem
-    title={$t('albums')}
-    href={Route.albums()}
-    icon={{ icon: mdiImageAlbum, flipped: true }}
-    bind:expanded={$recentAlbumsDropdown}
-  >
-    {#snippet items()}
-      <span in:fly={{ y: -20 }} class="hidden md:block">
-        <RecentAlbums />
-      </span>
-    {/snippet}
-  </NavbarItem>
-
-  {#if authManager.preferences.tags.enabled && authManager.preferences.tags.sidebarWeb}
-    <NavbarItem title={$t('tags')} href={Route.tags()} icon={{ icon: mdiTagMultipleOutline, flipped: true }} />
-  {/if}
-
-  {#if authManager.preferences.recentlyAdded.sidebarWeb}
+  {:else}
+    <!-- Immich's own menu, for a server with no family set up -->
     <NavbarItem
-      title={$t('recently_added')}
-      href={Route.recentlyAdded()}
-      icon={{ icon: mdiUploadOutline, flipped: true }}
+      title={$t('photos')}
+      href={Route.photos()}
+      icon={mdiImageMultipleOutline}
+      activeIcon={mdiImageMultiple}
     />
-  {/if}
 
-  {#if authManager.preferences.folders.enabled && authManager.preferences.folders.sidebarWeb}
-    <NavbarItem title={$t('folders')} href={Route.folders()} icon={{ icon: mdiFolderOutline, flipped: true }} />
-  {/if}
+    <NavbarItem title={$t('explore')} href={Route.explore()} icon={mdiMagnify} />
 
-  <NavbarItem title={$t('utilities')} href={Route.utilities()} icon={mdiToolboxOutline} activeIcon={mdiToolbox} />
+    {#if config.map.enabled}
+      <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
+    {/if}
 
-  <NavbarItem
-    title={$t('archive')}
-    href={Route.archive()}
-    icon={mdiArchiveArrowDownOutline}
-    activeIcon={mdiArchiveArrowDown}
-  />
+    {#if authManager.preferences.memories.enabled && authManager.preferences.memories.sidebarWeb}
+      <NavbarItem title={$t('memories')} href={Route.memories()} icon={mdiCardsOutline} activeIcon={mdiCards} />
+    {/if}
 
-  <NavbarItem title={$t('locked_folder')} href={Route.locked()} icon={mdiLockOutline} activeIcon={mdiLock} />
+    {#if authManager.preferences.people.enabled && authManager.preferences.people.sidebarWeb}
+      <NavbarItem title={$t('people')} href={Route.people()} icon={mdiAccountOutline} activeIcon={mdiAccount} />
+    {/if}
 
-  {#if config.trash.enabled}
-    <NavbarItem title={$t('trash')} href={Route.trash()} icon={mdiTrashCanOutline} activeIcon={mdiTrashCan} />
+    {#if authManager.preferences.sharedLinks.enabled && authManager.preferences.sharedLinks.sidebarWeb}
+      <NavbarItem title={$t('shared_links')} href={Route.sharedLinks()} icon={mdiLink} />
+    {/if}
+
+    <NavbarItem
+      title={$t('sharing')}
+      href={Route.sharing()}
+      icon={mdiAccountMultipleOutline}
+      activeIcon={mdiAccountMultiple}
+    />
+
+    <NavbarGroup title={$t('library')} size="tiny" />
+
+    <NavbarItem title={$t('favorites')} href={Route.favorites()} icon={mdiHeartOutline} activeIcon={mdiHeart} />
+
+    <NavbarItem
+      title={$t('albums')}
+      href={Route.albums()}
+      icon={{ icon: mdiImageAlbum, flipped: true }}
+      bind:expanded={$recentAlbumsDropdown}
+    >
+      {#snippet items()}
+        <span in:fly={{ y: -20 }} class="hidden md:block">
+          <RecentAlbums />
+        </span>
+      {/snippet}
+    </NavbarItem>
+
+    {#if authManager.preferences.tags.enabled && authManager.preferences.tags.sidebarWeb}
+      <NavbarItem title={$t('tags')} href={Route.tags()} icon={{ icon: mdiTagMultipleOutline, flipped: true }} />
+    {/if}
+
+    {#if authManager.preferences.recentlyAdded.sidebarWeb}
+      <NavbarItem
+        title={$t('recently_added')}
+        href={Route.recentlyAdded()}
+        icon={{ icon: mdiUploadOutline, flipped: true }}
+      />
+    {/if}
+
+    {#if authManager.preferences.folders.enabled && authManager.preferences.folders.sidebarWeb}
+      <NavbarItem title={$t('folders')} href={Route.folders()} icon={{ icon: mdiFolderOutline, flipped: true }} />
+    {/if}
+
+    <NavbarItem title={$t('utilities')} href={Route.utilities()} icon={mdiToolboxOutline} activeIcon={mdiToolbox} />
+
+    <NavbarItem
+      title={$t('archive')}
+      href={Route.archive()}
+      icon={mdiArchiveArrowDownOutline}
+      activeIcon={mdiArchiveArrowDown}
+    />
+
+    <NavbarItem title={$t('locked_folder')} href={Route.locked()} icon={mdiLockOutline} activeIcon={mdiLock} />
+
+    {#if config.trash.enabled}
+      <NavbarItem title={$t('trash')} href={Route.trash()} icon={mdiTrashCanOutline} activeIcon={mdiTrashCan} />
+    {/if}
   {/if}
 
   <BottomInfo />

@@ -1,3 +1,4 @@
+import { leaveRetiredPage } from '#lib/family/retired-pages.ts';
 import { getAllAlbumsQuery } from '#lib/queries/album.query.ts';
 import { queryClient } from '#lib/queries/client.ts';
 import { authenticate } from '#lib/utils/auth.ts';
@@ -7,6 +8,8 @@ import type { PageLoad } from './$types';
 
 export const load = (async ({ url }) => {
   await authenticate(url);
+  // family fork
+  await leaveRetiredPage();
   await queryClient.query({ ...getAllAlbumsQuery({ isShared: true }), staleTime: 0 });
   const partners = await getPartners({ direction: PartnerDirection.SharedWith });
   const $t = await getFormatter();
