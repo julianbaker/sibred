@@ -409,28 +409,32 @@
 
 <UserPageLayout title={data.meta.title}>
   <div class="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16">
-    <!-- the person, centred, as on the mobile app: face, name, how they're related to you, dates, then what you
-         can do: the tree, Edit, and everything else under More -->
-    <header class="flex flex-col items-center gap-1 text-center">
-      <FamilyFace
-        id={person.id}
-        name={person.name}
-        hasPhotos={person.faceCount > 0}
-        version={person.updatedAt}
-        class="mb-3 size-32"
-        textClass="text-5xl"
-      />
-      <Heading size="large">{person.name || 'Unnamed person'}</Heading>
-      {#if isMe}
-        <Text color="muted">This is you</Text>
-      {:else if person.relationToMe && person.relationToMe.key !== 'self'}
-        <Text color="muted">Your {person.relationToMe.label}</Text>
-      {/if}
-      {#if person.birthDate}<Text size="small" color="muted">Born {formatDate(person.birthDate)}</Text>{/if}
-      {#if person.deathDate}<Text size="small" color="muted">Died {formatDate(person.deathDate)}</Text>{/if}
+    <!-- the person, left-aligned (owner 2026-11-30): face, then name, how they're related to you and dates, then
+         what you can do: the tree, Edit, and everything else under More -->
+    <header class="flex flex-col items-start gap-1">
+      <div class="mb-3 flex items-center gap-5">
+        <FamilyFace
+          id={person.id}
+          name={person.name}
+          hasPhotos={person.faceCount > 0}
+          version={person.updatedAt}
+          class="size-28"
+          textClass="text-4xl"
+        />
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <Heading size="large">{person.name || 'Unnamed person'}</Heading>
+          {#if isMe}
+            <Text color="muted">This is you</Text>
+          {:else if person.relationToMe && person.relationToMe.key !== 'self'}
+            <Text color="muted">Your {person.relationToMe.label}</Text>
+          {/if}
+          {#if person.birthDate}<Text size="small" color="muted">Born {formatDate(person.birthDate)}</Text>{/if}
+          {#if person.deathDate}<Text size="small" color="muted">Died {formatDate(person.deathDate)}</Text>{/if}
+        </div>
+      </div>
 
       {#if !editing}
-        <div class="mt-4 flex items-center justify-center gap-2">
+        <div class="flex items-center gap-2">
           <Button href={Route.familyTree({ focus: person.id })} shape="round" leadingIcon={mdiFamilyTree}>
             Family Tree
           </Button>
