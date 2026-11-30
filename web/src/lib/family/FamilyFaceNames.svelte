@@ -12,7 +12,8 @@
   import type { Size } from '#lib/utils/container-utils.ts';
   import { getBoundingBox, zoomImageToBase64 } from '#lib/utils/people-utils.ts';
   import type { AssetFaceResponseDto, AssetResponseDto } from '@immich/sdk';
-  import { modalManager } from '@immich/ui';
+  import { Icon, modalManager } from '@immich/ui';
+  import { mdiPlus } from '@mdi/js';
 
   type Props = { asset: AssetResponseDto; overlaySize: Size };
   let { asset, overlaySize }: Props = $props();
@@ -79,14 +80,31 @@
   };
 </script>
 
+<!-- a box round every face, as the mobile app draws them; the name (or +) sits just under it -->
+{#each labels as label (label.face.id)}
+  <button
+    type="button"
+    class="pointer-events-auto absolute rounded-lg border-2 border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.25)] transition-colors hover:border-white focus-visible:outline-2 focus-visible:outline-white"
+    style="left: {label.box.left}px; top: {label.box.top}px; width: {label.box.width}px; height: {label.box.height}px;"
+    aria-label={label.name ? `${label.name}’s face` : 'The face of someone not named yet'}
+    tabindex="-1"
+    onpointerenter={() => assetViewerManager.setHighlightedFaces([label.face])}
+    onpointerleave={() => assetViewerManager.clearHighlightedFaces()}
+    onclick={(event) => {
+      event.stopPropagation();
+      void open(label);
+    }}
+  ></button>
+{/each}
+
 {#each placement.labels as placed (placed.faceId)}
   {const label = $derived(byFaceId.get(placed.faceId))}
   {#if label}
     <button
       type="button"
-      class="pointer-events-auto absolute truncate rounded-full bg-white/90 text-sm font-medium text-black shadow-md transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-white {label.name
-        ? 'px-2.5'
-        : 'text-base leading-none'}"
+      class="pointer-events-auto absolute rounded-full bg-white/90 text-sm font-medium text-black shadow-md transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-white {label.name
+        ? 'truncate px-2.5'
+        : 'flex items-center justify-center'}"
       style="left: {placed.rect.left}px; top: {placed.rect.top}px; height: {placed.rect.height}px; {label.name
         ? `max-width: ${placed.rect.width + 16}px`
         : `width: ${placed.rect.width}px`};"
@@ -98,7 +116,12 @@
         void open(label);
       }}
     >
-      {label.name || '+'}
+      {#if label.name}
+        {label.name}
+      {:else}
+        <!-- an icon, not the character: a "+" in text sits off-centre in a circle -->
+        <Icon icon={mdiPlus} size="18" aria-hidden />
+      {/if}
     </button>
   {/if}
 {/each}
