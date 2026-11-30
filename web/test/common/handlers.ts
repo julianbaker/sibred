@@ -18,6 +18,10 @@ export const createHandlers = (data: MockData): Handlers => {
   };
 
   return {
+    // family fork: Immich's own page tests run as a server with no family (stock menu and branding); the family
+    // pages' tests give their own answers
+    getMyFamily: () => ({ status: 404, json: { message: 'Not in a family', statusCode: 404 } }),
+    getFamilyBranding: () => ({ json: { wordmark: '', appUrl: null } }),
     getServerConfig: () => ({ json: data.serverConfig }),
     getPublicConfig: () => ({ json: data.publicConfig }),
     getUserConfig: () => ({ json: data.userConfig }),

@@ -1,11 +1,12 @@
 import { FamilyState } from '#lib/family/family-state.svelte.ts';
 import { FamilyRole } from '@immich/sdk';
-import { HttpError } from '@oazapfts/runtime';
 
 const mocks = vi.hoisted(() => ({ getMyFamily: vi.fn() }));
 vi.mock('@immich/sdk', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getMyFamily: mocks.getMyFamily,
+  // the SDK's own test is "an HttpError"; here anything carrying a status stands in for one
+  isHttpError: (error: unknown) => typeof (error as { status?: unknown } | null)?.status === 'number',
 }));
 
 describe('FamilyState', () => {
@@ -59,7 +60,7 @@ describe('FamilyState', () => {
     expect(state.inFamily).toBe(false);
     expect(state.noFamily).toBe(false);
 
-    mocks.getMyFamily.mockRejectedValueOnce(new HttpError(404, { message: 'Not Found' }, new Headers()));
+    mocks.getMyFamily.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }));
     await state.load();
     expect(state.noFamily).toBe(true);
 
