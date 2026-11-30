@@ -12,11 +12,13 @@
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
     FamilyPersonKind,
+    createFace,
     createFamilyPerson,
     deleteFace,
     getFamilyPeople,
     getFamilyRelations,
     reassignFacesById,
+    type AssetFaceCreateDto,
     type AssetFaceResponseDto,
     type FamilyPersonResponseDto,
     type FamilyRelationResponseDto,
@@ -27,7 +29,10 @@
   import { goto } from '$app/navigation';
 
   type Props = {
-    face: AssetFaceResponseDto;
+    /** The face in the photo; null for one being marked by hand (see `newFace`). */
+    face: AssetFaceResponseDto | null;
+    /** A box someone drew for a face the photo missed (Tag Someone): saved as a new face on whoever is chosen. */
+    newFace?: Omit<AssetFaceCreateDto, 'personId'>;
     /** The family's person for this face, when it has one (their id opens their page). */
     personId: string | null;
     name: string;
@@ -38,10 +43,10 @@
     /** Resolves true when something changed, so the photo's faces are fetched again. */
     onClose: (changed?: boolean) => void;
   };
-  let { face, personId, name, picture, namedInPhoto, onClose }: Props = $props();
+  let { face, newFace, personId, name, picture, namedInPhoto, onClose }: Props = $props();
 
   // a face with no name starts on the chooser; members only (viewers look)
-  let choosing = $state(!name && familyState.canContribute);
+  let choosing = $state((!name || !!newFace) && familyState.canContribute);
   let search = $state('');
   let busy = $state(false);
   let people = $state<FamilyPersonResponseDto[] | null>(null);
@@ -83,7 +88,12 @@
   const assign = async (target: () => Promise<string>, failure: string) => {
     busy = true;
     try {
-      await reassignFacesById({ id: await target(), faceDto: { id: face.id } });
+      const id = await target();
+      if (newFace) {
+        await createFace({ assetFaceCreateDto: { ...newFace, personId: id } });
+      } else if (face) {
+        await reassignFacesById({ id, faceDto: { id: face.id } });
+      }
       onClose(true);
     } catch (error) {
       handleError(error, failure);
@@ -109,6 +119,9 @@
     }, 'Could not add them');
 
   const removeName = async () => {
+    if (!face) {
+      return;
+    }
     busy = true;
     try {
       await deleteFace({ id: face.id, assetFaceDeleteDto: { force: false } });

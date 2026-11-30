@@ -12,6 +12,7 @@
   import { Button, IconButton, Text } from '@immich/ui';
   import { mdiEye, mdiEyeOff, mdiPencil, mdiPlus } from '@mdi/js';
   import { DateTime } from 'luxon';
+  import { tick } from 'svelte';
   import { t } from 'svelte-i18n';
 
   type Props = {
@@ -68,6 +69,17 @@
       }
     }
   };
+
+  // family fork: on a phone the info panel covers the photo, so it steps aside for the box to be placed
+  const tagSomeone = async () => {
+    if (globalThis.matchMedia?.('(max-width: 767px)').matches) {
+      assetViewerManager.closeDetailPanel();
+      // let the photo take the freed space first: the box is placed from the photo's size at that moment
+      await tick();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    assetViewerManager.toggleFaceEditMode();
+  };
 </script>
 
 {#if !authManager.isSharedLink}
@@ -91,14 +103,7 @@
             <!-- family fork: in a family, names are added and corrected on the faces in the photo
                  (FamilyFaceNames); what's left here is marking someone the photo missed, in words -->
             {#if familyState.inFamily}
-              <Button
-                size="small"
-                variant="ghost"
-                shape="round"
-                onclick={() => assetViewerManager.toggleFaceEditMode()}
-              >
-                Tag Someone
-              </Button>
+              <Button size="small" variant="ghost" shape="round" onclick={tagSomeone}>Tag Someone</Button>
             {:else}
               <IconButton
                 aria-label={$t('tag_people')}

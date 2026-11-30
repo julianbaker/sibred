@@ -1,6 +1,8 @@
 <script lang="ts">
   import { shortcut } from '#lib/actions/shortcut.ts';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
+  import FamilyFaceModal from '#lib/family/FamilyFaceModal.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import FaceCreateTagModal from '#lib/modals/CreateFaceModal.svelte';
   import { executeMutation } from '#lib/queries/client.ts';
@@ -37,6 +39,7 @@
 
   let searchTerm = $state('');
   let faceBoxPosition = $state({ left: 0, top: 0, width: 0, height: 0 });
+  let boxPlacedByHand = false;
 
   let filteredCandidates = $derived(
     searchTerm
@@ -80,6 +83,9 @@
 
     canvas.add(faceRect);
     canvas.setActiveObject(faceRect);
+    // family fork: until someone moves the box it follows the picture's middle (see the effect below)
+    faceRect.on('moving', () => (boxPlacedByHand = true));
+    faceRect.on('scaling', () => (boxPlacedByHand = true));
     setDefaultFaceRectanglePosition(faceRect);
   };
 
@@ -103,11 +109,12 @@
   });
 
   const setDefaultFaceRectanglePosition = (faceRect: Rect) => {
-    const { offsetX, offsetY } = imageContentMetrics;
+    const { offsetX, offsetY, contentWidth, contentHeight } = imageContentMetrics;
 
+    // family fork: start in the middle of the picture (a fixed 200 pixels in put it off the edge of a small one)
     faceRect.set({
-      top: offsetY + 200,
-      left: offsetX + 200,
+      top: offsetY + contentHeight / 2,
+      left: offsetX + contentWidth / 2,
     });
 
     faceRect.setCoords();
@@ -128,7 +135,9 @@
       return;
     }
 
-    if (!isFaceRectIntersectingCanvas(faceRect, canvas)) {
+    // family fork: also while the box is untouched, so it ends up in the middle of the picture once the picture
+    // has its final size (an info panel closing changes it just after this opens)
+    if (!boxPlacedByHand || !isFaceRectIntersectingCanvas(faceRect, canvas)) {
       setDefaultFaceRectanglePosition(faceRect);
     }
   });
@@ -353,6 +362,29 @@
     }
   };
 
+  // family fork: in a family the box is finished in the family's own "Who is this?" panel (the same one a face
+  // the photo found opens), not Immich's picker
+  const chooseFamilyPerson = async () => {
+    const data = getFaceCroppedCoordinates();
+    if (!data) {
+      toastManager.warning($t('error_tag_face_bounding_box'));
+      return;
+    }
+    const changed = await modalManager.show(FamilyFaceModal, {
+      face: null,
+      newFace: { assetId, ...data },
+      personId: null,
+      name: '',
+      picture: getFacePreviewUrl(data) ?? null,
+      namedInPhoto: faceManager.people.filter((person) => person.name).map((person) => person.id),
+    });
+    if (changed) {
+      await assetViewerManager.setAssetId(assetId);
+      faceManager.clear();
+      onClose();
+    }
+  };
+
   onDestroy(() => {
     onClose();
   });
@@ -371,54 +403,65 @@
 >
   <canvas bind:this={canvasEl} data-testid="face-editor" class="absolute inset-s-0 top-0"></canvas>
 
-  <div
-    data-testid="face-selector"
-    bind:this={faceSelectorEl}
-    class="absolute inset-s-[calc(50%-125px)] top-[calc(50%-250px)] w-62.5 max-w-62.5 rounded-xl border border-gray-200 bg-white px-2 py-4 backdrop-blur-sm transition-[top,left] duration-200 ease-out dark:border-gray-800 dark:bg-immich-dark-gray dark:text-immich-dark-fg"
-  >
-    <p class="text-center text-sm">{$t('select_person_to_tag')}</p>
-
-    <div class="relative my-3">
-      <Input placeholder={$t('search_people')} bind:value={searchTerm} bind:ref={searchInputEl} size="tiny" />
+  {#if familyState.inFamily}
+    <!-- family fork: one bar of words in place of Immich's floating picker -->
+    <div
+      class="absolute inset-x-3 bottom-3 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-2xl bg-white px-4 py-3 shadow-lg dark:bg-immich-dark-gray dark:text-immich-dark-fg"
+    >
+      <p class="min-w-40 flex-1 text-sm">Move and resize the box so it fits their face.</p>
+      <Button size="small" shape="round" onclick={chooseFamilyPerson}>Who Is This?</Button>
+      <Button size="small" shape="round" variant="ghost" onclick={onClose}>Cancel</Button>
     </div>
+  {:else}
+    <div
+      data-testid="face-selector"
+      bind:this={faceSelectorEl}
+      class="absolute inset-s-[calc(50%-125px)] top-[calc(50%-250px)] w-62.5 max-w-62.5 rounded-xl border border-gray-200 bg-white px-2 py-4 backdrop-blur-sm transition-[top,left] duration-200 ease-out dark:border-gray-800 dark:bg-immich-dark-gray dark:text-immich-dark-fg"
+    >
+      <p class="text-center text-sm">{$t('select_person_to_tag')}</p>
 
-    <div bind:this={scrollableListEl} class="mt-2 h-62.5 overflow-y-auto">
-      {#if filteredCandidates.length > 0}
-        <div class="mt-2 rounded-lg">
-          {#each filteredCandidates as person (person.id)}
-            <button
-              onclick={() => tagFace(person)}
-              type="button"
-              class="flex w-full place-items-center gap-2 rounded-lg py-2 ps-1 pe-4 hover:bg-immich-primary/25"
-            >
-              <ImageThumbnail
-                curve
-                shadow
-                url={getPeopleThumbnailUrl(person)}
-                altText={person.name}
-                title={person.name}
-                widthStyle="30px"
-                heightStyle="30px"
-              />
-              <p class="text-sm">
-                {person.name}
-              </p>
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <div class="flex items-center justify-center py-4">
-          <p class="text-sm text-gray-500">{$t('no_people_found')}</p>
-        </div>
-      {/if}
+      <div class="relative my-3">
+        <Input placeholder={$t('search_people')} bind:value={searchTerm} bind:ref={searchInputEl} size="tiny" />
+      </div>
+
+      <div bind:this={scrollableListEl} class="mt-2 h-62.5 overflow-y-auto">
+        {#if filteredCandidates.length > 0}
+          <div class="mt-2 rounded-lg">
+            {#each filteredCandidates as person (person.id)}
+              <button
+                onclick={() => tagFace(person)}
+                type="button"
+                class="flex w-full place-items-center gap-2 rounded-lg py-2 ps-1 pe-4 hover:bg-immich-primary/25"
+              >
+                <ImageThumbnail
+                  curve
+                  shadow
+                  url={getPeopleThumbnailUrl(person)}
+                  altText={person.name}
+                  title={person.name}
+                  widthStyle="30px"
+                  heightStyle="30px"
+                />
+                <p class="text-sm">
+                  {person.name}
+                </p>
+              </button>
+            {/each}
+          </div>
+        {:else}
+          <div class="flex items-center justify-center py-4">
+            <p class="text-sm text-gray-500">{$t('no_people_found')}</p>
+          </div>
+        {/if}
+      </div>
+
+      <Button size="small" fullWidth onclick={showCreateFaceModal} variant="outline" class="mt-2">
+        {$t('create_person')}
+      </Button>
+
+      <Button size="small" fullWidth onclick={onClose} color="danger" class="mt-2">
+        {$t('cancel')}
+      </Button>
     </div>
-
-    <Button size="small" fullWidth onclick={showCreateFaceModal} variant="outline" class="mt-2">
-      {$t('create_person')}
-    </Button>
-
-    <Button size="small" fullWidth onclick={onClose} color="danger" class="mt-2">
-      {$t('cancel')}
-    </Button>
-  </div>
+  {/if}
 </div>
