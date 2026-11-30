@@ -1,5 +1,6 @@
 <script lang="ts">
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
+  import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
@@ -55,6 +56,17 @@
         return { formattedBirthDate, formattedAge, ...person };
       }),
   );
+
+  // family fork: the family's record of someone in this photo (their family page, how they're related to you),
+  // found through any of their faces here
+  const familyOf = (personId: string) => {
+    for (const face of faceManager.facesByPersonId.get(personId) ?? []) {
+      const match = familyAssetPeople.byFaceId.get(face.id);
+      if (match) {
+        return match;
+      }
+    }
+  };
 </script>
 
 {#if !authManager.isSharedLink}
@@ -107,9 +119,10 @@
         {const isHighlighted = $derived(
           personFaces.some((f) => assetViewerManager.highlightedFaces.some((b) => b.id === f.id)),
         )}
+        {const family = $derived(familyOf(person.id))}
         <a
           class="group outline-none"
-          href={Route.viewPerson(person, { previousRoute })}
+          href={family ? Route.familyPerson({ id: family.personId }) : Route.viewPerson(person, { previousRoute })}
           onfocus={() => assetViewerManager.setHighlightedFaces(personFaces)}
           onblur={() => assetViewerManager.clearHighlightedFaces()}
           onpointerenter={() => assetViewerManager.setHighlightedFaces(personFaces)}
@@ -130,6 +143,12 @@
           {#if person.birthDate && person.formattedAge}
             <p class="font-light {visiblePeople.length > 6 ? 'text-xs' : ''}" title={person.formattedBirthDate!}>
               {person.formattedAge}
+            </p>
+          {/if}
+          <!-- family fork -->
+          {#if family?.relationToMe}
+            <p class="font-light text-gray-500 dark:text-gray-400 {visiblePeople.length > 6 ? 'text-xs' : ''}">
+              {family.relationToMe.key === 'self' ? 'You' : `Your ${family.relationToMe.label}`}
             </p>
           {/if}
         </a>

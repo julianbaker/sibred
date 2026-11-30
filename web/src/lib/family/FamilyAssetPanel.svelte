@@ -1,24 +1,22 @@
 <script lang="ts">
-  // family fork: who is in the photo (age then, relation to you) and the family's comments
+  // family fork: the family's comments on a photo. Who is in it is shown once, in the People section above
+  // (DetailPanelPeople), from familyAssetPeople, which this loads
+  import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
-  import { Route } from '#lib/route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
     createFamilyComment,
     deleteFamilyComment,
-    getFamilyAssetPeople,
     getFamilyComments,
     type AssetResponseDto,
-    type FamilyAssetPersonResponseDto,
     type FamilyCommentResponseDto,
   } from '@immich/sdk';
   import { Button, Icon, IconButton, Text, Textarea } from '@immich/ui';
-  import { mdiAccountMultipleOutline, mdiCommentTextOutline, mdiDeleteOutline } from '@mdi/js';
+  import { mdiCommentTextOutline, mdiDeleteOutline } from '@mdi/js';
 
   type Props = { asset: AssetResponseDto };
   let { asset }: Props = $props();
 
-  let people = $state<FamilyAssetPersonResponseDto[]>([]);
   let comments = $state<FamilyCommentResponseDto[]>([]);
   let text = $state('');
   let sending = $state(false);
@@ -26,17 +24,11 @@
   const load = async (assetId: string) => {
     await familyState.load();
     if (!familyState.inFamily) {
+      familyAssetPeople.clear();
       return;
     }
-    try {
-      [people, comments] = await Promise.all([
-        getFamilyAssetPeople({ id: assetId }),
-        getFamilyComments({ id: assetId }),
-      ]);
-    } catch {
-      people = [];
-      comments = [];
-    }
+    void familyAssetPeople.load(assetId);
+    comments = await getFamilyComments({ id: assetId }).catch(() => []);
   };
 
   $effect(() => {
@@ -73,28 +65,6 @@
 </script>
 
 {#if familyState.inFamily}
-  {#if people.length > 0}
-    <section class="p-4">
-      <div class="flex items-center gap-2 pb-2">
-        <Icon icon={mdiAccountMultipleOutline} size="20" />
-        <Text size="small" fontWeight="semi-bold">In this photo</Text>
-      </div>
-      <ul class="flex flex-col gap-1">
-        {#each people as person (person.faceId)}
-          <li>
-            <a href={Route.familyPerson({ id: person.personId })} class="hover:text-primary">
-              <Text size="small">
-                <span class="font-medium">{person.name || 'Unnamed'}</span>{#if person.age !== null},
-                  {person.age}{/if}{#if person.relationToMe}
-                  <span class="text-gray-500 dark:text-gray-400"> · your {person.relationToMe.label}</span>{/if}
-              </Text>
-            </a>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-
   <section class="p-4">
     <div class="flex items-center gap-2 pb-2">
       <Icon icon={mdiCommentTextOutline} size="20" />
@@ -126,7 +96,8 @@
         </li>
       {/each}
     </ul>
-    {#if familyState.canContribute}
+    <!-- viewers may comment too (owner 2026-11-25) -->
+    {#if familyState.inFamily}
       <form {onsubmit} class="mt-3 flex flex-col gap-2">
         <Textarea bind:value={text} placeholder="Add a comment: who, where, when…" />
         <div>

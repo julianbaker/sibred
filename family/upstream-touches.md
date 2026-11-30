@@ -93,4 +93,6 @@ Every upstream file the fork changes, and why. Check these first when merging an
 | `web/src/lib/components/shared-components/navigation-bar/NavigationBar.svelte` | no Upload button for a family's viewers | viewers add nothing |
 | `web/src/lib/components/shared-components/side-bar/BottomInfo.svelte` | Immich's buy and supporter prompt only with stock branding | it belongs to Immich's own app |
 | `web/src/routes/(user)/user-settings/UserSettingsList.svelte` | in a family: usage statistics, API Keys and Features only for the server's admin; purchase and partner-sharing settings hidden; "The iPhone app" added for every member | members see the settings that are about them |
+| `web/src/lib/components/asset-viewer/DetailPanelPeople.svelte` | in a family, each person in a photo links to their family page and shows how they're related to you (`familyAssetPeople`, matched by face) | one People section in the photo's info panel instead of Immich's plus a second family list |
+| `web/src/lib/route.ts` | adds `Route.familyUnidentified()` and `Route.familyHidden()` | the People page's Unidentified and Hidden pages |
 
