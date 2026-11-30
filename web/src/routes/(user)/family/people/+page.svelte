@@ -1,15 +1,17 @@
 <script lang="ts">
-  // family fork: everyone in the family tree, with or without photos
+  // family fork: everyone in the family as a grid of faces, the same way as the mobile app's People: your
+  // relatives first, then everyone else, then pets, in the order chosen. Faces nobody has named are a page of
+  // their own (Unidentified), from the row at the bottom, and hidden people a page below that.
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
-  import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import FamilyPageLink from '#lib/family/FamilyPageLink.svelte';
+  import FamilyPeopleGrid from '#lib/family/FamilyPeopleGrid.svelte';
   import { familyState } from '#lib/family/family-state.svelte.ts';
-  import { bySurname, lifespan } from '#lib/family/format.ts';
+  import { groupPeople, peoplePrefs, type PeopleShown, type PeopleSort } from '#lib/family/people-order.ts';
   import { Route } from '#lib/route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
-  import { FamilyPersonKind, createFamilyPerson, updateFamilyPerson, type FamilyPersonResponseDto } from '@immich/sdk';
+  import { FamilyPersonKind, createFamilyPerson } from '@immich/sdk';
   import { Alert, Button, Field, Input, Stack, Text } from '@immich/ui';
-  import { onMount } from 'svelte';
-  import { goto, invalidateAll } from '$app/navigation';
+  import { goto } from '$app/navigation';
   import type { PageData } from './$types';
 
   type Props = { data: PageData };
@@ -20,45 +22,26 @@
   let newKind = $state<FamilyPersonKind>(FamilyPersonKind.Person);
   let adding = $state(false);
 
-  onMount(() => void familyState.load());
-
-  // hidden people stay out of the lists until someone asks for them, like the People page on iOS
-  const matchesSearch = (person: FamilyPersonResponseDto) =>
-    person.name.toLowerCase().includes(search.trim().toLowerCase());
-  const hiddenPeople = $derived((data.people ?? []).filter((person) => person.isHidden));
-  const hiddenMatches = $derived(hiddenPeople.filter((person) => matchesSearch(person)).sort(bySurname));
-  let showHidden = $state(false);
-  let unhiding = $state<string | null>(null);
-
-  const people = $derived((data.people ?? []).filter((person) => !person.isHidden && matchesSearch(person)));
-  const named = $derived(
-    people.filter((person) => person.name && person.kind === FamilyPersonKind.Person).sort(bySurname),
+  const groups = $derived(
+    groupPeople(data.people ?? [], { sort: $peoplePrefs.sort, withoutPhotos: $peoplePrefs.withoutPhotos, search }),
   );
-  const unnamedCount = $derived(
-    people.filter((person) => !person.name && person.kind === FamilyPersonKind.Person).length,
+  const shown = $derived($peoplePrefs.shown);
+  const showPeople = $derived(shown !== 'pets');
+  const showPets = $derived(shown !== 'people');
+  const nothing = $derived(
+    (!showPeople || groups.relatives.length + groups.others.length === 0) && (!showPets || groups.pets.length === 0),
   );
-  // pets found by pet recognition start without a name; show them so someone can name them
-  const pets = $derived(
-    (data.people ?? [])
-      .filter((person) => !person.isHidden && person.kind === FamilyPersonKind.Pet)
-      .filter((person) => !search.trim() || person.name.toLowerCase().includes(search.trim().toLowerCase()))
-      .sort((a, b) =>
-        a.name && b.name ? a.name.localeCompare(b.name) : a.name ? -1 : b.name ? 1 : b.faceCount - a.faceCount,
-      ),
-  );
-  const petLabel = (pet: FamilyPersonResponseDto) => pet.name || 'Name this pet';
 
-  const unhide = async (person: FamilyPersonResponseDto) => {
-    unhiding = person.id;
-    try {
-      await updateFamilyPerson({ id: person.id, familyPersonUpdateDto: { isHidden: false } });
-      await invalidateAll();
-    } catch (error) {
-      handleError(error, 'Could not show them again');
-    } finally {
-      unhiding = null;
-    }
-  };
+  const SHOWN: Array<{ value: PeopleShown; label: string }> = [
+    { value: 'all', label: 'All' },
+    { value: 'people', label: 'People' },
+    { value: 'pets', label: 'Pets' },
+  ];
+  const SORTS: Array<{ value: PeopleSort; label: string }> = [
+    { value: 'closest', label: 'Closest first' },
+    { value: 'name', label: 'Name' },
+    { value: 'photos', label: 'Most photos' },
+  ];
 
   const onAdd = async (event: Event) => {
     event.preventDefault();
@@ -77,108 +60,95 @@
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <div class="mx-auto flex max-w-5xl flex-col gap-8 pb-16">
+  {#snippet buttons()}
+    <Button href={Route.familyTree()} variant="ghost" shape="round" size="small">Family Tree</Button>
+  {/snippet}
+  <div class="mx-auto flex max-w-5xl flex-col gap-6 px-2 pt-2 pb-16">
     {#if !data.people}
       <Alert color="secondary" title="You're not in a family library yet." />
     {:else}
-      <div class="flex flex-wrap items-end gap-4">
-        <div class="min-w-60 flex-1">
-          <Field label="Find someone">
-            <Input bind:value={search} placeholder="Name" />
-          </Field>
+      <div class="flex flex-col gap-3">
+        <Field label="Find someone">
+          <Input bind:value={search} placeholder="Name" />
+        </Field>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <!-- which of them to list, as the mobile app's All / People / Pets -->
+          <div class="flex rounded-full bg-gray-100 p-1 dark:bg-gray-800" role="group" aria-label="Show">
+            {#each SHOWN as option (option.value)}
+              <button
+                type="button"
+                aria-pressed={shown === option.value}
+                class="min-h-9 rounded-full px-4 text-sm font-medium transition-colors {shown === option.value
+                  ? 'bg-white shadow-sm dark:bg-gray-600'
+                  : 'text-gray-600 dark:text-gray-300'}"
+                onclick={() => ($peoplePrefs.shown = option.value)}>{option.label}</button
+              >
+            {/each}
+          </div>
+          <label class="flex items-center gap-2 text-sm">
+            <span class="text-gray-600 dark:text-gray-300">Order</span>
+            <select
+              bind:value={$peoplePrefs.sort}
+              class="min-h-9 rounded-xl border border-gray-300 bg-white px-3 text-sm dark:border-gray-600 dark:bg-gray-800"
+            >
+              {#each SORTS as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="flex min-h-9 items-center gap-2 text-sm">
+            <input type="checkbox" bind:checked={$peoplePrefs.withoutPhotos} class="size-4" />
+            Show people without photos
+          </label>
         </div>
-        <Button href={Route.familyTree()} variant="outline" shape="round">Family tree</Button>
       </div>
 
-      <ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-        {#each named as person (person.id)}
-          <li>
-            <a
-              href={Route.familyPerson({ id: person.id })}
-              class="flex flex-col items-center gap-2 rounded-xl p-3 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-            >
-              <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} />
-              <Text fontWeight="semi-bold">{person.name}</Text>
-              {#if person.relationToMe}
-                <Text size="small" color="muted">
-                  {person.relationToMe.key === 'self' ? 'You' : `Your ${person.relationToMe.label}`}
-                </Text>
-              {/if}
-              {#if lifespan(person)}
-                <Text size="tiny" color="muted">{lifespan(person)}</Text>
-              {/if}
-            </a>
-          </li>
-        {/each}
-      </ul>
-
-      {#if pets.length > 0}
-        <section class="flex flex-col gap-3">
-          <Text size="large" fontWeight="semi-bold">Pets</Text>
-          <ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {#each pets as pet (pet.id)}
-              <li>
-                <a
-                  href={Route.familyPerson({ id: pet.id })}
-                  class="flex flex-col items-center gap-2 rounded-xl p-3 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-                >
-                  <FamilyFace id={pet.id} name={pet.name} hasPhotos={pet.faceCount > 0} />
-                  <Text fontWeight="semi-bold" color={pet.name ? undefined : 'primary'}>{petLabel(pet)}</Text>
-                  <Text size="tiny" color="muted">
-                    {pet.faceCount === 1 ? '1 photo' : `${pet.faceCount} photos`}{lifespan(pet)
-                      ? ` · ${lifespan(pet)}`
-                      : ''}
-                  </Text>
-                </a>
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-
-      {#if unnamedCount > 0}
-        <Text size="small" color="muted">
-          {unnamedCount} more {unnamedCount === 1 ? 'person has' : 'people have'} no name yet. Name and merge faces on the
-          <a href={Route.people()} class="underline">faces</a> page.
+      {#if nothing}
+        <Text color="muted">
+          {#if search.trim()}
+            No one by that name.
+          {:else if shown === 'pets'}
+            No pets found yet.
+          {:else if groups.withoutPhotosCount > 0 && !$peoplePrefs.withoutPhotos}
+            No one named is in a photo yet. To list everyone, tick "Show people without photos".
+          {:else}
+            No one has been named yet.
+          {/if}
         </Text>
       {/if}
 
-      {#if hiddenPeople.length > 0}
+      {#if showPeople && groups.relatives.length > 0}
         <section class="flex flex-col gap-3">
-          <div>
-            <Button variant="ghost" shape="round" onclick={() => (showHidden = !showHidden)}>
-              {showHidden ? 'Hide' : 'Show'} hidden people ({hiddenPeople.length})
-            </Button>
-          </div>
-          {#if showHidden}
-            <Text size="large" fontWeight="semi-bold">Hidden</Text>
-            {#if hiddenMatches.length === 0}
-              <Text size="small" color="muted">No hidden people match.</Text>
-            {/if}
-            <ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {#each hiddenMatches as person (person.id)}
-                <li class="flex flex-col items-center gap-1">
-                  <a
-                    href={Route.familyPerson({ id: person.id })}
-                    class="flex flex-col items-center gap-2 rounded-xl p-3 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
-                  >
-                    <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} />
-                    <Text fontWeight="semi-bold">{person.name || 'Unnamed'}</Text>
-                  </a>
-                  {#if familyState.canContribute}
-                    <Button
-                      size="small"
-                      variant="outline"
-                      shape="round"
-                      loading={unhiding === person.id}
-                      onclick={() => unhide(person)}>Show in People</Button
-                    >
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          {/if}
+          <Text size="large" fontWeight="semi-bold">Relatives</Text>
+          <FamilyPeopleGrid people={groups.relatives} />
         </section>
+      {/if}
+
+      {#if showPeople && groups.others.length > 0}
+        <section class="flex flex-col gap-3">
+          <!-- a heading only when there's a list above it to tell apart from -->
+          {#if groups.relatives.length > 0}
+            <Text size="large" fontWeight="semi-bold">Others</Text>
+          {/if}
+          <FamilyPeopleGrid people={groups.others} />
+        </section>
+      {/if}
+
+      {#if showPets && groups.pets.length > 0}
+        <section class="flex flex-col gap-3">
+          {#if shown === 'all'}
+            <Text size="large" fontWeight="semi-bold">Pets</Text>
+          {/if}
+          <FamilyPeopleGrid people={groups.pets} />
+        </section>
+      {/if}
+
+      {#if showPeople && !search.trim() && (groups.unidentified.length > 0 || groups.hiddenCount > 0)}
+        <FamilyPageLink
+          href={Route.familyUnidentified()}
+          label="Unidentified"
+          detail={groups.unidentified.length > 0 ? groups.unidentified.length.toLocaleString() : undefined}
+        />
       {/if}
 
       {#if familyState.canContribute}

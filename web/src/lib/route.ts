@@ -110,6 +110,8 @@ export const Route = {
   family: () => '/family/settings',
   familyPeople: () => '/family/people',
   familyPerson: ({ id }: { id: string }) => `/family/people/${id}`,
+  familyUnidentified: () => '/family/people/unidentified',
+  familyHidden: () => '/family/people/hidden',
   familyTree: (params?: { focus?: string }) => '/family/tree' + asQueryString(params),
   familyBrowse: (params: { people: string; mode?: 'any' | 'together'; title?: string }) =>
     '/family/browse' + asQueryString(params),
