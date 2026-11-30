@@ -6,6 +6,8 @@
   import Thumbhash from '#lib/components/Thumbhash.svelte';
   import OcrBoundingBox from '#lib/components/asset-viewer/OcrBoundingBox.svelte';
   import FaceEditor from '#lib/components/asset-viewer/face-editor/FaceEditor.svelte';
+  import FamilyFaceNames from '#lib/family/FamilyFaceNames.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager, type Faces } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { castManager } from '#lib/managers/cast-manager.svelte.ts';
   import { faceManager } from '#lib/stores/face.svelte.ts';
@@ -293,6 +295,11 @@
           {/if}
         </div>
       {/each}
+
+      <!-- family fork: a name under every face, to open, name or correct (owner 2026-11-30) -->
+      {#if familyState.inFamily && !assetViewerManager.isFaceEditMode && !ocrManager.showOverlay && $slideshowState === SlideshowState.None}
+        <FamilyFaceNames {asset} {overlaySize} />
+      {/if}
 
       {#each ocrBoxes as ocrBox (ocrBox.id)}
         <OcrBoundingBox {ocrBox} />

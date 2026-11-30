@@ -1,6 +1,7 @@
 <script lang="ts">
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
   import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
@@ -8,7 +9,7 @@
   import { locale } from '#lib/stores/preferences.store.ts';
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
   import { type AssetResponseDto } from '@immich/sdk';
-  import { IconButton, Text } from '@immich/ui';
+  import { Button, IconButton, Text } from '@immich/ui';
   import { mdiEye, mdiEyeOff, mdiPencil, mdiPlus } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { t } from 'svelte-i18n';
@@ -87,26 +88,39 @@
                 onclick={() => assetViewerManager.toggleHiddenPeople()}
               />
             {/if}
-            <IconButton
-              aria-label={$t('tag_people')}
-              icon={mdiPlus}
-              size="medium"
-              shape="round"
-              color="secondary"
-              variant="ghost"
-              onclick={() => assetViewerManager.toggleFaceEditMode()}
-            />
-
-            {#if faceManager.data.length > 0}
+            <!-- family fork: in a family, names are added and corrected on the faces in the photo
+                 (FamilyFaceNames); what's left here is marking someone the photo missed, in words -->
+            {#if familyState.inFamily}
+              <Button
+                size="small"
+                variant="ghost"
+                shape="round"
+                onclick={() => assetViewerManager.toggleFaceEditMode()}
+              >
+                Tag Someone
+              </Button>
+            {:else}
               <IconButton
-                aria-label={$t('edit_people')}
-                icon={mdiPencil}
+                aria-label={$t('tag_people')}
+                icon={mdiPlus}
                 size="medium"
                 shape="round"
                 color="secondary"
                 variant="ghost"
-                onclick={() => assetViewerManager.openEditFacesPanel()}
+                onclick={() => assetViewerManager.toggleFaceEditMode()}
               />
+
+              {#if faceManager.data.length > 0}
+                <IconButton
+                  aria-label={$t('edit_people')}
+                  icon={mdiPencil}
+                  size="medium"
+                  shape="round"
+                  color="secondary"
+                  variant="ghost"
+                  onclick={() => assetViewerManager.openEditFacesPanel()}
+                />
+              {/if}
             {/if}
           {/if}
         </div>
