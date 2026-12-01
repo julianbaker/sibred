@@ -4,13 +4,13 @@
   // The forms inside the panels are Immich's own. Whoever runs the server gets a row for each of the technical
   // ones too (storage, downloads, API keys; not Immich's Features switches, which are for parts a family has settled: Memories
   // and Tags are always on, Folders and shared links are retired): every setting has its own row, none is a dump of the old list.
-  import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
+  import FamilyFace from '#lib/family/FamilyFace.svelte';
   import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
   import { branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
+  import { me } from '#lib/family/me.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import AvatarEditModal from '#lib/modals/AvatarEditModal.svelte';
   import HelpAndFeedbackModal from '#lib/modals/HelpAndFeedbackModal.svelte';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
@@ -150,6 +150,12 @@
   // how far each of Immich's forms indents itself, to undo it; these two don't
   const INSET: Partial<Record<Panel, string>> = { app: '', usage: '' };
 
+  $effect(() => {
+    if (!me.loaded) {
+      void me.load();
+    }
+  });
+
   const ROW =
     'flex min-h-14 w-full items-center gap-3 ps-4 text-start transition-colors hover:bg-gray-200 dark:hover:bg-gray-700';
 </script>
@@ -167,21 +173,41 @@
 {/snippet}
 
 <div class="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16">
+  <!--
+    Your picture is your face in the family tree, not a separate account avatar (owner 2026-12-01). Change
+    Picture opens the photos of you to choose one; with no "This is me" yet, the button is how to say who you are.
+  -->
   <header class="flex items-center gap-4">
-    <UserAvatar user={authManager.user} size="xl" />
+    {#if me.person}
+      <FamilyFace
+        id={me.person.id}
+        name={me.person.name}
+        hasPhotos={me.person.faceCount > 0}
+        version={me.person.updatedAt}
+        class="size-20"
+      />
+    {:else}
+      <FamilyFace id="" name={authManager.user.name} hasPhotos={false} class="size-20" />
+    {/if}
     <div class="flex min-w-0 flex-col items-start gap-0.5">
       <Heading size="medium" class="max-w-full truncate">{authManager.user.name}</Heading>
       <Text color="muted" class="max-w-full truncate">{authManager.user.email}</Text>
       {#if familyState.role}
         <Text size="small" color="muted">{ROLES[familyState.role]}</Text>
       {/if}
-      <Button
-        class="mt-2"
-        size="small"
-        variant="outline"
-        shape="round"
-        onclick={() => modalManager.show(AvatarEditModal)}>Change Picture</Button
-      >
+      {#if me.person && me.person.faceCount > 0 && familyState.canContribute}
+        <Button
+          class="mt-2"
+          size="small"
+          variant="outline"
+          shape="round"
+          href={Route.familyPerson({ id: me.person.id, picture: true })}>Change Picture</Button
+        >
+      {:else if me.loaded && !me.person && familyState.canContribute}
+        <Button class="mt-2" size="small" variant="outline" shape="round" href={Route.familyTree()}
+          >Choose Who You Are</Button
+        >
+      {/if}
     </div>
   </header>
 

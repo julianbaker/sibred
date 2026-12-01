@@ -4,6 +4,7 @@
   import FamilyFace from '#lib/family/FamilyFace.svelte';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { bySurname } from '#lib/family/format.ts';
+  import { me } from '#lib/family/me.svelte.ts';
   import FamilyTree from '#lib/family/tree/FamilyTree.svelte';
   import PersonPicker from '#lib/family/tree/PersonPicker.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -77,7 +78,7 @@
   const chooseMe = async (person: FamilyPersonResponseDto) => {
     try {
       await updateFamilyPerson({ id: person.id, familyPersonUpdateDto: { linkedUserId: authManager.user.id } });
-      await reload();
+      await Promise.all([reload(), me.refresh()]);
       focusOn(person.id);
     } catch (error) {
       handleError(error, 'Could not save');

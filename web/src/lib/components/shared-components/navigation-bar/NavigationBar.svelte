@@ -7,8 +7,10 @@
   import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
   import SearchBar from '#lib/components/shared-components/search-bar/SearchBar.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
+  import FamilyFace from '#lib/family/FamilyFace.svelte';
   import Wordmark from '#lib/family/Wordmark.svelte';
   import { familyState } from '#lib/family/family-state.svelte.ts';
+  import { me } from '#lib/family/me.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
@@ -34,6 +36,11 @@
 
   // family fork
   const familyViewer = $derived(familyState.inFamily && !familyState.canContribute);
+  $effect(() => {
+    if (familyState.inFamily && !me.loaded) {
+      void me.load();
+    }
+  });
 
   let shouldShowAccountInfoPanel = $state(false);
   let shouldShowNotificationPanel = $state(false);
@@ -163,9 +170,21 @@
             aria-label="Settings"
             title="{authManager.user.name} ({authManager.user.email})"
           >
-            {#key authManager.user}
-              <UserAvatar user={authManager.user} size="md" noTitle interactive />
-            {/key}
+            <!-- your face from the family tree, when the family knows who you are -->
+            {#if me.person && me.person.faceCount > 0}
+              <FamilyFace
+                id={me.person.id}
+                name={me.person.name}
+                hasPhotos
+                version={me.person.updatedAt}
+                class="size-10"
+                textClass="text-base"
+              />
+            {:else}
+              {#key authManager.user}
+                <UserAvatar user={authManager.user} size="md" noTitle interactive />
+              {/key}
+            {/if}
           </a>
         {:else}
           <div

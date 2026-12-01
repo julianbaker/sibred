@@ -9,6 +9,7 @@
   import { renderBio } from '#lib/family/bio.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { BROWSE_KEYS, RELATIVE_GROUPS, bySurname, formatDate } from '#lib/family/format.ts';
+  import { me } from '#lib/family/me.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
@@ -54,6 +55,7 @@
   } from '@mdi/js';
   import { onMount } from 'svelte';
   import { goto, invalidateAll } from '$app/navigation';
+  import { page } from '$app/state';
   import type { PageData } from './$types';
 
   type Props = { data: PageData };
@@ -150,7 +152,7 @@
         id: person.id,
         familyPersonUpdateDto: { linkedUserId: linked ? authManager.user.id : null },
       });
-      await invalidateAll();
+      await Promise.all([invalidateAll(), me.refresh()]);
     } catch (error) {
       handleError(error, 'Could not update');
     }
@@ -197,7 +199,13 @@
 
   // choosing their picture: "Change picture" turns the strip into a chooser (a tap or click on a photo sets it),
   // since a web page has no touch-and-hold menu to put Make Key Photo in
+  // Settings' "Change Picture" lands here with ?picture=1, already choosing
   let choosingPicture = $state(false);
+  $effect(() => {
+    if (page.url.searchParams.has('picture') && familyState.canContribute) {
+      choosingPicture = true;
+    }
+  });
   let settingPicture = $state<string | null>(null);
   const setPicture = async (assetId: string) => {
     settingPicture = assetId;
@@ -205,7 +213,7 @@
       await setFamilyPersonCover({ id: person.id, familyPersonCoverDto: { assetId } });
       choosingPicture = false;
       toastManager.primary('Picture changed. It can take a moment to show.');
-      await invalidateAll();
+      await Promise.all([invalidateAll(), me.refresh()]);
     } catch (error) {
       handleError(error, 'Could not change the picture');
     } finally {
@@ -479,7 +487,9 @@
         </div>
         {#if choosingPicture}
           <div class="flex items-center justify-between gap-3 rounded-xl bg-gray-100 px-4 py-2 dark:bg-gray-800">
-            <Text size="small">Choose the photo to use as {person.name || 'their'} picture.</Text>
+            <Text size="small">
+              Choose the photo to use as {isMe ? 'your' : person.name ? `${person.name}’s` : 'their'} picture.
+            </Text>
             <Button size="small" variant="ghost" shape="round" onclick={() => (choosingPicture = false)}>Cancel</Button>
           </div>
         {/if}
