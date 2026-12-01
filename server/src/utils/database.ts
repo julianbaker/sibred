@@ -40,6 +40,7 @@ import {
   ExifOrientation,
   SearchOrderField,
 } from 'src/enum.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import {
   AssetSearchBuilderOptions,
   AssetSearchBuilderV3Options,
@@ -107,6 +108,23 @@ export const isAssetChecksumConstraint = (error: unknown) =>
 
 export const isVideoStreamSessionPkConstraint = (error: unknown) =>
   (error as PostgresError)?.constraint_name === VIDEO_STREAM_SESSION_PK_CONSTRAINT;
+
+/**
+family fork: whether a photo is `userId`'s favorite. With the family features on, favorites are personal and
+live in family_asset_favorite (one row per person per photo); otherwise it is stock Immich's flag on the photo.
+*/
+export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string) {
+  if (!isFamilyEnabled() || !userId) {
+    return eb.ref('asset.isFavorite').$castTo<boolean>();
+  }
+  return eb.exists(
+    eb
+      .selectFrom('family_asset_favorite')
+      .select(sql`1`.as('one'))
+      .whereRef('family_asset_favorite.assetId', '=', 'asset.id')
+      .where('family_asset_favorite.userId', '=', userId),
+  );
+}
 
 export function withDefaultVisibility<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
   return qb.where('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]);
@@ -530,7 +548,9 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
         .where(() => sql`f_unaccent(ocr_search.text) %>> f_unaccent(${tokenizeForSearch(options.ocr!).join(' ')})`),
     )
     .$if(!!options.type, (qb) => qb.where('asset.type', '=', options.type!))
-    .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
+    .$if(options.isFavorite !== undefined, (qb) =>
+      qb.where((eb) => eb(isFavoriteOf(eb, options.viewingUserId), '=', options.isFavorite!)),
+    )
     .$if(options.isOffline !== undefined, (qb) => qb.where('asset.isOffline', '=', options.isOffline!))
     .$if(options.isEncoded !== undefined, (qb) =>
       qb.where((eb) => {
@@ -745,14 +765,14 @@ function existsPredicates(
 
 // predicates are collected as expressions rather than chained `where` calls so the same
 // helpers can build each `or` branch, which must compose into eb.and/eb.or
-function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch) {
+function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch, viewerId?: string) {
   const { encodedVideoPath } = branch;
   return [
     ...comparisonPredicates(eb, 'asset.id', branch.id),
     ...comparisonPredicates(eb, 'asset.libraryId', branch.libraryId),
     ...comparisonPredicates(eb, 'asset.type', branch.type),
     ...comparisonPredicates(eb, 'asset.visibility', branch.visibility),
-    ...(branch.isFavorite ? [eb('asset.isFavorite', '=', branch.isFavorite.eq)] : []),
+    ...(branch.isFavorite ? [eb(isFavoriteOf(eb, viewerId), '=', branch.isFavorite.eq)] : []),
     ...(branch.isOffline ? [eb('asset.isOffline', '=', branch.isOffline.eq)] : []),
     ...(branch.isMotion ? [eb('asset.livePhotoVideoId', branch.isMotion.eq ? 'is not' : 'is', null)] : []),
     ...existsPredicates(eb, branch.isEncoded, () => encodedVideoFiles(eb)),
@@ -831,13 +851,13 @@ export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuild
       )
       .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
       .where((eb) => {
-        const predicates = branchPredicates(eb, filter);
+        const predicates = branchPredicates(eb, filter, scope.lockedOwnerId);
         if (branches.length > 0) {
           predicates.push(
             eb.or(
               branches.map((branch) =>
                 eb.and([
-                  ...branchPredicates(eb, branch),
+                  ...branchPredicates(eb, branch, scope.lockedOwnerId),
                   ...(scopePerBranch && !isAlbumConfined(branch) ? [ownershipPredicate(eb)] : []),
                 ]),
               ),

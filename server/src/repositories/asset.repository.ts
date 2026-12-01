@@ -26,6 +26,7 @@ import {
   AssetVisibility,
   CalendarHeatmapType,
 } from 'src/enum.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 import { AssetAudioTable, AssetKeyframeTable, AssetVideoTable } from 'src/schema/tables/asset-av.table.js';
 import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
@@ -38,6 +39,7 @@ import {
   asUuid,
   hasPeople,
   inSharedAlbum,
+  isFavoriteOf,
   removeUndefinedKeys,
   truncatedDate,
   unnest,
@@ -717,7 +719,7 @@ export class AssetRepository {
       .where('ownerId', '=', asUuid(ownerId))
       .$if(visibility === undefined, withDefaultVisibility)
       .$if(!!visibility, (qb) => qb.where('asset.visibility', '=', visibility!))
-      .$if(isFavorite !== undefined, (qb) => qb.where('isFavorite', '=', isFavorite!))
+      .$if(isFavorite !== undefined, (qb) => qb.where((eb) => eb(isFavoriteOf(eb, ownerId), '=', isFavorite!)))
       .$if(!!isTrashed, (qb) => qb.where('asset.status', '!=', AssetStatus.Deleted))
       .where('deletedAt', isTrashed ? 'is not' : 'is', null)
       .executeTakeFirstOrThrow();
@@ -794,7 +796,9 @@ export class AssetRepository {
               return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
             }),
           )
-          .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
+          .$if(options.isFavorite !== undefined, (qb) =>
+            qb.where((eb) => eb(isFavoriteOf(eb, auth.user.id), '=', options.isFavorite!)),
+          )
           .$if(!!options.assetType, (qb) => qb.where('asset.type', '=', options.assetType!))
           .$if(options.isDuplicate !== undefined, (qb) =>
             qb.where('asset.duplicateId', options.isDuplicate ? 'is not' : 'is', null),
@@ -824,7 +828,10 @@ export class AssetRepository {
             'asset.duration',
             'asset.id',
             'asset.visibility',
-            sql`asset."isFavorite" and asset."ownerId" = ${auth.user.id}`.as('isFavorite'),
+            // family fork: the signed-in member's own favorite (stock: the owner's flag, for the owner only)
+            isFamilyEnabled()
+              ? isFavoriteOf(eb, auth.user.id).as('isFavorite')
+              : sql<boolean>`asset."isFavorite" and asset."ownerId" = ${auth.user.id}`.as('isFavorite'),
             sql`asset.type = 'IMAGE'`.as('isImage'),
             sql`asset."deletedAt" is not null`.as('isTrashed'),
             'asset.livePhotoVideoId',
@@ -891,7 +898,9 @@ export class AssetRepository {
               return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
             }),
           )
-          .$if(options.isFavorite !== undefined, (qb) => qb.where('asset.isFavorite', '=', options.isFavorite!))
+          .$if(options.isFavorite !== undefined, (qb) =>
+            qb.where((eb) => eb(isFavoriteOf(eb, auth.user.id), '=', options.isFavorite!)),
+          )
           .$if(!!options.withStacked, (qb) =>
             qb
               .where((eb) =>

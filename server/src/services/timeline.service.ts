@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { TimeBucketAssetDto, TimeBucketDto, TimeBucketsResponseDto } from 'src/dtos/time-bucket.dto.js';
 import { AssetVisibility, Permission } from 'src/enum.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { TimeBucketOptions } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
@@ -59,10 +60,24 @@ export class TimelineService extends BaseService {
       await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId] });
     }
 
+    // family fork: favorites are personal and can be on any photo the family shares, so your Favorites
+    // are looked for across the family's photos, not only your own
+    const familyFavorites = isFamilyEnabled() && dto.isFavorite !== undefined;
+    if (familyFavorites && !dto.albumId && dto.userId === auth.user.id && !dto.isTrashed) {
+      const visibility = dto.visibility ?? AssetVisibility.Timeline;
+      if (visibility === AssetVisibility.Timeline) {
+        dto.withPartners = true;
+      }
+    }
+
     const includesOtherUsers = dto.withPartners || (dto.userId && dto.userId !== auth.user.id);
     if (includesOtherUsers) {
       dto.visibility ??= AssetVisibility.Timeline;
-      if (dto.visibility !== AssetVisibility.Timeline || dto.isTrashed || dto.isFavorite !== undefined) {
+      if (
+        dto.visibility !== AssetVisibility.Timeline ||
+        dto.isTrashed ||
+        (dto.isFavorite !== undefined && !familyFavorites)
+      ) {
         throw new BadRequestException(
           'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
         );
