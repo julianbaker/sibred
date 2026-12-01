@@ -9,7 +9,7 @@ restyle changes styles, not layouts. Examples are Tailwind classes as used today
 | **Section heading** | a part of a page | `<Heading size="small">`, with at most one quiet action at its right (`See All`). |
 | **Grouped list** | people, relatives, members, links to other pages | a small grey label above (`text-xs uppercase tracking-wide text-gray-500 px-4`), then `ul.overflow-hidden.rounded-2xl.bg-gray-100` with rows `min-h-14`, a hairline between rows, a chevron when the row opens something. A row is the whole link. |
 | **Face** | a person anywhere | `FamilyFace` (their picture, or their initial); 40 px in rows, 96 px in grids, 112 px in a page header. Always pass `version` so a changed picture shows. |
-| **Face grid** | many people at once | `FamilyPeopleGrid`: 2 columns on a phone up to 5 on a computer; name, then one or two quiet lines. |
+| **Face grid** | many people at once | `FamilyPeopleGrid`: three across on a phone, more as the page widens, filling from the left; each name centered under its face as in the mobile app; name, then one or two quiet lines. |
 | **Page link row** | a page below this one (Unidentified, Hidden) | `FamilyPageLink`. |
 | **Actions** | what you can do to the thing on the page | one row: the main action as a filled round button, one or two outline buttons, then **More** (`ContextMenuButton`) for everything else. Never more than one row on a phone. |
 | **Folded-away job** | rare or admin-only tools | `details.rounded-2xl.bg-gray-100.px-4.py-3.5` with a plain `summary`. |

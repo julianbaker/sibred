@@ -155,27 +155,41 @@
 
         <ActionButton action={Cast} />
 
-        <div
-          use:clickOutside={{
-            onOutclick: () => (shouldShowAccountInfoPanel = false),
-            onEscape: () => (shouldShowAccountInfoPanel = false),
-          }}
-        >
-          <button
-            type="button"
+        <!-- family fork: in a family the account button goes straight to Settings (owner 2026-11-30) -->
+        {#if familyState.inFamily}
+          <a
+            href={Route.userSettings()}
             class="flex ps-2"
-            onclick={() => (shouldShowAccountInfoPanel = !shouldShowAccountInfoPanel)}
+            aria-label="Settings"
             title="{authManager.user.name} ({authManager.user.email})"
           >
             {#key authManager.user}
               <UserAvatar user={authManager.user} size="md" noTitle interactive />
             {/key}
-          </button>
+          </a>
+        {:else}
+          <div
+            use:clickOutside={{
+              onOutclick: () => (shouldShowAccountInfoPanel = false),
+              onEscape: () => (shouldShowAccountInfoPanel = false),
+            }}
+          >
+            <button
+              type="button"
+              class="flex ps-2"
+              onclick={() => (shouldShowAccountInfoPanel = !shouldShowAccountInfoPanel)}
+              title="{authManager.user.name} ({authManager.user.email})"
+            >
+              {#key authManager.user}
+                <UserAvatar user={authManager.user} size="md" noTitle interactive />
+              {/key}
+            </button>
 
-          {#if shouldShowAccountInfoPanel}
-            <AccountInfoPanel onClose={() => (shouldShowAccountInfoPanel = false)} />
-          {/if}
-        </div>
+            {#if shouldShowAccountInfoPanel}
+              <AccountInfoPanel onClose={() => (shouldShowAccountInfoPanel = false)} />
+            {/if}
+          </div>
+        {/if}
       </section>
     </div>
   </div>
