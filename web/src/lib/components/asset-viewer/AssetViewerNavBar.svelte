@@ -7,6 +7,7 @@
   import SetVisibilityAction from '#lib/components/asset-viewer/actions/SetVisibilityAction.svelte';
   import type { OnAction, PreAction } from '#lib/components/asset-viewer/actions/action.ts';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
@@ -107,11 +108,19 @@
     <ActionButton action={Cast} />
     <ActionButton action={Actions.Share} />
     <ActionButton action={Actions.Offline} />
-    <ActionButton action={Actions.ZoomIn} />
-    <ActionButton action={Actions.ZoomOut} />
+    <!--
+      family fork: on a phone in a family the bar keeps only what explains itself (info, favorite, more). Zoom is
+      a pinch there, and Copy moves into the More menu, where it has words (owner 2026-11-30).
+    -->
+    <div class={familyState.inFamily ? 'contents max-sm:hidden' : 'contents'}>
+      <ActionButton action={Actions.ZoomIn} />
+      <ActionButton action={Actions.ZoomOut} />
+    </div>
     <ActionButton action={Actions.PlayMotionPhoto} />
     <ActionButton action={Actions.StopMotionPhoto} />
-    <ActionButton action={Actions.Copy} />
+    <div class={familyState.inFamily ? 'contents max-sm:hidden' : 'contents'}>
+      <ActionButton action={Actions.Copy} />
+    </div>
     <ActionButton action={Actions.SharedLinkDownload} />
     <ActionButton action={Actions.Info} />
     <ActionButton action={Actions.Favorite} />
@@ -125,6 +134,9 @@
     {#if !sharedLink}
       <ButtonContextMenu direction="left" align="top-right" color="secondary" title={$t('more')} icon={mdiDotsVertical}>
         <ActionMenuItem action={Actions.PlaySlideshow} />
+        {#if familyState.inFamily}
+          <div class="sm:hidden"><ActionMenuItem action={Actions.Copy} /></div>
+        {/if}
 
         <ActionMenuItem action={Actions.Download} />
         <ActionMenuItem action={Actions.DownloadOriginal} />

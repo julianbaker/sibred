@@ -94,7 +94,10 @@
     </Sidebar>
   {/snippet}
 
-  <TreeBreadcrumbs node={tag} icon={mdiTagMultiple} title={$t('tags')} {getLink} />
+  <!-- family fork: no path bar when there are no tags to move through -->
+  {#if tags.length > 0}
+    <TreeBreadcrumbs node={tag} icon={mdiTagMultiple} title={$t('tags')} {getLink} />
+  {/if}
 
   <section class="mt-2 h-[calc(100%-(--spacing(20)))] immich-scrollbar overflow-auto">
     {#if tag.hasAssets}

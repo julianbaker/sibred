@@ -633,6 +633,8 @@
       class={[
         'row-span-4 row-start-1 overflow-y-auto bg-light transition-all dark:border-l dark:border-s-immich-dark-gray',
         showDetailPanel ? 'w-90' : 'w-100',
+        // family fork: on a phone the panel covers the photo, so the viewer's own buttons don't sit on top of it
+        'max-sm:relative max-sm:z-10 max-sm:w-screen',
       ]}
       translate="yes"
     >

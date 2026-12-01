@@ -10,7 +10,7 @@
   import { Route } from '#lib/route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { getFamilyPeople, getFamilyRelations, updateFamilyPerson, type FamilyPersonResponseDto } from '@immich/sdk';
-  import { Alert, Button, Heading, Text } from '@immich/ui';
+  import { Alert, Button, Heading, Text, modalManager } from '@immich/ui';
   import { onMount } from 'svelte';
   import { replaceState } from '$app/navigation';
   import type { PageData } from './$types';
@@ -52,6 +52,28 @@
     meId = nextPeople.find((person) => person.linkedUserId === authManager.user.id)?.id ?? null;
   };
 
+  // Choosing someone asks once whether that's you, in place of a "This is me" button under every face
+  // (owner 2026-11-30). No, or anyone after that, just opens their tree.
+  let askedWhoIAm = false;
+  const pick = async (person: FamilyPersonResponseDto) => {
+    if (askedWhoIAm || !familyState.canContribute || meId || person.linkedUserId) {
+      focusOn(person.id);
+      return;
+    }
+    askedWhoIAm = true;
+    const isMe = await modalManager.showDialog({
+      title: 'Is this you?',
+      prompt: `If you are ${person.name}, the tree and People will show everyone as your relatives. Cancel to just look at their tree.`,
+      confirmText: 'This Is Me',
+      confirmColor: 'primary',
+    });
+    if (isMe) {
+      await chooseMe(person);
+    } else {
+      focusOn(person.id);
+    }
+  };
+
   const chooseMe = async (person: FamilyPersonResponseDto) => {
     try {
       await updateFamilyPerson({ id: person.id, familyPersonUpdateDto: { linkedUserId: authManager.user.id } });
@@ -73,7 +95,7 @@
     </div>
   {:else if !focusId}
     <!-- nobody chosen and no "this is me": ask, never guess -->
-    <div class="mx-auto flex max-w-5xl flex-col gap-6 pb-16">
+    <div class="flex max-w-5xl flex-col gap-6 pb-16">
       <div class="flex flex-col gap-2">
         <Heading size="medium">Who are you?</Heading>
         <Text color="muted">Find yourself to see your family around you, or choose anyone to explore theirs.</Text>
@@ -86,16 +108,17 @@
           onPick={(person) => focusOn(person.id)}
         />
       </div>
-      <ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+      <ul class="-mx-2 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-y-2">
         {#each named as person (person.id)}
-          <li class="flex flex-col items-center gap-2 p-2 text-center">
-            <button type="button" class="flex flex-col items-center gap-2" onclick={() => focusOn(person.id)}>
+          <li>
+            <button
+              type="button"
+              class="flex w-full flex-col items-center gap-2 rounded-xl p-2 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+              onclick={() => pick(person)}
+            >
               <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} class="size-20" />
               <Text size="small" fontWeight="semi-bold">{person.name}</Text>
             </button>
-            {#if familyState.canContribute && !meId && !person.linkedUserId}
-              <Button size="tiny" variant="outline" shape="round" onclick={() => chooseMe(person)}>This is me</Button>
-            {/if}
           </li>
         {/each}
       </ul>

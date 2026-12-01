@@ -10,7 +10,8 @@
   import { Route } from '#lib/route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { FamilyPersonKind, createFamilyPerson } from '@immich/sdk';
-  import { Alert, Button, Field, Input, Stack, Text } from '@immich/ui';
+  import { Alert, Button, Input, MenuItemType, Stack, Text, menuManager, type MenuItems } from '@immich/ui';
+  import { mdiCheck, mdiFilterVariant } from '@mdi/js';
   import { goto } from '$app/navigation';
   import type { PageData } from './$types';
 
@@ -38,10 +39,38 @@
     { value: 'pets', label: 'Pets' },
   ];
   const SORTS: Array<{ value: PeopleSort; label: string }> = [
-    { value: 'closest', label: 'Closest first' },
+    { value: 'closest', label: 'Closest First' },
     { value: 'name', label: 'Name' },
-    { value: 'photos', label: 'Most photos' },
+    { value: 'photos', label: 'Most Photos' },
   ];
+
+  // anything other than the usual view (everyone, closest first, only people in photos)
+  const filtered = $derived(shown !== 'all' || $peoplePrefs.sort !== 'closest' || $peoplePrefs.withoutPhotos);
+  // a check by what's chosen; the others get an icon that draws nothing, so the words line up
+  const NO_CHECK = 'M0,0';
+  const ticked = (on: boolean) => ({ icon: on ? mdiCheck : NO_CHECK });
+  const openFilter = async (event: MouseEvent) => {
+    const items: MenuItems = [
+      ...SHOWN.map((option) => ({
+        title: option.label,
+        ...ticked(shown === option.value),
+        onAction: () => ($peoplePrefs.shown = option.value),
+      })),
+      MenuItemType.Divider,
+      ...SORTS.map((option) => ({
+        title: option.label,
+        ...ticked($peoplePrefs.sort === option.value),
+        onAction: () => ($peoplePrefs.sort = option.value),
+      })),
+      MenuItemType.Divider,
+      {
+        title: 'People Without Photos',
+        ...ticked($peoplePrefs.withoutPhotos),
+        onAction: () => ($peoplePrefs.withoutPhotos = !$peoplePrefs.withoutPhotos),
+      },
+    ];
+    await menuManager.show({ target: event.currentTarget as HTMLElement, position: 'top-right', items });
+  };
 
   const onAdd = async (event: Event) => {
     event.preventDefault();
@@ -67,40 +96,20 @@
     {#if !data.people}
       <Alert color="secondary" title="You're not in a family library yet." />
     {:else}
-      <div class="flex flex-col gap-3">
-        <Field label="Find someone">
-          <Input bind:value={search} placeholder="Name" />
-        </Field>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <!-- which of them to list, as the mobile app's All / People / Pets -->
-          <div class="flex rounded-full bg-gray-100 p-1 dark:bg-gray-800" role="group" aria-label="Show">
-            {#each SHOWN as option (option.value)}
-              <button
-                type="button"
-                aria-pressed={shown === option.value}
-                class="min-h-9 rounded-full px-4 text-sm font-medium transition-colors {shown === option.value
-                  ? 'bg-white shadow-sm dark:bg-gray-600'
-                  : 'text-gray-600 dark:text-gray-300'}"
-                onclick={() => ($peoplePrefs.shown = option.value)}>{option.label}</button
-              >
-            {/each}
-          </div>
-          <label class="flex items-center gap-2 text-sm">
-            <span class="text-gray-600 dark:text-gray-300">Order</span>
-            <select
-              bind:value={$peoplePrefs.sort}
-              class="min-h-9 rounded-xl border border-gray-300 bg-white px-3 text-sm dark:border-gray-600 dark:bg-gray-800"
-            >
-              {#each SORTS as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
-          </label>
-          <label class="flex min-h-9 items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={$peoplePrefs.withoutPhotos} class="size-4" />
-            Show people without photos
-          </label>
+      <!--
+        One row: the search box and a Filter button. What to show, the order and people without photos live in
+        the Filter menu, so faces start near the top of a phone screen (owner 2026-11-30).
+      -->
+      <div class="flex items-center gap-2">
+        <div class="max-w-md grow">
+          <Input bind:value={search} placeholder="Find someone" aria-label="Find someone" />
         </div>
+        <Button
+          variant={filtered ? 'filled' : 'outline'}
+          shape="round"
+          leadingIcon={mdiFilterVariant}
+          onclick={openFilter}>Filter</Button
+        >
       </div>
 
       {#if nothing}
@@ -110,7 +119,7 @@
           {:else if shown === 'pets'}
             No pets found yet.
           {:else if groups.withoutPhotosCount > 0 && !$peoplePrefs.withoutPhotos}
-            No one named is in a photo yet. To list everyone, tick "Show people without photos".
+            No one named is in a photo yet. To list everyone, choose Filter, then People Without Photos.
           {:else}
             No one has been named yet.
           {/if}

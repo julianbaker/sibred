@@ -5,6 +5,7 @@
   import EmptyPlaceholder from '#lib/components/shared-components/EmptyPlaceholder.svelte';
   import GroupTab from '#lib/elements/GroupTab.svelte';
   import SearchBar from '#lib/elements/SearchBar.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { getAllAlbumsQuery } from '#lib/queries/album.query.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { Route } from '#lib/route.ts';
@@ -37,15 +38,18 @@
   {/snippet}
 
   <div class="xl:hidden">
-    <div class="h-14 w-fit py-2 dark:text-immich-dark-fg">
-      <GroupTab
-        label={$t('show_albums')}
-        filters={Object.keys(AlbumFilter)}
-        selected={$albumViewSettings.filter}
-        onSelect={(selected) => ($albumViewSettings.filter = selected)}
-      />
-    </div>
-    <div class="w-60">
+    <!-- family fork: the family shares everything, so there is no Owned / Shared to pick (owner 2026-11-30) -->
+    {#if !familyState.inFamily}
+      <div class="h-14 w-fit py-2 dark:text-immich-dark-fg">
+        <GroupTab
+          label={$t('show_albums')}
+          filters={Object.keys(AlbumFilter)}
+          selected={$albumViewSettings.filter}
+          onSelect={(selected) => ($albumViewSettings.filter = selected)}
+        />
+      </div>
+    {/if}
+    <div class={familyState.inFamily ? 'w-60 py-2' : 'w-60'}>
       <SearchBar placeholder={$t('search_albums')} bind:name={searchQuery} showLoadingSpinner={false} />
     </div>
   </div>
@@ -53,13 +57,19 @@
   <Albums
     ownedAlbums={queries.ownedAlbums.data}
     sharedAlbums={queries.sharedAlbums.data}
-    userSettings={$albumViewSettings}
+    userSettings={familyState.inFamily ? { ...$albumViewSettings, filter: AlbumFilter.All } : $albumViewSettings}
     allowEdit
     {searchQuery}
     bind:albumGroupIds={albumGroups}
   >
     {#snippet empty()}
-      <EmptyPlaceholder text={$t('no_albums_message')} onClick={() => createAlbumAndRedirect()} class="mx-auto mt-10" />
+      <EmptyPlaceholder
+        text={$t('no_albums_message')}
+        familyText="No albums yet. An album is a set of photos you pick, such as a trip or a wedding."
+        familyAction="New Album"
+        onClick={() => createAlbumAndRedirect()}
+        class="mx-auto mt-10"
+      />
     {/snippet}
   </Albums>
 </UserPageLayout>

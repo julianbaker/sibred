@@ -2,6 +2,7 @@
   import Dropdown from '#lib/elements/Dropdown.svelte';
   import GroupTab from '#lib/elements/GroupTab.svelte';
   import SearchBar from '#lib/elements/SearchBar.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import {
     AlbumFilter,
     AlbumGroupBy,
@@ -112,15 +113,18 @@
   });
 </script>
 
+<!-- family fork: no Owned / Shared filter in a family -->
 <!-- Filter Albums by Sharing Status (All, Owned, Shared) -->
-<div class="hidden h-10 xl:block">
-  <GroupTab
-    label={$t('show_albums')}
-    filters={Object.values(albumFilterNames)}
-    selected={selectedFilterOption}
-    onSelect={(selected) => handleChangeAlbumFilter(selected, AlbumFilter.All)}
-  />
-</div>
+{#if !familyState.inFamily}
+  <div class="hidden h-10 xl:block">
+    <GroupTab
+      label={$t('show_albums')}
+      filters={Object.values(albumFilterNames)}
+      selected={selectedFilterOption}
+      onSelect={(selected) => handleChangeAlbumFilter(selected, AlbumFilter.All)}
+    />
+  </div>
+{/if}
 
 <!-- Search Albums -->
 <div class="hidden h-10 xl:block xl:w-60 2xl:w-80">
@@ -135,85 +139,93 @@
   variant="ghost"
   color="secondary"
 >
-  <p class="hidden md:block">{$t('create_album')}</p>
+  <!-- family fork: in a family the button always says what it does, on a phone too -->
+  {#if familyState.inFamily}
+    <p>New Album</p>
+  {:else}
+    <p class="hidden md:block">{$t('create_album')}</p>
+  {/if}
 </Button>
 
-<!-- Sort Albums -->
-<Dropdown
-  title={$t('sort_albums_by')}
-  options={Object.values(sortOptionsMetadata)}
-  selectedOption={selectedSortOption}
-  onSelect={handleChangeSortBy}
-  render={({ id }) => ({
-    title: albumSortByNames[id],
-    icon: sortIcon,
-  })}
-/>
+<!-- family fork: on a phone in a family, sorting, grouping and the list view are left off: icons with no words -->
+<div class={familyState.inFamily ? 'contents max-md:hidden' : 'contents'}>
+  <!-- Sort Albums -->
+  <Dropdown
+    title={$t('sort_albums_by')}
+    options={Object.values(sortOptionsMetadata)}
+    selectedOption={selectedSortOption}
+    onSelect={handleChangeSortBy}
+    render={({ id }) => ({
+      title: albumSortByNames[id],
+      icon: sortIcon,
+    })}
+  />
 
-<!-- Group Albums -->
-<Dropdown
-  title={$t('group_albums_by')}
-  options={Object.values(groupOptionsMetadata)}
-  selectedOption={selectedGroupOption}
-  onSelect={handleChangeGroupBy}
-  render={({ id, isDisabled }) => ({
-    title: albumGroupByNames[id],
-    icon: groupIcon,
-    disabled: isDisabled(),
-  })}
-/>
+  <!-- Group Albums -->
+  <Dropdown
+    title={$t('group_albums_by')}
+    options={Object.values(groupOptionsMetadata)}
+    selectedOption={selectedGroupOption}
+    onSelect={handleChangeGroupBy}
+    render={({ id, isDisabled }) => ({
+      title: albumGroupByNames[id],
+      icon: groupIcon,
+      disabled: isDisabled(),
+    })}
+  />
 
-{#if getSelectedAlbumGroupOption($albumViewSettings) !== AlbumGroupBy.None}
-  <span in:fly={{ x: -50, duration: 250 }}>
-    <!-- Expand Album Groups -->
-    <div class="hidden gap-0 xl:flex">
-      <div class="block">
-        <IconButton
-          title={$t('expand_all')}
-          onclick={() => expandAllAlbumGroups()}
-          variant="ghost"
-          color="secondary"
-          shape="round"
-          icon={mdiUnfoldMoreHorizontal}
-          aria-label={$t('expand_all')}
-        />
+  {#if getSelectedAlbumGroupOption($albumViewSettings) !== AlbumGroupBy.None}
+    <span in:fly={{ x: -50, duration: 250 }}>
+      <!-- Expand Album Groups -->
+      <div class="hidden gap-0 xl:flex">
+        <div class="block">
+          <IconButton
+            title={$t('expand_all')}
+            onclick={() => expandAllAlbumGroups()}
+            variant="ghost"
+            color="secondary"
+            shape="round"
+            icon={mdiUnfoldMoreHorizontal}
+            aria-label={$t('expand_all')}
+          />
+        </div>
+
+        <!-- Collapse Album Groups -->
+        <div class="block">
+          <IconButton
+            title={$t('collapse_all')}
+            onclick={() => collapseAllAlbumGroups(albumGroups)}
+            variant="ghost"
+            color="secondary"
+            shape="round"
+            icon={mdiUnfoldLessHorizontal}
+            aria-label={$t('collapse_all')}
+          />
+        </div>
       </div>
+    </span>
+  {/if}
 
-      <!-- Collapse Album Groups -->
-      <div class="block">
-        <IconButton
-          title={$t('collapse_all')}
-          onclick={() => collapseAllAlbumGroups(albumGroups)}
-          variant="ghost"
-          color="secondary"
-          shape="round"
-          icon={mdiUnfoldLessHorizontal}
-          aria-label={$t('collapse_all')}
-        />
-      </div>
-    </div>
-  </span>
-{/if}
-
-<!-- Cover/List Display Toggle -->
-{#if $albumViewSettings.view === AlbumViewMode.List}
-  <Button
-    leadingIcon={mdiViewGridOutline}
-    onclick={() => handleChangeListMode()}
-    size="small"
-    variant="ghost"
-    color="secondary"
-  >
-    <Text class="hidden md:block">{$t('covers')}</Text>
-  </Button>
-{:else}
-  <Button
-    leadingIcon={mdiFormatListBulletedSquare}
-    onclick={() => handleChangeListMode()}
-    size="small"
-    variant="ghost"
-    color="secondary"
-  >
-    <Text class="hidden md:block">{$t('list')}</Text>
-  </Button>
-{/if}
+  <!-- Cover/List Display Toggle -->
+  {#if $albumViewSettings.view === AlbumViewMode.List}
+    <Button
+      leadingIcon={mdiViewGridOutline}
+      onclick={() => handleChangeListMode()}
+      size="small"
+      variant="ghost"
+      color="secondary"
+    >
+      <Text class="hidden md:block">{$t('covers')}</Text>
+    </Button>
+  {:else}
+    <Button
+      leadingIcon={mdiFormatListBulletedSquare}
+      onclick={() => handleChangeListMode()}
+      size="small"
+      variant="ghost"
+      color="secondary"
+    >
+      <Text class="hidden md:block">{$t('list')}</Text>
+    </Button>
+  {/if}
+</div>

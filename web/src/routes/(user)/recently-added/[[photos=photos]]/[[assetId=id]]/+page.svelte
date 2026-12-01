@@ -90,7 +90,13 @@
     withStacked
   >
     {#snippet empty()}
-      <EmptyPlaceholder text={$t('no_assets_message')} onClick={() => openFileUploadDialog()} class="mx-auto mt-10" />
+      <EmptyPlaceholder
+        text={$t('no_assets_message')}
+        familyText="No photos yet."
+        familyAction="Upload Photos"
+        onClick={() => openFileUploadDialog()}
+        class="mx-auto mt-10"
+      />
     {/snippet}
   </Timeline>
 </UserPageLayout>

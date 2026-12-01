@@ -52,7 +52,11 @@
     onEscape={handleEscape}
   >
     {#snippet empty()}
-      <EmptyPlaceholder text={$t('no_archived_assets_message')} class="mx-auto mt-10" />
+      <EmptyPlaceholder
+        text={$t('no_archived_assets_message')}
+        familyText="Nothing archived. Archiving a photo takes it out of Photos without deleting it."
+        class="mx-auto mt-10"
+      />
     {/snippet}
   </Timeline>
 </UserPageLayout>

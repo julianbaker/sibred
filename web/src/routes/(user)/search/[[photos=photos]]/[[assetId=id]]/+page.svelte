@@ -274,7 +274,13 @@
 
 {#if searchTermKeys.length > 0}
   <section id="search-chips" class="mx-auto mt-24 w-full max-w-7xl px-4 sm:px-8 lg:px-12">
-    <div class="flex w-full flex-wrap place-content-center place-items-center gap-2.5 sm:gap-3">
+    <!-- family fork: left-aligned in a family, like the rest of the web app -->
+    <div
+      class={[
+        'flex w-full flex-wrap place-items-center gap-2.5 sm:gap-3',
+        familyState.inFamily ? 'justify-start' : 'place-content-center',
+      ]}
+    >
       {#each searchTermKeys as searchKey (searchKey)}
         {const value = $derived(terms[searchKey])}
         <div

@@ -19,12 +19,16 @@
   const label = (person: FamilyPersonResponseDto) => person.name || (isPet(person) ? 'Name this pet' : 'Add a name');
 </script>
 
-<ul class="grid grid-cols-2 gap-x-2 gap-y-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+<!--
+  As the mobile app's People grid: three faces across on a phone, each name centered under its face, and the
+  rows fill from the left edge of the page (owner 2026-11-30).
+-->
+<ul class="-mx-2 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-y-2">
   {#each people as person (person.id)}
     <li class="flex flex-col items-center gap-1">
       <a
         href={Route.familyPerson({ id: person.id })}
-        class="flex w-full flex-col items-center gap-2 rounded-xl p-3 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+        class="flex w-full flex-col items-center gap-2 rounded-xl p-2 text-center transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
       >
         <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} />
         <Text fontWeight="semi-bold" color={person.name ? undefined : 'primary'}>{label(person)}</Text>

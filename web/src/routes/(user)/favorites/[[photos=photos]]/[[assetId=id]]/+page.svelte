@@ -55,7 +55,11 @@
     onEscape={handleEscape}
   >
     {#snippet empty()}
-      <EmptyPlaceholder text={$t('no_favorites_message')} class="mx-auto mt-10" />
+      <EmptyPlaceholder
+        text={$t('no_favorites_message')}
+        familyText="No favorites yet. Tap the heart on a photo to keep it here."
+        class="mx-auto mt-10"
+      />
     {/snippet}
   </Timeline>
 </UserPageLayout>

@@ -11,7 +11,9 @@
   import { fromTimelinePlainDate, getDateLocaleString } from '#lib/utils/timeline-util.ts';
   import { Icon } from '@immich/ui';
   import { mdiCheckCircle, mdiCircleOutline } from '@mdi/js';
+  import { DateTime } from 'luxon';
   import type { Snippet } from 'svelte';
+  import { locale } from 'svelte-i18n';
 
   type Props = {
     thumbnail: Snippet<
@@ -55,6 +57,22 @@
     });
     return getDateLocaleString(date);
   };
+
+  // family fork: a day with one small photo is narrower than "Sat, Dec 27, 2025", which was cut off with "…".
+  // Such a day drops the weekday ("Dec 27, 2025") and keeps Today, Yesterday and weekday names as they are.
+  const NARROW_DAY = 150;
+  const getTimelineDayTitle = (timelineDay: TimelineDay): string => {
+    if (timelineDay.width >= NARROW_DAY || !/\d/.test(timelineDay.groupTitle)) {
+      return timelineDay.groupTitle;
+    }
+    const { month, year } = timelineDay.timelineMonth.yearMonth;
+    const date = fromTimelinePlainDate({ year, month, day: timelineDay.day });
+    const thisYear = date.year === DateTime.now().year;
+    return date.toLocaleString(
+      thisYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' },
+      { locale: $locale ?? undefined },
+    );
+  };
 </script>
 
 {#each filterIsInOrNearViewport(timelineMonth.timelineDays) as timelineDay, groupIndex (timelineDay.day)}
@@ -92,7 +110,7 @@
       {/if}
 
       <span class="w-full truncate first-letter:capitalize" title={getTimelineDayFullDate(timelineDay)}>
-        {timelineDay.groupTitle}
+        {getTimelineDayTitle(timelineDay)}
       </span>
     </div>
 

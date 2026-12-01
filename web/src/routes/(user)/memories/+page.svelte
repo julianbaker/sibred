@@ -41,7 +41,7 @@
 
 <UserPageLayout
   title={data.meta.title}
-  description={memoryManager.total === undefined ? undefined : `(${memoryManager.total.toLocaleString($locale)})`}
+  description={memoryManager.total ? `(${memoryManager.total.toLocaleString($locale)})` : undefined}
   {@attach scrollMemory({ routeStartsWith: Route.memories() })}
 >
   {#snippet buttons()}

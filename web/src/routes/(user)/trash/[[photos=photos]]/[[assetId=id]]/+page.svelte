@@ -66,7 +66,12 @@
         })}
       </p>
       {#snippet empty()}
-        <EmptyPlaceholder text={$t('trash_no_results_message')} src={empty3Url} class="mx-auto mt-10" />
+        <EmptyPlaceholder
+          text={$t('trash_no_results_message')}
+          familyText="Trash is empty."
+          src={empty3Url}
+          class="mx-auto mt-10"
+        />
       {/snippet}
     </Timeline>
   </UserPageLayout>
