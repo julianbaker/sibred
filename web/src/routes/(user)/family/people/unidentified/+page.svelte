@@ -25,7 +25,7 @@
       <Alert color="secondary" title="You're not in a family library yet." />
     {:else}
       {#if unidentified.length > 0}
-        <Text color="muted">Choose a face to name them, or to say who they already are.</Text>
+        <Text color="muted">Choose a face to add a name.</Text>
         <FamilyPeopleGrid people={unidentified} />
       {:else}
         <Text color="muted">No unidentified faces found.</Text>

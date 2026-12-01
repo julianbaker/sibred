@@ -182,7 +182,7 @@
       isNotInAlbum: $t('not_in_any_album'),
       type: $t('media_type'),
       // family fork: "Context" is Immich's word for a search by what's in the picture
-      query: familyState.inFamily ? 'Looking for' : $t('context'),
+      query: familyState.inFamily ? 'Search' : $t('context'),
       city: $t('city'),
       country: $t('country'),
       state: $t('state'),

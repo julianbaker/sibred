@@ -11,5 +11,5 @@ export const load = (async ({ url }) => {
   if (familyState.inFamily) {
     redirect(307, Route.family());
   }
-  return { meta: { title: 'Set up your family' } };
+  return { meta: { title: 'Set Up Your Family' } };
 }) satisfies PageLoad;

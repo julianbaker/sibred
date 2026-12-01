@@ -64,7 +64,7 @@
       })),
       MenuItemType.Divider,
       {
-        title: 'People Without Photos',
+        title: 'Show People Without Photos',
         ...ticked($peoplePrefs.withoutPhotos),
         onAction: () => ($peoplePrefs.withoutPhotos = !$peoplePrefs.withoutPhotos),
       },
@@ -119,7 +119,7 @@
           {:else if shown === 'pets'}
             No pets found yet.
           {:else if groups.withoutPhotosCount > 0 && !$peoplePrefs.withoutPhotos}
-            No one named is in a photo yet. To list everyone, choose Filter, then People Without Photos.
+            No one named is in a photo yet. To list everyone, choose Filter, then Show People Without Photos.
           {:else}
             No one has been named yet.
           {/if}
@@ -164,10 +164,8 @@
         <section class="rounded-xl border p-4 dark:border-gray-700">
           <form onsubmit={onAdd}>
             <Stack gap={3}>
-              <Text fontWeight="semi-bold">Add someone without photos</Text>
-              <Text size="small" color="muted"
-                >For example a grandparent or great-grandparent, or a much-loved dog, so they can be in the tree.</Text
-              >
+              <Text fontWeight="semi-bold">Add Someone</Text>
+              <Text size="small" color="muted">For people and pets who aren’t in any photos.</Text>
               <div class="flex flex-wrap gap-2">
                 <div class="min-w-60 flex-1"><Input bind:value={newName} placeholder="Their name" /></div>
                 <select
@@ -186,19 +184,11 @@
       {/if}
 
       {#if familyState.canContribute}
-        <section class="flex flex-wrap items-center gap-3 rounded-xl border p-4 dark:border-gray-700">
-          <div class="min-w-60 flex-1">
-            <Text fontWeight="semi-bold">Invite someone to the family</Text>
-            <Text size="small" color="muted">
-              {familyState.isAdmin
-                ? 'Make an invite link, or approve requests from the family.'
-                : 'Ask for an invite and an admin will approve it.'}
-            </Text>
-          </div>
+        <div>
           <Button href={Route.family()} shape="round" variant="outline">
-            {familyState.isAdmin ? 'Invite Someone' : 'Ask for an Invite'}
+            {familyState.isAdmin ? 'Invite Someone' : 'Request an Invite'}
           </Button>
-        </section>
+        </div>
       {/if}
     {/if}
   </div>

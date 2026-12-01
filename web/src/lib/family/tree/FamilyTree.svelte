@@ -388,11 +388,11 @@
       .join(', ');
 
   const slotLabel: Record<AddKind, string> = {
-    father: 'Add father',
-    mother: 'Add mother',
-    parent: 'Add parent',
-    partner: 'Add partner',
-    child: 'Add child',
+    father: 'Add Father',
+    mother: 'Add Mother',
+    parent: 'Add Parent',
+    partner: 'Add Partner',
+    child: 'Add Child',
   };
 
   /** Nobody can be added as their own relative, or again as someone they're already related to. */
@@ -542,7 +542,7 @@
       {#if meId}
         <IconButton
           icon={mdiAccountCircleOutline}
-          aria-label="Go to me"
+          aria-label="Go to Me"
           shape="round"
           color="secondary"
           onclick={() => choose(meId!)}
@@ -550,21 +550,21 @@
       {/if}
       <IconButton
         icon={mdiPlus}
-        aria-label="Zoom in"
+        aria-label="Zoom In"
         shape="round"
         color="secondary"
         onclick={() => (settle(), zoomBy(1.25))}
       />
       <IconButton
         icon={mdiMinus}
-        aria-label="Zoom out"
+        aria-label="Zoom Out"
         shape="round"
         color="secondary"
         onclick={() => (settle(), zoomBy(0.8))}
       />
       <IconButton
         icon={mdiFitToScreenOutline}
-        aria-label="Fit the tree"
+        aria-label="Show Whole Tree"
         shape="round"
         color="secondary"
         onclick={fit}
@@ -599,7 +599,7 @@
         <span class="md:hidden">
           <IconButton
             icon={panelExpanded || adding ? mdiChevronDown : mdiChevronUp}
-            aria-label={panelExpanded || adding ? 'Show less' : 'Show more'}
+            aria-label={panelExpanded || adding ? 'Show Less' : 'Show More'}
             aria-expanded={!!(panelExpanded || adding)}
             variant="ghost"
             shape="round"
@@ -647,9 +647,9 @@
           {/if}
 
           <div class="flex flex-wrap gap-2">
-            <Button size="small" shape="round" href={Route.familyPerson({ id: focus.id })}>Open page</Button>
+            <Button size="small" shape="round" href={Route.familyPerson({ id: focus.id })}>Open Page</Button>
             {#if canEdit && !meId}
-              <Button size="small" shape="round" variant="outline" onclick={setMe}>This is me</Button>
+              <Button size="small" shape="round" variant="outline" onclick={setMe}>This Is Me</Button>
             {/if}
           </div>
 

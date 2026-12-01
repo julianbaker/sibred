@@ -1,6 +1,6 @@
 <script lang="ts">
   // family fork: what you can do with one face in a photo, the same way as the mobile app. A face nobody has named
-  // opens on "Who is this?"; a named one shows who it is, with their page, "Someone Else…" and "Remove Name From
+  // opens on "Who Is This?"; a named one shows who it is, with their page, "Someone Else…" and "Remove Name From
   // Photo" for members. Choosing is a search box, the family's likeliest people for this photo (with why), then
   // everyone; a name nobody has yet makes a new person.
   import FamilyFace from '#lib/family/FamilyFace.svelte';
@@ -143,7 +143,7 @@
 </script>
 
 <Modal
-  title={choosing ? 'Who is this?' : name || 'Not named yet'}
+  title={choosing ? 'Who Is This?' : name || 'Not named yet'}
   icon={mdiAccountOutline}
   onClose={() => onClose(false)}
   size="small"
@@ -156,12 +156,12 @@
         {/if}
         {#if choosing}
           <Text color="muted">
-            {name ? `Choose who this really is instead of ${firstName}.` : 'Choose them below, or type a new name.'}
+            {name ? `Choose who this is instead of ${firstName}.` : 'Choose a person, or type a new name.'}
           </Text>
         {:else if name}
           <Text color="muted">In this photo.</Text>
         {:else}
-          <Text color="muted">Nobody has said who this is yet.</Text>
+          <Text color="muted">Not named yet.</Text>
         {/if}
       </div>
 
@@ -176,7 +176,7 @@
               {name ? 'Someone Else…' : 'Add a Name…'}
             </Button>
             <Button variant="ghost" color="danger" shape="round" loading={busy} onclick={removeName}>
-              {name ? 'Remove Name From Photo' : 'This Isn’t a Person'}
+              {name ? 'Remove Name From Photo' : 'Not a Person'}
             </Button>
           {/if}
         </div>
@@ -257,7 +257,7 @@
             </li>
           {/each}
           {#if matches.length === 0 && !wanted}
-            <li class="px-4 py-3"><Text color="muted">Type their name to add them.</Text></li>
+            <li class="px-4 py-3"><Text color="muted">Type a name to add them.</Text></li>
           {/if}
         </ul>
         {#if name}

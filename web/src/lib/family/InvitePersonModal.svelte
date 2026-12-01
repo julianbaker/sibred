@@ -22,9 +22,9 @@
 
   const displayName = $derived(person.name || 'them');
   const roleOptions = [
-    { value: FamilyRole.Member, label: 'Member: adds photos, names people' },
-    { value: FamilyRole.Viewer, label: 'Viewer: looks and downloads' },
-    { value: FamilyRole.Admin, label: 'Admin: also manages members and invites' },
+    { value: FamilyRole.Member, label: 'Member (can add and edit)' },
+    { value: FamilyRole.Viewer, label: 'Viewer (can view and comment)' },
+    { value: FamilyRole.Admin, label: 'Admin (can manage members)' },
   ];
 
   const create = async () => {
@@ -66,7 +66,7 @@
     {#if link}
       <Stack gap={2}>
         <Text>
-          Send this link to {displayName}. When they join, their account is linked to {displayName} in the family.
+          Send this link to {displayName}. Their account will be linked to them in the family tree.
         </Text>
         <Text size="small" fontWeight="semi-bold">Copy it now; it's only shown once.</Text>
         <code class="break-all">{link}</code>
@@ -74,7 +74,7 @@
     {:else}
       <Stack gap={4}>
         <Text size="small" color="muted">
-          The link works for one person. When they join, their account is linked to {displayName} automatically.
+          A single-use link. Their account will be linked to {displayName} in the family tree.
         </Text>
         <Field label="Role">
           <Select bind:value={role} options={roleOptions} />
@@ -102,7 +102,7 @@
         <Button shape="round" variant="ghost" onclick={onClose} fullWidth>Done</Button>
       {:else}
         <Button shape="round" variant="ghost" onclick={onClose} fullWidth>Cancel</Button>
-        <Button shape="round" loading={creating} onclick={create} fullWidth>Make the link</Button>
+        <Button shape="round" loading={creating} onclick={create} fullWidth>Create Link</Button>
       {/if}
     </HStack>
   </ModalFooter>

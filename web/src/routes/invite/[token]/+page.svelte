@@ -39,7 +39,7 @@
     [FamilyInviteStatus.Active]: '',
     [FamilyInviteStatus.Expired]: 'This invite link has expired. Ask whoever sent it for a new one.',
     [FamilyInviteStatus.UsedUp]: 'This invite link has already been used. Ask whoever sent it for a new one.',
-    [FamilyInviteStatus.Revoked]: 'This invite link has been turned off. Ask whoever sent it for a new one.',
+    [FamilyInviteStatus.Revoked]: 'This invite link is no longer valid. Ask whoever sent it for a new one.',
   };
 
   const onsubmit = async (event: Event) => {
@@ -79,16 +79,13 @@
   <Stack gap={4}>
     {#if joined}
       <Text>You've joined the {preview?.familyName ?? 'family'} photo library.</Text>
-      <Text fontWeight="semi-bold">Got the sibred app on your iPhone?</Text>
       <OpenInAppPanel />
-      <Button shape="round" fullWidth loading={continuing} onclick={onContinue} class="mt-2">
-        Continue to the photos
-      </Button>
+      <Button shape="round" fullWidth loading={continuing} onclick={onContinue} class="mt-2">Continue</Button>
     {:else if !preview}
       <Alert color="danger" title="This invite link doesn't work. Check that you copied the whole link." />
     {:else if authManager.authenticated}
       <Text>You're already signed in.</Text>
-      <Button href={Route.photos()} shape="round" fullWidth>Go to the photos</Button>
+      <Button href={Route.photos()} shape="round" fullWidth>Go to Photos</Button>
     {:else if !preview.valid}
       <Alert color="warning" title={invalidText[preview.status]} />
     {:else}
@@ -129,7 +126,7 @@
         {/if}
 
         <Button type="submit" size="large" shape="round" fullWidth {loading} disabled={!canSubmit} class="mt-2">
-          Join the family library
+          Join the Family
         </Button>
       </form>
     {/if}

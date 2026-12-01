@@ -212,10 +212,10 @@
     try {
       await setFamilyPersonCover({ id: person.id, familyPersonCoverDto: { assetId } });
       choosingPicture = false;
-      toastManager.primary('Picture changed. It can take a moment to show.');
+      toastManager.primary('Key photo changed');
       await Promise.all([invalidateAll(), me.refresh()]);
     } catch (error) {
-      handleError(error, 'Could not change the picture');
+      handleError(error, 'Could not change the key photo');
     } finally {
       settingPicture = null;
     }
@@ -227,7 +227,7 @@
     const items: MenuItems = [];
     if (familyState.canContribute) {
       if (strip.length > 0) {
-        items.push({ title: 'Change Picture', icon: mdiAccountBoxOutline, onAction: () => (choosingPicture = true) });
+        items.push({ title: 'Change Key Photo', icon: mdiAccountBoxOutline, onAction: () => (choosingPicture = true) });
       }
       if (isMe) {
         items.push({ title: 'This Isn’t Me', icon: mdiAccountOffOutline, onAction: () => setMe(false) });
@@ -284,12 +284,12 @@
   const choices: Array<{ value: Choice; label: string }> = [
     { value: 'parent', label: 'Parent' },
     { value: 'child', label: 'Child' },
-    { value: 'spouse', label: 'Spouse or partner' },
-    { value: 'sibling', label: 'Brother or sister' },
+    { value: 'spouse', label: 'Partner' },
+    { value: 'sibling', label: 'Sibling' },
     { value: 'godparent', label: 'Godparent' },
     { value: 'godchild', label: 'Godchild' },
     { value: 'friend', label: 'Friend' },
-    { value: 'custom', label: 'Something else' },
+    { value: 'custom', label: 'Other' },
   ];
   const qualifiers: Partial<Record<Choice, Array<{ value: string; label: string }>>> = {
     parent: [
@@ -494,7 +494,7 @@
           </div>
         {/if}
         {#if strip.length === 0}
-          <Text size="small" color="muted">Their photos couldn't be loaded. Try See All.</Text>
+          <Text size="small" color="muted">Couldn’t load photos.</Text>
         {:else}
           <!-- one row that scrolls sideways, on a phone and on a computer -->
           <ul class="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
@@ -504,7 +504,7 @@
                   <button
                     type="button"
                     class="block size-32 overflow-hidden rounded-xl bg-gray-100 ring-primary hover:ring-2 focus-visible:ring-2 dark:bg-gray-800"
-                    aria-label="Use this photo as their picture"
+                    aria-label="Make Key Photo"
                     disabled={settingPicture !== null}
                     onclick={() => setPicture(asset.id)}
                   >
@@ -523,7 +523,7 @@
                   <a
                     href={Route.viewAsset(asset)}
                     class="block size-32 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                    aria-label="Open photo"
+                    aria-label="Open Photo"
                   >
                     <img
                       src={getAssetMediaUrl({
@@ -550,7 +550,7 @@
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <PartialDateInput label="Born" bind:value={birthDate} />
           <PartialDateInput label="Died" bind:value={deathDate} />
-          <Field label="Gender" description="Only used for words like grandmother">
+          <Field label="Gender" description="Used for words like “grandmother”">
             <Select
               bind:value={gender}
               options={[
@@ -562,7 +562,7 @@
           </Field>
         </div>
         <Field
-          label="About them"
+          label="About"
           description="Their story: where they lived, what they did. Leave a blank line to start a new paragraph."
         >
           <Textarea bind:value={bio} rows={8} />
@@ -634,7 +634,7 @@
             shape="round"
             onclick={() => ((addingRelative = !addingRelative), (quickAdd = null))}
           >
-            {addingRelative ? 'Done' : 'Add a relative'}
+            {addingRelative ? 'Done' : 'Add Relative'}
           </Button>
         </div>
         {#if addingRelative}
@@ -660,10 +660,10 @@
               />
             {/if}
             <form onsubmit={addRelation} class="flex flex-col gap-3 border-t pt-4 dark:border-gray-700">
-              <Text fontWeight="semi-bold">Another kind of relation</Text>
+              <Text fontWeight="semi-bold">Other Relation</Text>
               <Text size="small" color="muted">Godparents, friends, step and adopted family, or anything else.</Text>
               {#if others.length === 0}
-                <Alert color="secondary" title="Name some more people first." />
+                <Alert color="secondary" title="Name more people first." />
               {:else}
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <Field label="Who">
@@ -682,7 +682,7 @@
                 </div>
                 <div>
                   <Button type="submit" size="small" shape="round" loading={addingRelation} disabled={!otherId}>
-                    Add relation
+                    Add Relation
                   </Button>
                 </div>
               {/if}
@@ -738,7 +738,7 @@
 
     {#if familyState.canContribute && others.length > 0}
       <details bind:this={mergeDetails} class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
-        <summary class="cursor-pointer">Same person as someone else?</summary>
+        <summary class="cursor-pointer">Merge Duplicate</summary>
         <Text size="small" color="muted" class="mt-2">
           Merge a duplicate into {person.name || 'this person'}: their photos and relations move here, for everyone.
         </Text>

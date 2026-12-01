@@ -6,7 +6,6 @@
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { me } from '#lib/family/me.svelte.ts';
-  import PersonPicker from '#lib/family/tree/PersonPicker.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
@@ -40,6 +39,7 @@
     Button,
     Field,
     Heading,
+    Icon,
     Input,
     Modal,
     ModalBody,
@@ -48,6 +48,7 @@
     Text,
     Textarea,
   } from '@immich/ui';
+  import { mdiCheck } from '@mdi/js';
   import { onMount } from 'svelte';
   import type { PageData } from './$types';
 
@@ -95,9 +96,9 @@
   const canRequest = $derived(family?.role === FamilyRole.Member);
 
   const roleOptions = [
-    { value: FamilyRole.Member, label: 'Member: adds photos, names people' },
-    { value: FamilyRole.Viewer, label: 'Viewer: looks and downloads' },
-    { value: FamilyRole.Admin, label: 'Admin: also manages members and invites' },
+    { value: FamilyRole.Member, label: 'Member (can add and edit)' },
+    { value: FamilyRole.Viewer, label: 'Viewer (can view and comment)' },
+    { value: FamilyRole.Admin, label: 'Admin (can manage members)' },
   ];
   const roleLabel: Record<FamilyRole, string> = {
     [FamilyRole.Admin]: 'Admin',
@@ -108,10 +109,10 @@
     [FamilyInviteStatus.Active]: 'Active',
     [FamilyInviteStatus.UsedUp]: 'Used',
     [FamilyInviteStatus.Expired]: 'Expired',
-    [FamilyInviteStatus.Revoked]: 'Turned off',
+    [FamilyInviteStatus.Revoked]: 'Revoked',
   };
   const requestLabel: Record<FamilyInviteRequestStatus, string> = {
-    [FamilyInviteRequestStatus.Pending]: 'Waiting for an admin',
+    [FamilyInviteRequestStatus.Pending]: 'Pending',
     [FamilyInviteRequestStatus.Approved]: 'Approved',
     [FamilyInviteRequestStatus.Declined]: 'Declined',
   };
@@ -175,7 +176,7 @@
       await revokeFamilyInvite({ id: invite.id });
       await refresh();
     } catch (error) {
-      handleError(error, 'Could not turn off the link');
+      handleError(error, 'Could not revoke the link');
     }
   };
 
@@ -197,6 +198,17 @@
         (!person.linkedUserId || person.linkedUserId === linking?.userId),
     ),
   );
+  let linkSearch = $state('');
+  const linkChoices = $derived(
+    [...choosable]
+      .filter((person) => person.name.toLowerCase().includes(linkSearch.trim().toLowerCase()))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  );
+  $effect(() => {
+    if (!linking) {
+      linkSearch = '';
+    }
+  });
   const loadPeople = async () => {
     try {
       people = await getFamilyPeople();
@@ -332,10 +344,10 @@
                         class="text-start text-sm font-medium text-primary hover:underline"
                         onclick={() => (linking = member)}
                       >
-                        {them ? `${them.name || 'Unnamed'} in the tree` : 'Choose Who They Are'}
+                        {them ? them.name || 'Unnamed' : 'Identify'}
                       </button>
                     {:else if them}
-                      <Text size="small" color="muted" class="truncate">{them.name || 'Unnamed'} in the tree</Text>
+                      <Text size="small" color="muted" class="truncate">{them.name || 'Unnamed'}</Text>
                     {/if}
                   {/if}
                 </div>
@@ -368,22 +380,21 @@
 
       {#if isAdmin}
         <section>
-          <Heading size="small" class="mb-2">Invite someone</Heading>
+          <Heading size="small" class="mb-2">Invite Someone</Heading>
           <Text size="small" color="muted" class="mb-4">
-            Make a link and send it any way you like: WhatsApp, a text message or email. Whoever opens it sets up their
-            own account and joins the family library.
+            Send the link any way you like. Whoever opens it creates their own account.
           </Text>
           <form onsubmit={onCreateLink} class="flex flex-col gap-4">
             <Field label="Role">
               <Select bind:value={linkRole} options={roleOptions} />
             </Field>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Can be used">
+              <Field label="Uses">
                 <Select
                   bind:value={linkUses}
                   options={[
-                    { value: 'one', label: 'Once (one person)' },
-                    { value: 'many', label: 'By anyone, until it expires' },
+                    { value: 'one', label: 'Once' },
+                    { value: 'many', label: 'Unlimited' },
                   ]}
                 />
               </Field>
@@ -399,11 +410,11 @@
                 />
               </Field>
             </div>
-            <Field label="Note (only admins see it)" description="For example who the link is for.">
+            <Field label="Note" description="For example who the link is for.">
               <Input bind:value={linkLabel} />
             </Field>
             <div>
-              <Button type="submit" shape="round" loading={creating}>Make a link</Button>
+              <Button type="submit" shape="round" loading={creating}>Create Link</Button>
             </div>
           </form>
 
@@ -424,20 +435,20 @@
 
       {#if canRequest}
         <section>
-          <Heading size="small" class="mb-2">Ask for an invite</Heading>
+          <Heading size="small" class="mb-2">Request an Invite</Heading>
           <Text size="small" color="muted" class="mb-4">
-            Want to add someone? Ask an admin. Once they approve, you'll get a link here to send on.
+            An admin approves the request, then you get a link to send.
           </Text>
           <form onsubmit={onRequest} class="flex flex-col gap-4">
-            <Field label="Who should be invited?" required="indicator">
+            <Field label="Name" required="indicator">
               <Input bind:value={requestName} placeholder="Their name" />
             </Field>
-            <Field label="Note for the admin">
+            <Field label="Note">
               <Textarea bind:value={requestNote} />
             </Field>
             <div>
               <Button type="submit" shape="round" loading={requesting} disabled={!requestName.trim()}
-                >Send request</Button
+                >Send Request</Button
               >
             </div>
           </form>
@@ -446,7 +457,7 @@
 
       {#if requests.length > 0}
         <section>
-          <Heading size="small" class="mb-4">{isAdmin ? 'Invite requests' : 'Your requests'}</Heading>
+          <Heading size="small" class="mb-4">{isAdmin ? 'Invite Requests' : 'Your Requests'}</Heading>
           <ul class="flex flex-col gap-2">
             {#each requests as request (request.id)}
               <li class="flex flex-col gap-2 rounded-lg border p-3 dark:border-gray-700">
@@ -454,7 +465,7 @@
                   <div class="min-w-0 flex-1">
                     <Text fontWeight="semi-bold">{request.name}</Text>
                     {#if request.personName}
-                      <Text size="small" color="muted">Will be linked to {request.personName} in the family</Text>
+                      <Text size="small" color="muted">For {request.personName}</Text>
                     {/if}
                     <Text size="small" color="muted">
                       {isAdmin ? `Asked by ${request.requestedByName} · ` : ''}{formatDate(request.createdAt)}
@@ -505,7 +516,7 @@
                     <div class="min-w-0 flex-1">
                       <Text fontWeight="semi-bold">{invite.label || roleLabel[invite.role] + ' link'}</Text>
                       {#if invite.personName}
-                        <Text size="small" color="muted">Will be linked to {invite.personName} in the family</Text>
+                        <Text size="small" color="muted">For {invite.personName}</Text>
                       {/if}
                       <Text size="small" color="muted">
                         {roleLabel[invite.role]} · used {invite.uses}{invite.maxUses === null
@@ -524,7 +535,7 @@
                     </Badge>
                     {#if invite.status === FamilyInviteStatus.Active}
                       <Button size="small" color="danger" variant="ghost" onclick={() => onRevoke(invite)}
-                        >Turn off</Button
+                        >Revoke</Button
                       >
                     {/if}
                   </li>
@@ -537,13 +548,13 @@
 
       {#if isAdmin}
         <details class="rounded-2xl bg-gray-100 px-4 py-3.5 dark:bg-gray-800">
-          <summary class="cursor-pointer">The family's name</summary>
+          <summary class="cursor-pointer">Family Name</summary>
           <form onsubmit={saveBrand} class="mt-3 flex flex-col gap-4">
             <Field label="Family name" description="Shown on invite links and the join page.">
               <Input bind:value={familyName} />
             </Field>
             <Field
-              label="Name at the top of the web app"
+              label="Site Name"
               description={`Shown in the top corner of every page and on the sign-in page. Leave empty for "${DEFAULT_WORDMARK}".`}
             >
               <Input bind:value={wordmark} placeholder={DEFAULT_WORDMARK} maxlength={40} />
@@ -559,40 +570,55 @@
 {#if linking}
   {const member = linking}
   {const current = personFor.get(member.userId)}
-  <Modal title={`Who is ${member.name}?`} size="small" onClose={() => (linking = null)}>
+  <!-- a title, a search box and the list: no explaining (owner 2026-12-01) -->
+  <Modal title="Identify" size="small" onClose={() => (linking = null)}>
     <ModalBody>
-      <div class="flex flex-col gap-4">
-        <Text color="muted">
-          Choose {member.name} in the family tree. Their face there becomes their picture, and the tree and People show everyone
-          as their relatives.
-        </Text>
+      <div class="flex flex-col gap-3">
+        <Input bind:value={linkSearch} placeholder="Search" aria-label="Search" />
+        <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
+          {#each linkChoices as person, index (person.id)}
+            <li>
+              <button
+                type="button"
+                class="flex min-h-14 w-full items-center gap-3 ps-4 text-start transition-colors hover:bg-gray-200 dark:hover:bg-gray-700"
+                disabled={savingLink}
+                onclick={() => setLink(member, person.id)}
+              >
+                <FamilyFace
+                  id={person.id}
+                  name={person.name}
+                  hasPhotos={person.faceCount > 0}
+                  version={person.updatedAt}
+                  class="size-10"
+                  textClass="text-base"
+                />
+                <span
+                  class="flex min-h-14 min-w-0 flex-1 items-center gap-3 pe-4 {index > 0
+                    ? 'border-t border-gray-200 dark:border-gray-700'
+                    : ''}"
+                >
+                  <Text class="min-w-0 flex-1 truncate">{person.name}</Text>
+                  {#if current?.id === person.id}
+                    <Icon icon={mdiCheck} size="1.25em" class="shrink-0 text-primary" aria-label="Linked" />
+                  {/if}
+                </span>
+              </button>
+            </li>
+          {:else}
+            <li class="px-4 py-3"><Text color="muted">No results</Text></li>
+          {/each}
+        </ul>
         {#if current}
-          <div class="flex items-center gap-3 rounded-2xl bg-gray-100 px-4 py-3 dark:bg-gray-800">
-            <FamilyFace
-              id={current.id}
-              name={current.name}
-              hasPhotos={current.faceCount > 0}
-              version={current.updatedAt}
-              class="size-10"
-              textClass="text-base"
-            />
-            <Text class="min-w-0 flex-1 truncate">{current.name || 'Unnamed'}</Text>
+          <div>
             <Button
-              size="small"
               variant="ghost"
               color="danger"
+              shape="round"
               loading={savingLink}
-              onclick={() => setLink(member, null)}>Not Them</Button
+              onclick={() => setLink(member, null)}>Unlink</Button
             >
           </div>
         {/if}
-        <PersonPicker
-          people={choosable}
-          exclude={current ? [current.id] : []}
-          placeholder="Type a name"
-          allowNew={false}
-          onPick={(person) => void setLink(member, person.id)}
-        />
       </div>
     </ModalBody>
   </Modal>

@@ -79,8 +79,8 @@
   );
 
   const ROLES: Record<FamilyRole, string> = {
-    [FamilyRole.Admin]: 'Family admin',
-    [FamilyRole.Member]: 'Family member',
+    [FamilyRole.Admin]: 'Admin',
+    [FamilyRole.Member]: 'Member',
     [FamilyRole.Viewer]: 'Viewer',
   };
 
@@ -201,12 +201,10 @@
           size="small"
           variant="outline"
           shape="round"
-          href={Route.familyPerson({ id: me.person.id, picture: true })}>Change Picture</Button
+          href={Route.familyPerson({ id: me.person.id, picture: true })}>Change Key Photo</Button
         >
       {:else if me.loaded && !me.person && familyState.canContribute}
-        <Button class="mt-2" size="small" variant="outline" shape="round" href={Route.familyTree()}
-          >Choose Who You Are</Button
-        >
+        <Button class="mt-2" size="small" variant="outline" shape="round" href={Route.familyTree()}>Identify</Button>
       {/if}
     </div>
   </header>
@@ -261,7 +259,7 @@
         {:else if open === 'app'}
           <div class="flex flex-col items-start gap-5">
             {#if branding.appUrl}
-              <Button href={branding.appUrl} shape="round" variant="outline">Download the iPhone App</Button>
+              <Button href={branding.appUrl} shape="round" variant="outline">Download the App</Button>
             {/if}
             <OpenInAppPanel />
           </div>

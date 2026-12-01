@@ -47,14 +47,13 @@
   <div class="mx-auto flex max-w-2xl flex-col gap-6 px-4 pt-6 pb-16">
     {#if !authManager.user.isAdmin}
       <Alert color="secondary" title="This server has no family yet.">
-        Whoever runs it sets the family up. Ask them, then come back.
+        Ask the server’s admin to set up the family.
       </Alert>
     {:else}
       <div class="flex flex-col gap-2">
-        <Heading size="medium">Name your family</Heading>
+        <Heading size="medium">Name Your Family</Heading>
         <Text color="muted">
-          Everyone you invite will share one library of photos, the people in them and a family tree. You'll be the
-          family's first admin: you can invite the others next.
+          Everyone you invite shares one photo library and family tree. You’ll be the first admin.
         </Text>
       </div>
       <form {onsubmit} class="flex flex-col gap-4">
@@ -65,8 +64,8 @@
           <Alert color="danger" title={errorMessage} />
         {/if}
         <div class="flex items-center gap-2">
-          <Button type="submit" shape="round" loading={creating} disabled={!name.trim()}>Set up the family</Button>
-          <Button variant="ghost" shape="round" onclick={later}>Not now</Button>
+          <Button type="submit" shape="round" loading={creating} disabled={!name.trim()}>Create Family</Button>
+          <Button variant="ghost" shape="round" onclick={later}>Not Now</Button>
         </div>
       </form>
     {/if}

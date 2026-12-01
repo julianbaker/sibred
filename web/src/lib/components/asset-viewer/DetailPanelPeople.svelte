@@ -103,7 +103,7 @@
             <!-- family fork: in a family, names are added and corrected on the faces in the photo
                  (FamilyFaceNames); what's left here is marking someone the photo missed, in words -->
             {#if familyState.inFamily}
-              <Button size="small" variant="ghost" shape="round" onclick={tagSomeone}>Tag Someone</Button>
+              <Button size="small" variant="ghost" shape="round" onclick={tagSomeone}>Add Name</Button>
             {:else}
               <IconButton
                 aria-label={$t('tag_people')}

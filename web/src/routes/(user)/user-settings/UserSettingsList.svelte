@@ -1,7 +1,6 @@
 <script lang="ts">
   import SettingAccordion from '#lib/components/shared-components/settings/SettingAccordion.svelte';
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
-  import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
@@ -12,7 +11,6 @@
     mdiAccountOutline,
     mdiApi,
     mdiBellOutline,
-    mdiCellphone,
     mdiCogOutline,
     mdiDevices,
     mdiDownload,
@@ -58,20 +56,6 @@
 >
   <AppSettings />
 </SettingAccordion>
-
-<!-- family fork: every member can sign the iPhone app in from here (it was only in Family Settings, which
-     members can't open) -->
-{#if familyState.inFamily}
-  <SettingAccordion
-    icon={mdiCellphone}
-    key="iphone-app"
-    title="The iPhone app"
-    subtitle="Sign in to the sibred app without typing anything"
-  >
-    <!-- the accordion insets its contents; this lines them up with the heading above -->
-    <div class="-ms-4 mt-4"><OpenInAppPanel /></div>
-  </SettingAccordion>
-{/if}
 
 <SettingAccordion icon={mdiAccountOutline} key="account" title={$t('account')} subtitle={$t('manage_your_account')}>
   <UserProfileSettings />

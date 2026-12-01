@@ -408,7 +408,7 @@
     <div
       class="absolute inset-x-3 bottom-3 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-2xl bg-white px-4 py-3 shadow-lg dark:bg-immich-dark-gray dark:text-immich-dark-fg"
     >
-      <p class="min-w-40 flex-1 text-sm">Move and resize the box so it fits their face.</p>
+      <p class="min-w-40 flex-1 text-sm">Drag the box to fit the face.</p>
       <Button size="small" shape="round" onclick={chooseFamilyPerson}>Who Is This?</Button>
       <Button size="small" shape="round" variant="ghost" onclick={onClose}>Cancel</Button>
     </div>

@@ -11,7 +11,7 @@
   import { Route } from '#lib/route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { getFamilyPeople, getFamilyRelations, updateFamilyPerson, type FamilyPersonResponseDto } from '@immich/sdk';
-  import { Alert, Button, Heading, Text, modalManager } from '@immich/ui';
+  import { Alert, Button, Heading, Modal, ModalBody, ModalFooter, Text } from '@immich/ui';
   import { onMount } from 'svelte';
   import { replaceState } from '$app/navigation';
   import type { PageData } from './$types';
@@ -53,26 +53,29 @@
     meId = nextPeople.find((person) => person.linkedUserId === authManager.user.id)?.id ?? null;
   };
 
-  // Choosing someone asks once whether that's you, in place of a "This is me" button under every face
-  // (owner 2026-11-30). No, or anyone after that, just opens their tree.
+  // Choosing someone asks once whether that's you, worded as the mobile app asks it (tree.tsx): "Are You Rob?",
+  // Just Looking / This Is Me. No, or anyone after that, just opens their tree.
   let askedWhoIAm = false;
-  const pick = async (person: FamilyPersonResponseDto) => {
-    if (askedWhoIAm || !familyState.canContribute || meId || person.linkedUserId) {
-      focusOn(person.id);
+  let asking = $state<FamilyPersonResponseDto | null>(null);
+  const answer = async (isMe: boolean) => {
+    const person = asking;
+    asking = null;
+    if (!person) {
       return;
     }
-    askedWhoIAm = true;
-    const isMe = await modalManager.showDialog({
-      title: 'Is this you?',
-      prompt: `If you are ${person.name}, the tree and People will show everyone as your relatives. Cancel to just look at their tree.`,
-      confirmText: 'This Is Me',
-      confirmColor: 'primary',
-    });
     if (isMe) {
       await chooseMe(person);
     } else {
       focusOn(person.id);
     }
+  };
+  const pick = (person: FamilyPersonResponseDto) => {
+    if (askedWhoIAm || !familyState.canContribute || meId || person.linkedUserId) {
+      focusOn(person.id);
+      return;
+    }
+    askedWhoIAm = true;
+    asking = person;
   };
 
   const chooseMe = async (person: FamilyPersonResponseDto) => {
@@ -98,7 +101,7 @@
     <!-- nobody chosen and no "this is me": ask, never guess -->
     <div class="flex max-w-5xl flex-col gap-6 pb-16">
       <div class="flex flex-col gap-2">
-        <Heading size="medium">Who are you?</Heading>
+        <Heading size="medium">Who Are You?</Heading>
         <Text color="muted">Find yourself to see your family around you, or choose anyone to explore theirs.</Text>
       </div>
       <div class="max-w-md">
@@ -137,3 +140,15 @@
     />
   {/if}
 </UserPageLayout>
+
+{#if asking}
+  <Modal title={`Are You ${asking.name}?`} size="small" onClose={() => answer(false)}>
+    <ModalBody>
+      <Text>The tree will open around you next time.</Text>
+    </ModalBody>
+    <ModalFooter>
+      <Button shape="round" color="secondary" fullWidth onclick={() => answer(false)}>Just Looking</Button>
+      <Button shape="round" fullWidth onclick={() => answer(true)}>This Is Me</Button>
+    </ModalFooter>
+  </Modal>
+{/if}

@@ -62,14 +62,11 @@
         a page of the same site, so the https link would just open this page again.
       -->
       <Button href={login.appUrl} shape="round" size="large">Open in the App</Button>
-      <Text size="small" color="muted"
-        >Opens the sibred app on this phone, signed in as you. The app has to be installed first.</Text
-      >
+      <Text size="small" color="muted">Opens sibred already signed in. Install the app first.</Text>
     {:else}
       <Qrcode value={login.url} width={200} alt="QR code that signs the app in" />
       <Text size="small" color="muted">
-        Point your iPhone's camera at this and tap the link that comes up. The sibred app opens, signed in as you. The
-        app has to be installed first.
+        Scan with your iPhone’s camera to open sibred already signed in. Install the app first.
       </Text>
     {/if}
   {/if}
