@@ -64,7 +64,7 @@
       })),
       MenuItemType.Divider,
       {
-        title: 'Show People Without Photos',
+        title: 'Show Everyone',
         ...ticked($peoplePrefs.withoutPhotos),
         onAction: () => ($peoplePrefs.withoutPhotos = !$peoplePrefs.withoutPhotos),
       },
@@ -119,7 +119,7 @@
           {:else if shown === 'pets'}
             No pets found yet.
           {:else if groups.withoutPhotosCount > 0 && !$peoplePrefs.withoutPhotos}
-            No one named is in a photo yet. To list everyone, choose Filter, then Show People Without Photos.
+            No one named is in a photo yet. To list them, choose Filter, then Show Everyone.
           {:else}
             No one has been named yet.
           {/if}
