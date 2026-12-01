@@ -7,6 +7,7 @@
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
   import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
+  import { branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import AvatarEditModal from '#lib/modals/AvatarEditModal.svelte';
@@ -59,7 +60,7 @@
     | 'usage'
     | 'downloads'
     | 'apiKeys';
-  type Row = { title: string; detail?: string; icon: string; panel?: Panel; href?: string; onPick?: () => void };
+  type Row = { title: string; icon: string; panel?: Panel; href?: string; onPick?: () => void };
   type Group = { title: string; rows: Row[] };
 
   const configQuery = createPreloadedQuery(getUserConfigQuery);
@@ -83,53 +84,40 @@
     [FamilyRole.Viewer]: 'Viewer',
   };
 
+  // Plain category names and one line per row: a row's name says what it is, with no second line under it
+  // (owner 2026-12-01).
   const groups = $derived.by((): Group[] => {
-    const you: Row[] = [
-      { title: 'Name and Email', detail: authManager.user.email, icon: mdiAccountOutline, panel: 'profile' },
+    const account: Row[] = [
+      { title: 'Name and Email', icon: mdiAccountOutline, panel: 'profile' },
       { title: 'Password', icon: mdiFormTextboxPassword, panel: 'password' },
     ];
     if (config.oauth.enabled) {
-      you.push({ title: 'Sign In With Another Account', icon: mdiTwoFactorAuthentication, panel: 'oauth' });
+      account.push({ title: 'Linked Sign-In', icon: mdiTwoFactorAuthentication, panel: 'oauth' });
     }
     if (config.passkey.enabled) {
-      you.push({ title: 'Passkeys', icon: mdiKeyOutline, panel: 'passkeys' });
+      account.push({ title: 'Passkeys', icon: mdiKeyOutline, panel: 'passkeys' });
     }
-    you.push({
-      title: 'Signed-In Devices',
-      detail: 'Phones and computers using your account',
-      icon: mdiDevices,
-      panel: 'devices',
-    });
+    account.push({ title: 'Devices', icon: mdiDevices, panel: 'devices' });
 
     const result: Group[] = [
-      { title: 'You', rows: you },
+      { title: 'Account', rows: account },
       {
-        title: 'This web app',
+        title: 'Preferences',
         rows: [
           { title: 'Appearance and Language', icon: mdiPaletteOutline, panel: 'appearance' },
           { title: 'Email Notifications', icon: mdiBellOutline, panel: 'notifications' },
-        ],
-      },
-      {
-        title: 'The iPhone app',
-        rows: [
-          { title: 'Open in the App', detail: 'Sign in without typing anything', icon: mdiCellphone, panel: 'app' },
+          { title: 'Get the App', icon: mdiCellphone, panel: 'app' },
         ],
       },
     ];
     if (serverAdmin) {
       result.push({
-        title: 'The server',
+        title: 'Server',
         rows: [
-          { title: 'Server Administration', icon: mdiWrenchOutline, href: Route.systemSettings() },
-          {
-            title: 'Library Totals',
-            detail: 'How many photos and videos you have',
-            icon: mdiChartPieOutline,
-            panel: 'usage',
-          },
-          { title: 'Downloads', detail: 'How large downloads are split up', icon: mdiDownload, panel: 'downloads' },
-          { title: 'API Keys', detail: 'For other programs that use this server', icon: mdiApi, panel: 'apiKeys' },
+          { title: 'Administration', icon: mdiWrenchOutline, href: Route.systemSettings() },
+          { title: 'Library Totals', icon: mdiChartPieOutline, panel: 'usage' },
+          { title: 'Downloads', icon: mdiDownload, panel: 'downloads' },
+          { title: 'API Keys', icon: mdiApi, panel: 'apiKeys' },
           {
             title: 'Help and Feedback',
             icon: mdiHelpCircleOutline,
@@ -148,12 +136,12 @@
   const TITLES: Record<Panel, string> = {
     profile: 'Name and Email',
     password: 'Password',
-    devices: 'Signed-In Devices',
-    oauth: 'Sign In With Another Account',
+    devices: 'Devices',
+    oauth: 'Linked Sign-In',
     passkeys: 'Passkeys',
     appearance: 'Appearance and Language',
     notifications: 'Email Notifications',
-    app: 'The iPhone App',
+    app: 'Get the App',
     usage: 'Library Totals',
     downloads: 'Downloads',
     apiKeys: 'API Keys',
@@ -173,12 +161,7 @@
       ? 'border-t border-gray-200 dark:border-gray-700'
       : ''}"
   >
-    <span class="flex min-w-0 flex-1 flex-col py-2">
-      <Text class="truncate">{row.title}</Text>
-      {#if row.detail}
-        <Text size="small" color="muted" class="truncate">{row.detail}</Text>
-      {/if}
-    </span>
+    <Text class="min-w-0 flex-1 truncate">{row.title}</Text>
     <Icon icon={mdiChevronRight} size="1.25em" class="shrink-0 text-gray-400" aria-hidden />
   </span>
 {/snippet}
@@ -250,7 +233,12 @@
         {:else if open === 'notifications'}
           <NotificationsSettings />
         {:else if open === 'app'}
-          <OpenInAppPanel />
+          <div class="flex flex-col items-start gap-5">
+            {#if branding.appUrl}
+              <Button href={branding.appUrl} shape="round" variant="outline">Download the iPhone App</Button>
+            {/if}
+            <OpenInAppPanel />
+          </div>
         {:else if open === 'usage'}
           <UserUsageStatistic />
         {:else if open === 'downloads'}

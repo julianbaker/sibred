@@ -10,6 +10,8 @@ class Branding {
   wordmark = $state(DEFAULT_WORDMARK);
   /** True when the server has no family features: stock Immich name, manifest and icons. */
   stock = $state(false);
+  /** Where to install the iPhone app, when the server has a link for it. */
+  appUrl = $state<string | null>(null);
   #loading: Promise<void> | null = null;
 
   load() {
@@ -17,6 +19,7 @@ class Branding {
       .then((branding) => {
         this.stock = !branding.wordmark;
         this.wordmark = branding.wordmark || STOCK_WORDMARK;
+        this.appUrl = (branding as { appUrl?: string | null }).appUrl ?? null;
       })
       .catch(() => {
         this.stock = false;
