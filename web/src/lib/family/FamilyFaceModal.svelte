@@ -176,7 +176,7 @@
               {name ? 'Someone Else…' : 'Add a Name…'}
             </Button>
             <Button variant="ghost" color="danger" shape="round" loading={busy} onclick={removeName}>
-              {name ? 'Remove Name From Photo' : 'Not a Person'}
+              {name ? 'Remove Name from Photo' : 'Not a Person'}
             </Button>
           {/if}
         </div>
