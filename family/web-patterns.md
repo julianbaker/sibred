@@ -15,7 +15,7 @@ restyle changes styles, not layouts. Examples are Tailwind classes as used today
 | **Folded-away job** | rare or admin-only tools | `details.rounded-2xl.bg-gray-100.px-4.py-3.5` with a plain `summary`. |
 | **Form** | editing | `Field` + `Input`/`Select`/`Textarea` from `@immich/ui`, one field per line on a phone, a filled round submit button and a ghost Cancel. Help text says what to type, never syntax. |
 | **Empty line** | a page or list with nothing in it | one muted sentence that says what will appear there, left-aligned where the content would start. |
-| **Notice** | a mode or a consequence ("Choose the photo…", "Everyone in the family will see these photos.") | a grey rounded bar with one sentence and, if needed, Cancel. |
+| **Notice** | a consequence ("Everyone in the family will see these photos."); never to explain a mode: give the mode its own panel instead | a grey rounded bar with one sentence and, if needed, Cancel. |
 | **Words** | every label, title and message | the word established apps use (Account, Preferences, Link, Unlink, Create Link, Revoke), in Title Case for buttons and titles, matching the mobile app's term where it has one ("This Is Me", "Who Is This?", "Add Relative"). No explanatory sentence unless the control doesn't work without it. No invented phrases ("Choose Who You Are"). American spelling. (owner 2026-12-01) |
 
 ## Words

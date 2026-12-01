@@ -3,6 +3,7 @@
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import AddRelative, { type RelativeKind } from '#lib/family/AddRelative.svelte';
   import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import FamilyKeyPhotoModal from '#lib/family/FamilyKeyPhotoModal.svelte';
   import InvitePersonModal from '#lib/family/InvitePersonModal.svelte';
   import PartialDateInput from '#lib/family/PartialDateInput.svelte';
   import type { FamilyInviteRequestCreateWithPersonDto } from '#lib/family/app-login.ts';
@@ -23,7 +24,6 @@
     createFamilyRelation,
     deleteFamilyRelation,
     mergePeople,
-    setFamilyPersonCover,
     updateFamilyPerson,
     type FamilyRelationResponseDto,
   } from '@immich/sdk';
@@ -55,7 +55,6 @@
   } from '@mdi/js';
   import { onMount } from 'svelte';
   import { goto, invalidateAll } from '$app/navigation';
-  import { page } from '$app/state';
   import type { PageData } from './$types';
 
   type Props = { data: PageData };
@@ -197,29 +196,8 @@
   const strip = $derived(data.photos.slice(0, STRIP));
   const byId = $derived(new Map(data.people.map((item) => [item.id, item])));
 
-  // choosing their picture: "Change picture" turns the strip into a chooser (a tap or click on a photo sets it),
-  // since a web page has no touch-and-hold menu to put Make Key Photo in
-  // Settings' "Change Picture" lands here with ?picture=1, already choosing
+  // Change Key Photo: a panel of its own (FamilyKeyPhotoModal), not this page with a tappable strip
   let choosingPicture = $state(false);
-  $effect(() => {
-    if (page.url.searchParams.has('picture') && familyState.canContribute) {
-      choosingPicture = true;
-    }
-  });
-  let settingPicture = $state<string | null>(null);
-  const setPicture = async (assetId: string) => {
-    settingPicture = assetId;
-    try {
-      await setFamilyPersonCover({ id: person.id, familyPersonCoverDto: { assetId } });
-      choosingPicture = false;
-      toastManager.primary('Key photo changed');
-      await Promise.all([invalidateAll(), me.refresh()]);
-    } catch (error) {
-      handleError(error, 'Could not change the key photo');
-    } finally {
-      settingPicture = null;
-    }
-  };
 
   // everything that isn't the tree or Edit, under one More button (so a phone shows one tidy row of buttons)
   let mergeDetails = $state<HTMLDetailsElement>();
@@ -485,14 +463,6 @@
           <Heading size="small">Photos</Heading>
           <Button href={Route.viewPerson(person)} size="small" variant="ghost" shape="round">See All</Button>
         </div>
-        {#if choosingPicture}
-          <div class="flex items-center justify-between gap-3 rounded-xl bg-gray-100 px-4 py-2 dark:bg-gray-800">
-            <Text size="small">
-              Choose the photo to use as {isMe ? 'your' : person.name ? `${person.name}’s` : 'their'} picture.
-            </Text>
-            <Button size="small" variant="ghost" shape="round" onclick={() => (choosingPicture = false)}>Cancel</Button>
-          </div>
-        {/if}
         {#if strip.length === 0}
           <Text size="small" color="muted">Couldn’t load photos.</Text>
         {:else}
@@ -500,43 +470,22 @@
           <ul class="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
             {#each strip as asset (asset.id)}
               <li class="shrink-0">
-                {#if choosingPicture}
-                  <button
-                    type="button"
-                    class="block size-32 overflow-hidden rounded-xl bg-gray-100 ring-primary hover:ring-2 focus-visible:ring-2 dark:bg-gray-800"
-                    aria-label="Make Key Photo"
-                    disabled={settingPicture !== null}
-                    onclick={() => setPicture(asset.id)}
-                  >
-                    <img
-                      src={getAssetMediaUrl({
-                        id: asset.id,
-                        size: AssetMediaSize.Thumbnail,
-                        cacheKey: asset.thumbhash,
-                      })}
-                      alt=""
-                      class="size-full object-cover {settingPicture === asset.id ? 'opacity-50' : ''}"
-                      loading="lazy"
-                    />
-                  </button>
-                {:else}
-                  <a
-                    href={Route.viewAsset(asset)}
-                    class="block size-32 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
-                    aria-label="Open Photo"
-                  >
-                    <img
-                      src={getAssetMediaUrl({
-                        id: asset.id,
-                        size: AssetMediaSize.Thumbnail,
-                        cacheKey: asset.thumbhash,
-                      })}
-                      alt=""
-                      class="size-full object-cover"
-                      loading="lazy"
-                    />
-                  </a>
-                {/if}
+                <a
+                  href={Route.viewAsset(asset)}
+                  class="block size-32 overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-800"
+                  aria-label="Open Photo"
+                >
+                  <img
+                    src={getAssetMediaUrl({
+                      id: asset.id,
+                      size: AssetMediaSize.Thumbnail,
+                      cacheKey: asset.thumbhash,
+                    })}
+                    alt=""
+                    class="size-full object-cover"
+                    loading="lazy"
+                  />
+                </a>
               </li>
             {/each}
           </ul>
@@ -754,3 +703,15 @@
     {/if}
   </div>
 </UserPageLayout>
+
+{#if choosingPicture}
+  <FamilyKeyPhotoModal
+    personId={person.id}
+    onClose={async (changed) => {
+      choosingPicture = false;
+      if (changed) {
+        await invalidateAll();
+      }
+    }}
+  />
+{/if}

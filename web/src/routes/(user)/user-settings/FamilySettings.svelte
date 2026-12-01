@@ -6,6 +6,7 @@
   // and Tags are always on, Folders and shared links are retired): every setting has its own row, none is a dump of the old list.
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
   import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import FamilyKeyPhotoModal from '#lib/family/FamilyKeyPhotoModal.svelte';
   import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
   import { branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
@@ -156,6 +157,8 @@
     }
   });
 
+  let choosingPicture = $state(false);
+
   const ROW =
     'flex min-h-14 w-full items-center gap-3 ps-4 text-start transition-colors hover:bg-gray-200 dark:hover:bg-gray-700';
 </script>
@@ -175,7 +178,7 @@
 <div class="mx-auto flex max-w-2xl flex-col gap-8 px-4 pt-6 pb-16">
   <!--
     Your picture is your face in the family tree, not a separate account avatar (owner 2026-12-01). Change
-    Picture opens the photos of you to choose one; with no "This is me" yet, the button is how to say who you are.
+    Key Photo opens a panel of the photos of you to choose one; with no "This is me" yet, the button is how to say who you are.
   -->
   <header class="flex items-center gap-4">
     {#if me.person}
@@ -196,12 +199,8 @@
         <Text size="small" color="muted">{ROLES[familyState.role]}</Text>
       {/if}
       {#if me.person && me.person.faceCount > 0 && familyState.canContribute}
-        <Button
-          class="mt-2"
-          size="small"
-          variant="outline"
-          shape="round"
-          href={Route.familyPerson({ id: me.person.id, picture: true })}>Change Key Photo</Button
+        <Button class="mt-2" size="small" variant="outline" shape="round" onclick={() => (choosingPicture = true)}
+          >Change Key Photo</Button
         >
       {:else if me.loaded && !me.person && familyState.canContribute}
         <Button class="mt-2" size="small" variant="outline" shape="round" href={Route.familyTree()}>Identify</Button>
@@ -273,4 +272,8 @@
       </div>
     </ModalBody>
   </Modal>
+{/if}
+
+{#if choosingPicture && me.person}
+  <FamilyKeyPhotoModal personId={me.person.id} onClose={() => (choosingPicture = false)} />
 {/if}
