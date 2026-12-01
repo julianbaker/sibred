@@ -1,5 +1,6 @@
 <script lang="ts">
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { toggleFavoriteAssets } from '#lib/services/asset.service.ts';
   import type { OnFavorite } from '#lib/utils/actions.ts';
@@ -25,7 +26,9 @@
     loading = true;
 
     try {
-      const assets = assetMultiSelectManager.ownedAssets.filter((asset) => asset.isFavorite !== isFavorite);
+      // family fork: in a family favorites are personal, so they aren't limited to your own photos
+      const selected = familyState.inFamily ? assetMultiSelectManager.assets : assetMultiSelectManager.ownedAssets;
+      const assets = selected.filter((asset) => asset.isFavorite !== isFavorite);
       await toggleFavoriteAssets(assets, isFavorite, onFavorite);
       assetMultiSelectManager.clear();
     } finally {

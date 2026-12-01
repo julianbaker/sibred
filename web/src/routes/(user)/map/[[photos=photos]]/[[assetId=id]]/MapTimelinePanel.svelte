@@ -14,6 +14,7 @@
   import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import Portal from '#lib/elements/Portal.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
@@ -124,6 +125,13 @@
       <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
       <ActionButton action={Actions.AddToAlbum} />
 
+      <!-- family fork: favorites are personal, so anyone's photos can be favorited -->
+      {#if familyState.inFamily && !assetMultiSelectManager.isAllUserOwned}
+        <FavoriteAction
+          removeFavorite={assetMultiSelectManager.isAllFavorite}
+          onFavorite={(ids, isFavorite) => timelineManager.update(ids, (asset) => (asset.isFavorite = isFavorite))}
+        />
+      {/if}
       {#if assetMultiSelectManager.isAllUserOwned}
         <FavoriteAction
           removeFavorite={assetMultiSelectManager.isAllFavorite}

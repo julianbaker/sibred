@@ -380,6 +380,20 @@
             onclick={handleSelectAll}
           />
           <ActionButton action={Actions.AddToAlbum} />
+          <!-- family fork: favorites are personal, so anyone's photos can be favorited -->
+          {#if familyState.inFamily && !assetMultiSelectManager.isAllUserOwned}
+            <FavoriteAction
+              removeFavorite={assetMultiSelectManager.isAllFavorite}
+              onFavorite={(ids, isFavorite) => {
+                for (const id of ids) {
+                  const asset = searchResultAssets.find((asset) => asset.id === id);
+                  if (asset) {
+                    asset.isFavorite = isFavorite;
+                  }
+                }
+              }}
+            />
+          {/if}
           {#if assetMultiSelectManager.isAllUserOwned}
             <FavoriteAction
               removeFavorite={assetMultiSelectManager.isAllFavorite}
