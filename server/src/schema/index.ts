@@ -1,4 +1,17 @@
 import { Database, Extensions, Generated, Int8 } from '@immich/sql-tools';
+import { FamilyAppLoginCodeTable } from 'src/family/schema/family-app-login-code.table.js';
+import { FamilyAssetFavoriteTable } from 'src/family/schema/family-asset-favorite.table.js';
+import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
+import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
+import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
+import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.js';
+import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
+import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
+import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
+import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
+import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
+import { FamilyAlbumGrantTable, FamilyPartnerGrantTable } from 'src/family/schema/family-sharing-grant.table.js';
+import { FamilyTable } from 'src/family/schema/family.table.js';
 import {
   album_user_role_enum,
   asset_face_source_type,
@@ -51,19 +64,6 @@ import { AssetOcrAuditTable } from 'src/schema/tables/asset-ocr-audit.table.js';
 import { AssetOcrTable } from 'src/schema/tables/asset-ocr.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { AuthChallengeTable } from 'src/schema/tables/auth-challenge.table.js';
-import { FamilyAppLoginCodeTable } from 'src/family/schema/family-app-login-code.table.js';
-import { FamilyAssetFavoriteTable } from 'src/family/schema/family-asset-favorite.table.js';
-import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
-import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
-import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.js';
-import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
-import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
-import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
-import { FamilyAlbumGrantTable, FamilyPartnerGrantTable } from 'src/family/schema/family-sharing-grant.table.js';
-import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
-import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
-import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
-import { FamilyTable } from 'src/family/schema/family.table.js';
 import { ClusterGroupRequestTable } from 'src/schema/tables/cluster-group-request.table.js';
 import { ClusterGroupTable } from 'src/schema/tables/cluster-group.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
