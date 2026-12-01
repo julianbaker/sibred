@@ -1,15 +1,19 @@
 <script lang="ts">
   // family fork: the family's name and the website wordmark, members, invite links and invite requests
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import FamilyFace from '#lib/family/FamilyFace.svelte';
   import type { FamilyInviteRequestWithPersonDto, FamilyInviteWithPersonDto } from '#lib/family/app-login.ts';
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
+  import { me } from '#lib/family/me.svelte.ts';
+  import PersonPicker from '#lib/family/tree/PersonPicker.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
     FamilyInviteRequestStatus,
     FamilyInviteStatus,
+    FamilyPersonKind,
     FamilyRole,
     approveFamilyInviteRequest,
     createFamilyInvite,
@@ -17,16 +21,33 @@
     declineFamilyInviteRequest,
     getFamilyInviteRequests,
     getFamilyInvites,
+    getFamilyPeople,
     getMyFamily,
     removeFamilyMember,
     revokeFamilyInvite,
     updateFamily,
     updateFamilyMember,
+    updateFamilyPerson,
     type FamilyInviteRequestResponseDto,
     type FamilyInviteResponseDto,
+    type FamilyMemberResponseDto,
+    type FamilyPersonResponseDto,
     type FamilyResponseDto,
   } from '@immich/sdk';
-  import { Alert, Badge, Button, Field, Heading, Input, Select, Stack, Text, Textarea } from '@immich/ui';
+  import {
+    Alert,
+    Badge,
+    Button,
+    Field,
+    Heading,
+    Input,
+    Modal,
+    ModalBody,
+    Select,
+    Stack,
+    Text,
+    Textarea,
+  } from '@immich/ui';
   import { onMount } from 'svelte';
   import type { PageData } from './$types';
 
@@ -123,7 +144,7 @@
 
   onMount(async () => {
     if (family) {
-      await refresh();
+      await Promise.all([refresh(), loadPeople()]);
     }
   });
 
@@ -155,6 +176,57 @@
       await refresh();
     } catch (error) {
       handleError(error, 'Could not turn off the link');
+    }
+  };
+
+  // Who each member is in the tree. An admin can say so for anyone (a viewer can't mark themselves, and some
+  // relatives never will): owner 2026-12-01.
+  let people = $state<FamilyPersonResponseDto[]>([]);
+  let peopleLoaded = $state(false);
+  let linking = $state<FamilyMemberResponseDto | null>(null);
+  let savingLink = $state(false);
+  const personFor = $derived(
+    new Map(people.filter((person) => person.linkedUserId).map((person) => [person.linkedUserId as string, person])),
+  );
+  // nobody who is already someone else's account, and no pets
+  const choosable = $derived(
+    people.filter(
+      (person) =>
+        person.name &&
+        person.kind !== FamilyPersonKind.Pet &&
+        (!person.linkedUserId || person.linkedUserId === linking?.userId),
+    ),
+  );
+  const loadPeople = async () => {
+    try {
+      people = await getFamilyPeople();
+      peopleLoaded = true;
+    } catch {
+      // the list still works without it
+    }
+  };
+  const setLink = async (member: FamilyMemberResponseDto, personId: string | null) => {
+    const current = personFor.get(member.userId);
+    if (current?.id === personId) {
+      linking = null;
+      return;
+    }
+    savingLink = true;
+    try {
+      // an account is one person at a time: let go of the old one first
+      if (current) {
+        await updateFamilyPerson({ id: current.id, familyPersonUpdateDto: { linkedUserId: null } });
+      }
+      if (personId) {
+        await updateFamilyPerson({ id: personId, familyPersonUpdateDto: { linkedUserId: member.userId } });
+      }
+      linking = null;
+      await Promise.all([loadPeople(), member.userId === authManager.user.id ? me.refresh() : Promise.resolve()]);
+    } catch (error) {
+      handleError(error, 'Could not save');
+      await loadPeople();
+    } finally {
+      savingLink = false;
     }
   };
 
@@ -234,14 +306,39 @@
         <Heading size="small" class="mb-3">Members</Heading>
         <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
           {#each family.members as member, index (member.userId)}
+            {const them = $derived(personFor.get(member.userId))}
             <li
               class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 {index > 0
                 ? 'border-t border-gray-200 dark:border-gray-700'
                 : ''}"
             >
-              <div class="min-w-0 flex-1">
-                <Text class="truncate">{member.name}{member.userId === authManager.user.id ? ' (you)' : ''}</Text>
-                <Text size="small" color="muted" class="truncate">{member.email}</Text>
+              <!-- who they are in the tree: their face there is their picture (owner 2026-12-01) -->
+              <div class="flex min-w-0 flex-1 items-center gap-3">
+                <FamilyFace
+                  id={them?.id ?? ''}
+                  name={them?.name || member.name}
+                  hasPhotos={(them?.faceCount ?? 0) > 0}
+                  version={them?.updatedAt}
+                  class="size-10"
+                  textClass="text-base"
+                />
+                <div class="min-w-0 flex-1">
+                  <Text class="truncate">{member.name}{member.userId === authManager.user.id ? ' (you)' : ''}</Text>
+                  <Text size="small" color="muted" class="truncate">{member.email}</Text>
+                  {#if peopleLoaded}
+                    {#if isAdmin}
+                      <button
+                        type="button"
+                        class="text-start text-sm font-medium text-primary hover:underline"
+                        onclick={() => (linking = member)}
+                      >
+                        {them ? `${them.name || 'Unnamed'} in the tree` : 'Choose Who They Are'}
+                      </button>
+                    {:else if them}
+                      <Text size="small" color="muted" class="truncate">{them.name || 'Unnamed'} in the tree</Text>
+                    {/if}
+                  {/if}
+                </div>
               </div>
               {#if isAdmin && member.userId !== authManager.user.id}
                 <div class="flex items-center gap-2">
@@ -458,3 +555,45 @@
     {/if}
   </div>
 </UserPageLayout>
+
+{#if linking}
+  {const member = linking}
+  {const current = personFor.get(member.userId)}
+  <Modal title={`Who is ${member.name}?`} size="small" onClose={() => (linking = null)}>
+    <ModalBody>
+      <div class="flex flex-col gap-4">
+        <Text color="muted">
+          Choose {member.name} in the family tree. Their face there becomes their picture, and the tree and People show everyone
+          as their relatives.
+        </Text>
+        {#if current}
+          <div class="flex items-center gap-3 rounded-2xl bg-gray-100 px-4 py-3 dark:bg-gray-800">
+            <FamilyFace
+              id={current.id}
+              name={current.name}
+              hasPhotos={current.faceCount > 0}
+              version={current.updatedAt}
+              class="size-10"
+              textClass="text-base"
+            />
+            <Text class="min-w-0 flex-1 truncate">{current.name || 'Unnamed'}</Text>
+            <Button
+              size="small"
+              variant="ghost"
+              color="danger"
+              loading={savingLink}
+              onclick={() => setLink(member, null)}>Not Them</Button
+            >
+          </div>
+        {/if}
+        <PersonPicker
+          people={choosable}
+          exclude={current ? [current.id] : []}
+          placeholder="Type a name"
+          allowNew={false}
+          onPick={(person) => void setLink(member, person.id)}
+        />
+      </div>
+    </ModalBody>
+  </Modal>
+{/if}
