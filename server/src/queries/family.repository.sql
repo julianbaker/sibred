@@ -278,6 +278,22 @@ where
   g."albumId" = s."albumId"
   and g."userId" = s."userId"
 
+-- FamilyRepository.getFavoriteAssetIds
+select
+  "assetId"
+from
+  "family_asset_favorite"
+where
+  "userId" = $1
+  and "assetId" = any ($2::uuid[])
+
+-- FamilyRepository.setFavorites
+insert into
+  "family_asset_favorite" ("userId", "assetId")
+values
+  ($1, $2)
+on conflict do nothing
+
 -- FamilyRepository.getFamilyAssetIds
 select
   "asset"."id"

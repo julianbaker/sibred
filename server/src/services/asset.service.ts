@@ -37,7 +37,7 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
-import { familySetFavorite } from 'src/family/family-favorites.js';
+import { familyApplyFavorites, familySetFavorite } from 'src/family/family-favorites.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -143,7 +143,10 @@ export class AssetService extends BaseService {
     }
 
     if (!wroteMetadata) {
-      this.websocketRepository.clientSend('on_asset_update', auth.user.id, mapAsset(asset, { auth }));
+      // family fork: the copy sent to the member's open tabs carries their own favorite
+      const updated = mapAsset(asset, { auth });
+      await familyApplyFavorites({ family: this.familyRepository }, auth, updated);
+      this.websocketRepository.clientSend('on_asset_update', auth.user.id, updated);
     }
 
     return this.get(auth, id) as Promise<AssetResponseDto>;
@@ -230,7 +233,10 @@ export class AssetService extends BaseService {
     } else {
       const assets = await this.assetRepository.getByIds(ids);
       for (const asset of assets) {
-        this.websocketRepository.clientSend('on_asset_update', auth.user.id, mapAsset(asset, { auth }));
+        // family fork: the copy sent to the member's open tabs carries their own favorite
+        const updated = mapAsset(asset, { auth });
+        await familyApplyFavorites({ family: this.familyRepository }, auth, updated);
+        this.websocketRepository.clientSend('on_asset_update', auth.user.id, updated);
       }
     }
   }
