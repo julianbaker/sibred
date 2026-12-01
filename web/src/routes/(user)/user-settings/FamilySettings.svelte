@@ -1,7 +1,9 @@
 <script lang="ts">
   // family fork: Settings in a family (owner 2026-11-30). Like the mobile app's settings: who you are at the top,
   // then short grouped lists of rows, each opening just that setting in a panel, and Sign Out at the bottom.
-  // The forms inside the panels are Immich's own. Whoever runs the server also gets Immich's full list.
+  // The forms inside the panels are Immich's own. Whoever runs the server gets a row for each of the technical
+  // ones too (storage, downloads, API keys; not Immich's Features switches, which are for parts a family has settled: Memories
+  // and Tags are always on, Folders and shared links are retired): every setting has its own row, none is a dump of the old list.
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
   import { OpenQueryParam, QueryParameter } from '#lib/constants.ts';
   import OpenInAppPanel from '#lib/family/OpenInAppPanel.svelte';
@@ -18,11 +20,13 @@
   import { Button, Heading, Icon, Modal, ModalBody, Text, modalManager } from '@immich/ui';
   import {
     mdiAccountOutline,
+    mdiApi,
     mdiBellOutline,
     mdiCellphone,
+    mdiChartPieOutline,
     mdiChevronRight,
-    mdiCogOutline,
     mdiDevices,
+    mdiDownload,
     mdiFormTextboxPassword,
     mdiHelpCircleOutline,
     mdiKeyOutline,
@@ -35,14 +39,26 @@
   import AppSettings from './AppSettings.svelte';
   import ChangePasswordSettings from './ChangePasswordSettings.svelte';
   import DeviceList from './DeviceList.svelte';
+  import DownloadSettings from './DownloadSettings.svelte';
   import NotificationsSettings from './NotificationsSettings.svelte';
   import OAuthSettings from './OAuthSettings.svelte';
+  import UserApiKeyList from './UserApiKeyList.svelte';
   import UserPasskeyList from './UserPasskeyList.svelte';
   import UserProfileSettings from './UserProfileSettings.svelte';
-  import UserSettingsList from './UserSettingsList.svelte';
+  import UserUsageStatistic from './UserUsageStatistic.svelte';
 
   type Panel =
-    'profile' | 'password' | 'devices' | 'oauth' | 'passkeys' | 'appearance' | 'notifications' | 'app' | 'all';
+    | 'profile'
+    | 'password'
+    | 'devices'
+    | 'oauth'
+    | 'passkeys'
+    | 'appearance'
+    | 'notifications'
+    | 'app'
+    | 'usage'
+    | 'downloads'
+    | 'apiKeys';
   type Row = { title: string; detail?: string; icon: string; panel?: Panel; href?: string; onPick?: () => void };
   type Group = { title: string; rows: Row[] };
 
@@ -106,7 +122,14 @@
         title: 'The server',
         rows: [
           { title: 'Server Administration', icon: mdiWrenchOutline, href: Route.systemSettings() },
-          { title: 'All Settings', detail: "Immich's full list", icon: mdiCogOutline, panel: 'all' },
+          {
+            title: 'Library Totals',
+            detail: 'How many photos and videos you have',
+            icon: mdiChartPieOutline,
+            panel: 'usage',
+          },
+          { title: 'Downloads', detail: 'How large downloads are split up', icon: mdiDownload, panel: 'downloads' },
+          { title: 'API Keys', detail: 'For other programs that use this server', icon: mdiApi, panel: 'apiKeys' },
           {
             title: 'Help and Feedback',
             icon: mdiHelpCircleOutline,
@@ -131,8 +154,13 @@
     appearance: 'Appearance and Language',
     notifications: 'Email Notifications',
     app: 'The iPhone App',
-    all: 'All Settings',
+    usage: 'Library Totals',
+    downloads: 'Downloads',
+    apiKeys: 'API Keys',
   };
+
+  // how far each of Immich's forms indents itself, to undo it; these two don't
+  const INSET: Partial<Record<Panel, string>> = { app: '', usage: '' };
 
   const ROW =
     'flex min-h-14 w-full items-center gap-3 ps-4 text-start transition-colors hover:bg-gray-200 dark:hover:bg-gray-700';
@@ -199,10 +227,14 @@
 </div>
 
 {#if open}
-  <Modal title={TITLES[open]} size={open === 'all' ? 'large' : 'small'} onClose={() => (open = null)}>
+  <Modal
+    title={TITLES[open]}
+    size={open === 'apiKeys' || open === 'usage' ? 'medium' : 'small'}
+    onClose={() => (open = null)}
+  >
     <ModalBody>
       <!-- Immich's forms indent themselves for its fold-open boxes; in a panel they start at the edge -->
-      <div class={open === 'all' || open === 'app' ? '' : 'sm:-ms-8'}>
+      <div class={INSET[open] ?? 'sm:-ms-8'}>
         {#if open === 'profile'}
           <UserProfileSettings />
         {:else if open === 'password'}
@@ -219,8 +251,12 @@
           <NotificationsSettings />
         {:else if open === 'app'}
           <OpenInAppPanel />
-        {:else if open === 'all'}
-          <UserSettingsList />
+        {:else if open === 'usage'}
+          <UserUsageStatistic />
+        {:else if open === 'downloads'}
+          <DownloadSettings />
+        {:else if open === 'apiKeys'}
+          <UserApiKeyList />
         {/if}
       </div>
     </ModalBody>
