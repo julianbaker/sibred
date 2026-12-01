@@ -97,7 +97,11 @@ export const groupPeople = (
     (person) => !isPet(person) && person.name && matches(person) && (withoutPhotos || !!wanted || person.faceCount > 0),
   );
   const pets = everyone
-    .filter((person) => isPet(person) && (!!person.name || person.faceCount > 0) && matches(person))
+    // a pet added by hand, with no photos, is listed only when asked for, the same as a person (owner 2026-12-01)
+    .filter(
+      (person) =>
+        isPet(person) && matches(person) && (person.faceCount > 0 || (!!person.name && (withoutPhotos || !!wanted))),
+    )
     .sort((a, b) =>
       a.name && b.name ? a.name.localeCompare(b.name) : a.name ? -1 : b.name ? 1 : b.faceCount - a.faceCount,
     );
@@ -113,7 +117,7 @@ export const groupPeople = (
     pets,
     unidentified: unidentifiedPeople(all),
     hiddenCount: all.length - everyone.length,
-    withoutPhotosCount: everyone.filter((person) => !isPet(person) && person.name && person.faceCount === 0).length,
+    withoutPhotosCount: everyone.filter((person) => person.name && person.faceCount === 0).length,
   };
 };
 

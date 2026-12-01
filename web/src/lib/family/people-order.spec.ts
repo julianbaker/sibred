@@ -52,6 +52,7 @@ describe('people order', () => {
       person('', { faceCount: 7 }),
       person('', { faceCount: 3 }),
       person('Rex', { kind: FamilyPersonKind.Pet }),
+      person('Old Shep', { kind: FamilyPersonKind.Pet, faceCount: 0 }),
       person('', { kind: FamilyPersonKind.Pet, faceCount: 0 }),
     ];
     const groups = groupPeople(all, { sort: 'closest', withoutPhotos: false });
@@ -60,12 +61,21 @@ describe('people order', () => {
     expect(groups.pets.map((p) => p.name)).toEqual(['Rex']);
     expect(groups.unidentified.map((p) => p.faceCount)).toEqual([7, 3]);
     expect(groups.hiddenCount).toBe(1);
-    expect(groups.withoutPhotosCount).toBe(1);
+    // a pet with no photos is left out too, and counted
+    expect(groups.withoutPhotosCount).toBe(2);
 
     expect(groupPeople(all, { sort: 'closest', withoutPhotos: true }).relatives.map((p) => p.name)).toEqual([
       'Gran',
       'Ancestor',
     ]);
+    expect(groupPeople(all, { sort: 'closest', withoutPhotos: true }).pets.map((p) => p.name)).toEqual([
+      'Old Shep',
+      'Rex',
+    ]);
+    // asking for one by name finds it without the option
+    expect(groupPeople(all, { sort: 'closest', withoutPhotos: false, search: 'shep' }).pets.map((p) => p.name)).toEqual(
+      ['Old Shep'],
+    );
   });
 
   it('a search finds someone without photos even when they are not listed', () => {
