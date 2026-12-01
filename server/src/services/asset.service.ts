@@ -37,6 +37,7 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
+import { familySetFavorite } from 'src/family/family-favorites.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -86,6 +87,16 @@ export class AssetService extends BaseService {
   }
 
   async update(auth: AuthDto, id: string, dto: UpdateAssetDto): Promise<AssetResponseDto> {
+    // family fork: favorites are personal; saved apart from the photo, for any member (a viewer too)
+    const familyDeps = { access: this.accessRepository, family: this.familyRepository };
+    if (await familySetFavorite(familyDeps, auth, [id], dto.isFavorite)) {
+      const { isFavorite: _, ...others } = dto;
+      if (Object.values(others).every((value) => value === undefined)) {
+        return this.get(auth, id) as Promise<AssetResponseDto>;
+      }
+      dto = others;
+    }
+
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id], familyGrant: true });
     // family fork: personal fields stay with the owner; family edits are recorded in the history
     const recordFamilyHistory = await familyBeforeAssetUpdate(
@@ -139,6 +150,16 @@ export class AssetService extends BaseService {
   }
 
   async updateAll(auth: AuthDto, dto: AssetBulkUpdateDto): Promise<void> {
+    // family fork: favorites are personal; saved apart from the photos, for any member (a viewer too)
+    const familyDeps = { access: this.accessRepository, family: this.familyRepository };
+    if (await familySetFavorite(familyDeps, auth, dto.ids, dto.isFavorite)) {
+      const { isFavorite: _, ids: __, ...others } = dto;
+      if (Object.values(others).every((value) => value === undefined)) {
+        return;
+      }
+      dto = { ...dto, isFavorite: undefined };
+    }
+
     const {
       ids,
       isFavorite,

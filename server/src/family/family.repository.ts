@@ -136,9 +136,7 @@ export class FamilyRepository {
       .select(['user.id', 'user.email', 'user.name'])
       .where('user.clusterGroupId', '=', clusterGroupId)
       .where('user.deletedAt', 'is', null)
-      .where((eb) =>
-        eb.not(eb.exists(eb.selectFrom('family_member').whereRef('family_member.userId', '=', 'user.id'))),
-      )
+      .where((eb) => eb.not(eb.exists(eb.selectFrom('family_member').whereRef('family_member.userId', '=', 'user.id'))))
       .execute();
   }
 
@@ -214,7 +212,11 @@ export class FamilyRepository {
   ): Promise<{ result: 'changed'; previous: FamilyRole } | { result: 'unchanged' | 'not-a-member' | 'last-admin' }> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
-      const members = await trx.selectFrom('family_member').select(['userId', 'role']).where('familyId', '=', familyId).execute();
+      const members = await trx
+        .selectFrom('family_member')
+        .select(['userId', 'role'])
+        .where('familyId', '=', familyId)
+        .execute();
       const member = members.find((item) => item.userId === userId);
       if (!member) {
         return { result: 'not-a-member' as const };
@@ -254,7 +256,11 @@ export class FamilyRepository {
   ): Promise<{ result: 'removed'; role: FamilyRole } | { result: 'not-a-member' | 'last-admin' }> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
-      const members = await trx.selectFrom('family_member').select(['userId', 'role']).where('familyId', '=', familyId).execute();
+      const members = await trx
+        .selectFrom('family_member')
+        .select(['userId', 'role'])
+        .where('familyId', '=', familyId)
+        .execute();
       const member = members.find((item) => item.userId === userId);
       if (!member) {
         return { result: 'not-a-member' as const };
@@ -499,6 +505,45 @@ export class FamilyRepository {
       `.execute(trx);
       return { partners: Number(partners.rows[0].count), albumUsers: Number(albumUsers.rows[0].count) };
     });
+  }
+
+  /** Personal favorites: which of these photos this user has marked. */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async getFavoriteAssetIds(userId: string, assetIds: string[]): Promise<Set<string>> {
+    if (assetIds.length === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('family_asset_favorite')
+      .select('assetId')
+      .where('userId', '=', userId)
+      .where('assetId', '=', anyUuid(assetIds))
+      .execute();
+    return new Set(rows.map(({ assetId }) => assetId));
+  }
+
+  /** Marks or unmarks photos as this user's favorites. Marking twice is harmless. */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID], true] })
+  async setFavorites(userId: string, assetIds: string[], isFavorite: boolean): Promise<void> {
+    if (assetIds.length === 0) {
+      return;
+    }
+
+    if (isFavorite) {
+      await this.db
+        .insertInto('family_asset_favorite')
+        .values(assetIds.map((assetId) => ({ userId, assetId })))
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+      return;
+    }
+
+    await this.db
+      .deleteFrom('family_asset_favorite')
+      .where('userId', '=', userId)
+      .where('assetId', '=', anyUuid(assetIds))
+      .execute();
   }
 
   /**
@@ -900,64 +945,66 @@ export class FamilyRepository {
 
   @GenerateSql({ params: [DummyValue.UUID] })
   getFamilyPeople(familyId: string, db: Kysely<DB> = this.db) {
-    return db
-      .selectFrom('family_person')
-      .selectAll('family_person')
-      .select((eb) =>
-        eb
-          .selectFrom('asset_face')
-          // only faces on photos the family can see, as the person's photos and covers are: not trashed, not
-          // Locked or hidden, and owned by a member (a trashed photo used to keep counting)
-          .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-          .innerJoin('family_member', (join) =>
-            join
-              .onRef('family_member.userId', '=', 'asset.ownerId')
-              .onRef('family_member.familyId', '=', 'family_person.familyId'),
-          )
-          .select((eb) => eb.fn.countAll<number>().as('count'))
-          .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
-          .where('asset_face.deletedAt', 'is', null)
-          .where('asset_face.isVisible', '=', true)
-          .where('asset.deletedAt', 'is', null)
-          .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
-          .as('faceCount'),
-      )
-      // a pet when its faces were all found by pet recognition: one stray pet box assigned to a person
-      // by hand doesn't turn them into a pet
-      .select((eb) =>
-        eb
-          .and([
-            eb.exists(
-              eb
-                .selectFrom('asset_face')
-                .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
-                .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
-                .where('asset_face.deletedAt', 'is', null),
-            ),
-            eb.not(
+    return (
+      db
+        .selectFrom('family_person')
+        .selectAll('family_person')
+        .select((eb) =>
+          eb
+            .selectFrom('asset_face')
+            // only faces on photos the family can see, as the person's photos and covers are: not trashed, not
+            // Locked or hidden, and owned by a member (a trashed photo used to keep counting)
+            .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+            .innerJoin('family_member', (join) =>
+              join
+                .onRef('family_member.userId', '=', 'asset.ownerId')
+                .onRef('family_member.familyId', '=', 'family_person.familyId'),
+            )
+            .select((eb) => eb.fn.countAll<number>().as('count'))
+            .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+            .where('asset_face.deletedAt', 'is', null)
+            .where('asset_face.isVisible', '=', true)
+            .where('asset.deletedAt', 'is', null)
+            .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
+            .as('faceCount'),
+        )
+        // a pet when its faces were all found by pet recognition: one stray pet box assigned to a person
+        // by hand doesn't turn them into a pet
+        .select((eb) =>
+          eb
+            .and([
               eb.exists(
                 eb
                   .selectFrom('asset_face')
                   .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
-                  .where('asset_face.sourceType', '!=', sql.lit(SourceType.Pet))
+                  .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
                   .where('asset_face.deletedAt', 'is', null),
               ),
-            ),
-          ])
-          .as('hasPetFaces'),
-      )
-      // when anyone's copy last changed (its picture is rewritten by the thumbnail job): apps use it
-      // to know a cached picture is out of date
-      .select((eb) =>
-        eb
-          .selectFrom('person')
-          .select((eb) => eb.fn.max('person.updatedAt').as('pictureAt'))
-          .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
-          .as('pictureAt'),
-      )
-      .where('family_person.familyId', '=', familyId)
-      .orderBy('family_person.name', 'asc')
-      .execute();
+              eb.not(
+                eb.exists(
+                  eb
+                    .selectFrom('asset_face')
+                    .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+                    .where('asset_face.sourceType', '!=', sql.lit(SourceType.Pet))
+                    .where('asset_face.deletedAt', 'is', null),
+                ),
+              ),
+            ])
+            .as('hasPetFaces'),
+        )
+        // when anyone's copy last changed (its picture is rewritten by the thumbnail job): apps use it
+        // to know a cached picture is out of date
+        .select((eb) =>
+          eb
+            .selectFrom('person')
+            .select((eb) => eb.fn.max('person.updatedAt').as('pictureAt'))
+            .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
+            .as('pictureAt'),
+        )
+        .where('family_person.familyId', '=', familyId)
+        .orderBy('family_person.name', 'asc')
+        .execute()
+    );
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
@@ -1075,7 +1122,10 @@ export class FamilyRepository {
   ): Promise<{ id: string; personGroupId: string; relatedPersonGroupId: string; type: string }[]> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
-      const [people, relations] = await Promise.all([this.getFamilyPeople(familyId, trx), this.getRelations(familyId, trx)]);
+      const [people, relations] = await Promise.all([
+        this.getFamilyPeople(familyId, trx),
+        this.getRelations(familyId, trx),
+      ]);
       const added = plan(people, relations);
       // "this is me" is unique: free it on the sources before the target takes it
       await trx
@@ -1109,7 +1159,11 @@ export class FamilyRepository {
     if (ids.length === 0) {
       return;
     }
-    await this.db.deleteFrom('family_relation').where('familyId', '=', familyId).where('id', '=', anyUuid(ids)).execute();
+    await this.db
+      .deleteFrom('family_relation')
+      .where('familyId', '=', familyId)
+      .where('id', '=', anyUuid(ids))
+      .execute();
   }
 
   /**
@@ -1127,7 +1181,12 @@ export class FamilyRepository {
       .where('personGroupId', '=', anyUuid(personGroupIds))
       .where((eb) =>
         eb.not(
-          eb.exists(eb.selectFrom('person').whereRef('person.personGroupId', '=', 'family_person.personGroupId').select('person.ownerId')),
+          eb.exists(
+            eb
+              .selectFrom('person')
+              .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
+              .select('person.ownerId'),
+          ),
         ),
       )
       .returning('personGroupId')
@@ -1217,7 +1276,10 @@ export class FamilyRepository {
   ) {
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
-      const [people, relations] = await Promise.all([this.getFamilyPeople(familyId, trx), this.getRelations(familyId, trx)]);
+      const [people, relations] = await Promise.all([
+        this.getFamilyPeople(familyId, trx),
+        this.getRelations(familyId, trx),
+      ]);
       check(people, relations);
       return trx
         .updateTable('family_person')
@@ -1470,43 +1532,45 @@ export class FamilyRepository {
   */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.STRING, 10] })
   getAssetsForPetScan(familyId: string, modelVersion: string, limit: number, exclude: string[] = []) {
-    return this.db
-      .selectFrom('asset')
-      .innerJoin('family_member', (join) =>
-        join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
-      )
-      // the same preview face detection uses (an edited one first), so boxes and thumbnails line up
-      .innerJoinLateral(
-        (eb) =>
-          eb
-            .selectFrom('asset_file')
-            .select('asset_file.path')
-            .whereRef('asset_file.assetId', '=', 'asset.id')
-            .where('asset_file.type', '=', sql.lit(AssetFileType.Preview))
-            .orderBy('asset_file.isEdited', 'desc')
-            .limit(1)
-            .as('preview'),
-        (join) => join.onTrue(),
-      )
-      .select(['asset.id', 'asset.ownerId', 'preview.path as previewPath'])
-      .where('asset.deletedAt', 'is', null)
-      // never a member's Locked folder (private) or the hidden half of a live photo
-      .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
-      .where((eb) =>
-        eb.not(
-          eb.exists(
+    return (
+      this.db
+        .selectFrom('asset')
+        .innerJoin('family_member', (join) =>
+          join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
+        )
+        // the same preview face detection uses (an edited one first), so boxes and thumbnails line up
+        .innerJoinLateral(
+          (eb) =>
             eb
-              .selectFrom('family_pet_scan')
-              .whereRef('family_pet_scan.assetId', '=', 'asset.id')
-              .where('family_pet_scan.modelVersion', '=', modelVersion),
+              .selectFrom('asset_file')
+              .select('asset_file.path')
+              .whereRef('asset_file.assetId', '=', 'asset.id')
+              .where('asset_file.type', '=', sql.lit(AssetFileType.Preview))
+              .orderBy('asset_file.isEdited', 'desc')
+              .limit(1)
+              .as('preview'),
+          (join) => join.onTrue(),
+        )
+        .select(['asset.id', 'asset.ownerId', 'preview.path as previewPath'])
+        .where('asset.deletedAt', 'is', null)
+        // never a member's Locked folder (private) or the hidden half of a live photo
+        .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('family_pet_scan')
+                .whereRef('family_pet_scan.assetId', '=', 'asset.id')
+                .where('family_pet_scan.modelVersion', '=', modelVersion),
+            ),
           ),
-        ),
-      )
-      // photos this pass already failed on are left for the next pass; they are not marked as scanned
-      .$if(exclude.length > 0, (qb) => qb.where('asset.id', 'not in', exclude))
-      .orderBy('asset.createdAt', 'asc')
-      .limit(limit)
-      .execute();
+        )
+        // photos this pass already failed on are left for the next pass; they are not marked as scanned
+        .$if(exclude.length > 0, (qb) => qb.where('asset.id', 'not in', exclude))
+        .orderBy('asset.createdAt', 'asc')
+        .limit(limit)
+        .execute()
+    );
   }
 
   /**
