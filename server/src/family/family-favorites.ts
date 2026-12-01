@@ -60,3 +60,68 @@ export const familyFavoriteIds = async (
   }
   return family.getFavoriteAssetIds(auth.user.id, ids);
 };
+
+type FavoriteCarrier = { id: string; isFavorite: boolean };
+
+const isAssetResponse = (value: Record<string, unknown>): value is FavoriteCarrier & Record<string, unknown> =>
+  typeof value.id === 'string' &&
+  typeof value.isFavorite === 'boolean' &&
+  typeof value.ownerId === 'string' &&
+  'originalFileName' in value;
+
+/** Every photo in a response body, wherever it sits (a photo, a list, an album's or a memory's photos...). */
+export const collectAssetResponses = (body: unknown, found: FavoriteCarrier[] = [], depth = 0): FavoriteCarrier[] => {
+  if (depth > 8 || body === null || typeof body !== 'object') {
+    return found;
+  }
+  if (Array.isArray(body)) {
+    // lists of ids, dates and numbers (a timeline bucket's columns) hold no photos
+    if (body.length > 0 && (body[0] === null || typeof body[0] !== 'object')) {
+      return found;
+    }
+    for (const item of body) {
+      collectAssetResponses(item, found, depth + 1);
+    }
+    return found;
+  }
+  if (Object.getPrototypeOf(body) !== Object.prototype) {
+    // a file, a stream, a date: not a JSON object
+    return found;
+  }
+  const record = body as Record<string, unknown>;
+  if (isAssetResponse(record)) {
+    found.push(record);
+  }
+  for (const value of Object.values(record)) {
+    if (value !== null && typeof value === 'object') {
+      collectAssetResponses(value, found, depth + 1);
+    }
+  }
+  return found;
+};
+
+/**
+Sets `isFavorite` on every photo in a response to the signed-in user's own favorite. Photo responses are
+built in many places (a photo, search results, albums, memories, stacks...), each from the photo's stock
+flag; doing it once on the way out covers them all, and any added later.
+*/
+export const familyApplyFavorites = async (
+  deps: Pick<Deps, 'family'>,
+  auth: AuthDto | undefined,
+  body: unknown,
+): Promise<void> => {
+  if (!isFamilyEnabled() || !auth?.user || auth.sharedLink) {
+    return;
+  }
+  const assets = collectAssetResponses(body);
+  if (assets.length === 0) {
+    return;
+  }
+  const favorites = await familyFavoriteIds(deps, auth, [...new Set(assets.map(({ id }) => id))]);
+  if (!favorites) {
+    return;
+  }
+  for (const asset of assets) {
+    asset.isFavorite = favorites.has(asset.id);
+  }
+};
