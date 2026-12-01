@@ -52,6 +52,7 @@ import { AssetOcrTable } from 'src/schema/tables/asset-ocr.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { AuthChallengeTable } from 'src/schema/tables/auth-challenge.table.js';
 import { FamilyAppLoginCodeTable } from 'src/family/schema/family-app-login-code.table.js';
+import { FamilyAssetFavoriteTable } from 'src/family/schema/family-asset-favorite.table.js';
 import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
 import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
 import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.js';
@@ -153,6 +154,7 @@ export class ImmichDatabase {
     FamilyCommentTable,
     FamilyAppLoginCodeTable,
     FamilyPartnerGrantTable,
+    FamilyAssetFavoriteTable,
     FamilyAlbumGrantTable,
     FaceSearchTable,
     GeodataPlacesTable,
@@ -318,6 +320,7 @@ export interface DB {
   family_comment: FamilyCommentTable;
   family_app_login_code: FamilyAppLoginCodeTable;
   family_partner_grant: FamilyPartnerGrantTable;
+  family_asset_favorite: FamilyAssetFavoriteTable;
   family_album_grant: FamilyAlbumGrantTable;
 
   session: SessionTable;
