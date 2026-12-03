@@ -14,6 +14,8 @@ export enum FamilyHistoryAction {
   MemberRemove = 'member.remove',
   MemberRoleUpdate = 'member.role.update',
   AssetUpdate = 'asset.update',
+  /** A family edit put back to its earlier value. */
+  AssetRevert = 'asset.revert',
   InviteCreate = 'invite.create',
   InviteRevoke = 'invite.revoke',
   InviteAccept = 'invite.accept',

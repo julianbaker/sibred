@@ -1821,6 +1821,36 @@ export type FamilyCommentResponseDto = {
 export type FamilyCommentCreateDto = {
     text: string;
 };
+export type FamilyAssetHistoryValuesDto = {
+    /** Date and time, ISO 8601 (UTC) */
+    dateTimeOriginal?: string | null;
+    /** Caption */
+    description?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    /** Time zone of the date and time */
+    timeZone?: string | null;
+};
+export type FamilyAssetHistoryEntryDto = {
+    /** The values after the change */
+    after: FamilyAssetHistoryValuesDto;
+    /** The values before the change (only the keys of this field) */
+    before: FamilyAssetHistoryValuesDto;
+    createdAt: string;
+    field: FamilyAssetHistoryField;
+    /** The recorded change; send it with `field` to change it back */
+    id: string;
+    /** True while the photo still has the value this change set, so it can be changed back */
+    revertible: boolean;
+    /** Who made the change (null once their account is gone) */
+    userId: string | null;
+    userName: string | null;
+};
+export type FamilyAssetHistoryRevertDto = {
+    field: FamilyAssetHistoryField;
+    /** The recorded change to change back */
+    id: string;
+};
 export type FamilyRelationshipDto = {
     /** Stable key, e.g. grandparent, first cousin */
     key: string;
@@ -5982,6 +6012,32 @@ export function createFamilyComment({ id, familyCommentCreateDto }: {
     })));
 }
 /**
+ * Get a photo’s edit history
+ */
+export function getFamilyAssetHistory({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAssetHistoryEntryDto[];
+    }>(`/family/assets/${encodeURIComponent(id)}/history`, {
+        ...opts
+    }));
+}
+/**
+ * Change an edit back
+ */
+export function revertFamilyAssetHistory({ id, familyAssetHistoryRevertDto }: {
+    id: string;
+    familyAssetHistoryRevertDto: FamilyAssetHistoryRevertDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/family/assets/${encodeURIComponent(id)}/history/revert`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: familyAssetHistoryRevertDto
+    })));
+}
+/**
  * People in a photo
  */
 export function getFamilyAssetPeople({ id }: {
@@ -9256,6 +9312,11 @@ export enum FamilyRole {
     Admin = "admin",
     Member = "member",
     Viewer = "viewer"
+}
+export enum FamilyAssetHistoryField {
+    Description = "description",
+    Date = "date",
+    Place = "place"
 }
 export enum FamilyInviteRequestStatus {
     Pending = "pending",

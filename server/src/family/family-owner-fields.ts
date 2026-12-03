@@ -6,6 +6,7 @@ import { FamilyHistoryAction } from 'src/family/family.enum.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
+import { extractTimeZone } from 'src/utils/date.js';
 
 /** Fields that stay personal to a photo's owner, even though other family members may edit the photo. */
 const OWNER_ONLY_FIELDS = ['isFavorite', 'visibility', 'rating', 'livePhotoVideoId', 'duplicateId'] as const;
@@ -63,8 +64,7 @@ export const familyBeforeAssetUpdate = async (
   }
 
   const membership = await family.getMembership(auth.user.id);
-  const after = pick(dto, HISTORY_FIELDS);
-  if (!membership || Object.keys(after).length === 0) {
+  if (!membership || Object.keys(pick(dto, HISTORY_FIELDS)).length === 0) {
     return noRecord;
   }
 
@@ -79,16 +79,45 @@ export const familyBeforeAssetUpdate = async (
   const snapshots = current.filter((snapshot) => visible.has(snapshot.id));
   return () =>
     family.addHistoryMany(
-      snapshots.map((snapshot) => ({
-        familyId: membership.familyId,
-        userId: auth.user.id,
-        action: FamilyHistoryAction.AssetUpdate,
-        entityType: 'asset',
-        entityId: snapshot.id,
-        before: pick(snapshot, Object.keys(after)),
-        after,
-      })),
+      snapshots.map((snapshot) => {
+        const after = historyAfter(snapshot, dto);
+        return {
+          familyId: membership.familyId,
+          userId: auth.user.id,
+          action: FamilyHistoryAction.AssetUpdate,
+          entityType: 'asset',
+          entityId: snapshot.id,
+          before: pick(snapshot, Object.keys(after)),
+          after,
+        };
+      }),
     );
+};
+
+/**
+What the edit leaves in the recorded fields. A date is recorded as the instant (and the time zone when the
+edit sets one), so a change of time zone or a relative shift (the bulk "move by N minutes") has a before and
+after too, and can be put back.
+*/
+const historyAfter = (snapshot: { dateTimeOriginal: Date | null }, dto: AssetUpdateFields) => {
+  const { dateTimeOriginal, timeZone, dateTimeRelative, ...others } = pick(dto, HISTORY_FIELDS);
+  const after: Record<string, unknown> = { ...others };
+
+  const requestedDate = typeof dateTimeOriginal === 'string' ? new Date(dateTimeOriginal) : undefined;
+  const shift = typeof dateTimeRelative === 'number' ? dateTimeRelative : 0;
+  if (requestedDate && !Number.isNaN(requestedDate.getTime())) {
+    after.dateTimeOriginal = requestedDate.toISOString();
+  } else if (dateTimeOriginal !== undefined) {
+    after.dateTimeOriginal = dateTimeOriginal;
+  } else if ((shift !== 0 || timeZone !== undefined) && snapshot.dateTimeOriginal) {
+    after.dateTimeOriginal = new Date(snapshot.dateTimeOriginal.getTime() + shift * 60_000).toISOString();
+  }
+
+  const zone = timeZone ?? extractTimeZone(typeof dateTimeOriginal === 'string' ? dateTimeOriginal : undefined)?.name;
+  if (zone !== undefined && after.dateTimeOriginal !== undefined) {
+    after.timeZone = zone;
+  }
+  return after;
 };
 
 /**
