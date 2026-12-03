@@ -31,7 +31,7 @@ import { requireNotLocked } from 'src/family/family-membership.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { UploadFile, UploadRequest } from 'src/types.js';
-import { requireUploadAccess } from 'src/utils/access.js';
+import { requireFamilyWriter, requireUploadAccess } from 'src/utils/access.js';
 import { asUploadRequest, onBeforeLink } from 'src/utils/asset.util.js';
 import { isAssetChecksumConstraint } from 'src/utils/database.js';
 import { ImmichFileResponse, getFileNameWithoutExtension, getFilenameExtension } from 'src/utils/file.js';
@@ -46,6 +46,9 @@ export interface AssetMediaRedirectResponse {
 export class AssetMediaService extends BaseService {
   async getUploadAssetIdByChecksum(auth: AuthDto, checksum?: string): Promise<AssetMediaResponseDto | undefined> {
     if (!checksum) {
+      // family fork: this runs before the upload is written to disk (AssetUploadInterceptor comes first),
+      // so a Viewer is refused here instead of after the whole file has been streamed
+      await requireFamilyWriter(this.accessRepository, auth);
       return;
     }
 
