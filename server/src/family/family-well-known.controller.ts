@@ -4,10 +4,10 @@ import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 
 /**
-Apple's Universal Links file: lets an iPhone open one-time sign-in links (`/app-login?code=<code>`) in the family app
-instead of Safari. Invite links stay in Safari: joining a family happens on the website, and the app only signs in
-(owner 2026-12-03). Served only when IMMICH_FAMILY_IOS_APP_ID is set (team ID and bundle ID, e.g.
-`ABCDE12345.design.example.app`).
+Apple's Universal Links file. No link opens the app any more: the website hands over only the server address
+through the sibred:// link, and invite links stay in Safari (joining a family happens on the website).
+The file lists no paths, so an iPhone sends every https link of this server to Safari. Served only when
+IMMICH_FAMILY_IOS_APP_ID is set (team ID and bundle ID, e.g. `ABCDE12345.design.example.app`).
 */
 export const getAppleAppSiteAssociation = () => {
   const appId = process.env.IMMICH_FAMILY_IOS_APP_ID;
@@ -20,10 +20,8 @@ export const getAppleAppSiteAssociation = () => {
       details: [
         {
           appIDs: [appId],
-          components: [
-            // the code is in the query, so match the path exactly and require a code
-            { '/': '/app-login', '?': { code: '?*' }, comment: 'One-time sign-in links' },
-          ],
+          // an empty list would match every path, so this says no path opens the app
+          components: [{ '/': '*', exclude: true, comment: 'No link opens the app' }],
         },
       ],
     },

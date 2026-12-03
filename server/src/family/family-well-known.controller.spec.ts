@@ -16,7 +16,7 @@ describe(getAppleAppSiteAssociation.name, () => {
     expect(getAppleAppSiteAssociation()).toBeNull();
   });
 
-  it('sends sign-in links to the app and leaves invite links in Safari', () => {
+  it('opens no link in the app', () => {
     process.env.IMMICH_FAMILY_ENABLED = 'true';
     process.env.IMMICH_FAMILY_IOS_APP_ID = 'TEAM123456.design.example.app';
     expect(getAppleAppSiteAssociation()).toEqual({
@@ -24,9 +24,7 @@ describe(getAppleAppSiteAssociation.name, () => {
         details: [
           {
             appIDs: ['TEAM123456.design.example.app'],
-            components: [
-              { '/': '/app-login', '?': { code: '?*' }, comment: 'One-time sign-in links' },
-            ],
+            components: [{ '/': '*', exclude: true, comment: 'No link opens the app' }],
           },
         ],
       },

@@ -12,6 +12,9 @@ import { UserTable } from 'src/schema/tables/user.table.js';
 /**
 A one-time code that signs the iOS app in as the person who made it on the website. Only a hash of the
 code is stored, like invite tokens. A code works once and only for a few minutes.
+
+No longer used (owner 2026-12-03): the website now only hands the app the server address. The table and
+its migration stay so the schema history is unchanged; nothing reads or writes it.
 */
 @Table('family_app_login_code')
 export class FamilyAppLoginCodeTable {

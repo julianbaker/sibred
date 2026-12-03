@@ -1809,20 +1809,6 @@ export type FamilyUpdateDto = {
     /** Text shown in place of a logo on the website; empty or null for the default */
     wordmark?: string | null;
 };
-export type FamilyAppLoginCodeResponseDto = {
-    /** Custom-scheme link for when the server is not built into the app: sibred://app-login?server=...&code=... */
-    appUrl: string;
-    /** One-time sign-in code; works once, for 5 minutes */
-    code: string;
-    /** When the code stops working */
-    expiresAt: string;
-    /** Universal link that opens the app signed in: https://<server>/app-login?code=<code> */
-    url: string;
-};
-export type FamilyAppLoginRedeemDto = {
-    /** The one-time sign-in code */
-    code: string;
-};
 export type FamilyCommentResponseDto = {
     assetId: string;
     canDelete: boolean;
@@ -5964,33 +5950,6 @@ export function updateFamily({ familyUpdateDto }: {
         ...opts,
         method: "PUT",
         body: familyUpdateDto
-    })));
-}
-/**
- * Make a sign-in code for the app
- */
-export function createFamilyAppLoginCode(opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 201;
-        data: FamilyAppLoginCodeResponseDto;
-    }>("/family/app-login-codes", {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
- * Sign in with a sign-in code
- */
-export function redeemFamilyAppLoginCode({ familyAppLoginRedeemDto }: {
-    familyAppLoginRedeemDto: FamilyAppLoginRedeemDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: LoginResponseDto;
-    }>("/family/app-login-codes/redeem", oazapfts.json({
-        ...opts,
-        method: "POST",
-        body: familyAppLoginRedeemDto
     })));
 }
 /**
