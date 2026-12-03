@@ -21,7 +21,7 @@ const ValuesSchema = z
 
 const FamilyAssetHistoryEntrySchema = z
   .object({
-    id: z.uuidv4().describe('The recorded change; send it with `field` to change it back'),
+    id: z.uuid().describe('The recorded change; send it with `field` to change it back'),
     field: FieldSchema,
     before: ValuesSchema.describe('The values before the change (only the keys of this field)'),
     after: ValuesSchema.describe('The values after the change'),
@@ -36,7 +36,7 @@ const FamilyAssetHistoryEntrySchema = z
 
 const FamilyAssetHistoryRevertSchema = z
   .object({
-    id: z.uuidv4().describe('The recorded change to change back'),
+    id: z.uuid().describe('The recorded change to change back'),
     field: FieldSchema,
   })
   .meta({ id: 'FamilyAssetHistoryRevertDto' });
