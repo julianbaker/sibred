@@ -585,6 +585,15 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
       return new key(undefined, undefined) as InstanceType<T>;
     }
 
+    case MapRepository: {
+      return new key(
+        new ConfigRepository(),
+        new SystemMetadataRepository(db),
+        LoggingRepository.create(),
+        db,
+      ) as InstanceType<T>;
+    }
+
     default: {
       throw new Error(`Unable to create repository instance for key: ${key?.name || key}`);
     }

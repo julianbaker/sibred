@@ -688,27 +688,39 @@ export class FamilyRepository {
     return new Set(rows.map(({ assetId }) => assetId));
   }
 
-  /** Marks or unmarks photos as this user's favorites. Marking twice is harmless. */
+  /**
+  Marks or unmarks photos as this user's favorites. Marking twice is harmless. A photo whose favorite really
+  changed is touched, so sync (which sends each person their own favorite) sends it again: a favorite lives
+  in its own table and would otherwise leave the photo's change record where it was.
+  */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID], true] })
   async setFavorites(userId: string, assetIds: string[], isFavorite: boolean): Promise<void> {
     if (assetIds.length === 0) {
       return;
     }
 
-    if (isFavorite) {
-      await this.db
-        .insertInto('family_asset_favorite')
-        .values(assetIds.map((assetId) => ({ userId, assetId })))
-        .onConflict((oc) => oc.doNothing())
-        .execute();
-      return;
-    }
+    const changed = isFavorite
+      ? await this.db
+          .insertInto('family_asset_favorite')
+          .values(assetIds.map((assetId) => ({ userId, assetId })))
+          .onConflict((oc) => oc.doNothing())
+          .returning('assetId')
+          .execute()
+      : await this.db
+          .deleteFrom('family_asset_favorite')
+          .where('userId', '=', userId)
+          .where('assetId', '=', anyUuid(assetIds))
+          .returning('assetId')
+          .execute();
 
-    await this.db
-      .deleteFrom('family_asset_favorite')
-      .where('userId', '=', userId)
-      .where('assetId', '=', anyUuid(assetIds))
-      .execute();
+    if (changed.length > 0) {
+      // the asset's update trigger moves updatedAt and updateId; the values themselves are not changed
+      await this.db
+        .updateTable('asset')
+        .set({ updatedAt: sql`now()` })
+        .where('id', '=', anyUuid(changed.map(({ assetId }) => assetId)))
+        .execute();
+    }
   }
 
   /**

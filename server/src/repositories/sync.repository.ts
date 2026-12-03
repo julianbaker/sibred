@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely } from 'kysely';
+import { sql, type ExpressionBuilder, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility, MemoryType } from 'src/enum.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 import type { SyncAck } from 'src/types.js';
+import { isFavoriteOf } from 'src/utils/database.js';
 
 export type SyncBackfillOptions = {
   nowId: string;
@@ -97,6 +99,25 @@ export class SyncRepository {
     this.userMetadata = new UserMetadataSync(this.db);
   }
 }
+
+/**
+family fork: `isFavorite` in sync is the requester's own favorite (see isFavoriteOf), never the owner's old flag
+on the photo, which would show one member what another picked. With the family features off, stock rules: a
+partner's photo is never a favorite.
+*/
+const albumAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
+  isFamilyEnabled()
+    ? isFavoriteOf(eb, userId)
+    : eb
+        .case()
+        .when('asset.ownerId', '=', userId)
+        .then(eb.ref('asset.isFavorite'))
+        .else(eb.val(false))
+        .end()
+        .$castTo<boolean>();
+
+const partnerAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
+  isFamilyEnabled() ? isFavoriteOf(eb, userId) : eb.val(false).$castTo<boolean>();
 
 export class BaseSync {
   constructor(protected db: Kysely<DB>) {}
@@ -203,15 +224,7 @@ class AlbumAssetSync extends BaseSync {
     return this.backfillQuery('album_asset', options)
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
-      .select((eb) =>
-        eb
-          .case()
-          .when('asset.ownerId', '=', userId)
-          .then(eb.ref('asset.isFavorite'))
-          .else(eb.val(false))
-          .end()
-          .as('isFavorite'),
-      )
+      .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
       .stream();
@@ -223,15 +236,7 @@ class AlbumAssetSync extends BaseSync {
     return this.upsertQuery('asset', options)
       .innerJoin('album_asset', 'album_asset.assetId', 'asset.id')
       .select(columns.syncAlbumAsset)
-      .select((eb) =>
-        eb
-          .case()
-          .when('asset.ownerId', '=', userId)
-          .then(eb.ref('asset.isFavorite'))
-          .else(eb.val(false))
-          .end()
-          .as('isFavorite'),
-      )
+      .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('asset.updateId')
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send updates for assets that the client already knows about
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
@@ -246,15 +251,7 @@ class AlbumAssetSync extends BaseSync {
       .select('album_asset.updateId')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
-      .select((eb) =>
-        eb
-          .case()
-          .when('asset.ownerId', '=', userId)
-          .then(eb.ref('asset.isFavorite'))
-          .else(eb.val(false))
-          .end()
-          .as('isFavorite'),
-      )
+      .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
       .stream();
@@ -404,6 +401,7 @@ class AssetSync extends BaseSync {
   getUpserts(options: SyncQueryOptions) {
     return this.upsertQuery('asset', options)
       .select(columns.syncAsset)
+      .select((eb) => isFavoriteOf(eb, options.userId).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', '=', options.userId)
       .stream();
@@ -666,10 +664,10 @@ const LOCKED = AssetVisibility.Locked;
 
 class PartnerAssetsSync extends BaseSync {
   @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, partnerId: string) {
+  getBackfill(options: SyncBackfillOptions, partnerId: string, userId: string) {
     return this.backfillQuery('asset', options)
       .select(columns.syncPartnerAsset)
-      .select(sql.val(false).as('isFavorite'))
+      .select((eb) => partnerAssetFavorite(eb, userId).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', '=', partnerId)
       .where('asset.visibility', '!=', LOCKED)
@@ -688,9 +686,10 @@ class PartnerAssetsSync extends BaseSync {
 
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getUpserts(options: SyncQueryOptions) {
+    const userId = options.userId;
     return this.upsertQuery('asset', options)
       .select(columns.syncPartnerAsset)
-      .select(sql.val(false).as('isFavorite'))
+      .select((eb) => partnerAssetFavorite(eb, userId).as('isFavorite'))
       .select('asset.updateId')
       .where('asset.visibility', '!=', LOCKED)
       .where('ownerId', 'in', (eb) =>

@@ -123,7 +123,7 @@ export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string
       .select(sql`1`.as('one'))
       .whereRef('family_asset_favorite.assetId', '=', 'asset.id')
       .where('family_asset_favorite.userId', '=', userId),
-  );
+  ).$castTo<boolean>();
 }
 
 export function withDefaultVisibility<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {

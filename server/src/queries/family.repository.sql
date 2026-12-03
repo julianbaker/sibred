@@ -451,6 +451,15 @@ insert into
 values
   ($1, $2)
 on conflict do nothing
+returning
+  "assetId"
+
+-- FamilyRepository.setFavorites
+update "asset"
+set
+  "updatedAt" = now()
+where
+  "id" = any ($1::uuid[])
 
 -- FamilyRepository.getFamilyAssetIds
 select

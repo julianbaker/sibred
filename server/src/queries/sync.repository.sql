@@ -423,7 +423,6 @@ select
   "asset"."localDateTime",
   "asset"."type",
   "asset"."deletedAt",
-  "asset"."isFavorite",
   "asset"."visibility",
   "asset"."duration",
   "asset"."livePhotoVideoId",
@@ -432,6 +431,7 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
+  "asset"."isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"

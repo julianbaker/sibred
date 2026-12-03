@@ -384,6 +384,7 @@ export class SyncService extends BaseService {
         const backfill = this.syncRepository.partnerAsset.getBackfill(
           { ...options, afterUpdateId: startId, beforeUpdateId: endId },
           partner.sharedById,
+          options.userId,
         );
 
         for await (const { updateId, ...data } of backfill) {
