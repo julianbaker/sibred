@@ -125,7 +125,6 @@ describe('family photo edits', () => {
   });
 
   it.each([
-    ['favourite', { isFavorite: true }],
     ['archive', { visibility: AssetVisibility.Archive }],
     ['rating', { rating: 5 }],
   ])('keeps the %s with the owner', async (_, dto) => {
@@ -140,18 +139,43 @@ describe('family photo edits', () => {
     ).rejects.toThrow('Only the owner can change');
   });
 
-  it('still lets the owner favourite their own photo', async () => {
+  it('keeps each person\'s favorite on a family photo separate, never on the photo itself', async () => {
     const setupResult = setup();
-    const { admin, asset } = await newFamily(setupResult);
+    const { admin, member, asset } = await newFamily(setupResult);
     setupResult.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
+    const favoritesOf = async (userId: string) =>
+      (
+        await setupResult.ctx.database
+          .selectFrom('family_asset_favorite')
+          .select('assetId')
+          .where('userId', '=', userId)
+          .execute()
+      ).map(({ assetId }) => assetId);
+    const storedFlag = async () =>
+      (
+        await setupResult.ctx.database
+          .selectFrom('asset')
+          .select('isFavorite')
+          .where('id', '=', asset.id)
+          .executeTakeFirstOrThrow()
+      ).isFavorite;
 
+    // the member favorites the admin's photo: allowed, and only they see it
+    await setupResult.sut.update(factory.auth({ user: member }), asset.id, { isFavorite: true });
+    expect(await favoritesOf(member.id)).toEqual([asset.id]);
+    expect(await favoritesOf(admin.id)).toEqual([]);
+
+    // the owner favorites it too: a second, independent row
     await setupResult.sut.update(factory.auth({ user: admin }), asset.id, { isFavorite: true });
+    expect(await favoritesOf(member.id)).toEqual([asset.id]);
+    expect(await favoritesOf(admin.id)).toEqual([asset.id]);
 
-    const stored = await setupResult.ctx.database
-      .selectFrom('asset')
-      .select('isFavorite')
-      .where('id', '=', asset.id)
-      .executeTakeFirstOrThrow();
-    expect(stored.isFavorite).toBe(true);
+    // the member removes theirs: the owner's stays
+    await setupResult.sut.update(factory.auth({ user: member }), asset.id, { isFavorite: false });
+    expect(await favoritesOf(member.id)).toEqual([]);
+    expect(await favoritesOf(admin.id)).toEqual([asset.id]);
+
+    // none of it touches the stock flag on the photo
+    expect(await storedFlag()).toBe(false);
   });
 });
