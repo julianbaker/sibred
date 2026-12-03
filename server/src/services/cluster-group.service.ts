@@ -7,8 +7,8 @@ import {
   mapClusterGroupRequest,
 } from 'src/dtos/cluster-group.dto.js';
 import { UserResponseDto, mapUser } from 'src/dtos/user.dto.js';
-import { requireNoFamilyClusterChange } from 'src/family/family-membership.js';
 import { JobName, Permission } from 'src/enum.js';
+import { requireFamilyAdminForClusterGroup, requireNoFamilyClusterChange } from 'src/family/family-membership.js';
 import { BaseService } from 'src/services/base.service.js';
 import { findOrFail } from 'src/utils/misc.js';
 
@@ -78,6 +78,8 @@ export class ClusterGroupService extends BaseService {
 
   async regeneratePeople(auth: AuthDto, id: string) {
     await this.requireAccess({ auth, permission: Permission.ClusterGroupAdmin, ids: [id] });
+    // family fork: stock admin access is plain membership; a family's group needs a family admin
+    await requireFamilyAdminForClusterGroup(this.familyRepository, auth, id);
 
     await this.jobRepository.queue({
       name: JobName.FacialRecognitionQueueAll,
