@@ -190,6 +190,53 @@ describe(MetadataService.name, () => {
       expect(mocks.asset.update).not.toHaveBeenCalled();
     });
 
+    describe('family: a date or place a member just changed', () => {
+      beforeEach(() => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+      });
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      it('keeps the photo’s date when the date is still waiting for its sidecar write', async () => {
+        const asset = AssetFactory.create();
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['dateTimeOriginal']);
+        mockReadTags({ DateTimeOriginal: '2023-11-21T16:13:17.517Z' });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        const update = mocks.asset.update.mock.calls[0][0];
+        expect(update.localDateTime).toBeUndefined();
+        expect(update.fileCreatedAt).toBeUndefined();
+      });
+
+      it('keeps the place names when the coordinates are waiting for their sidecar write', async () => {
+        const asset = AssetFactory.create();
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['latitude', 'longitude']);
+        mockReadTags({ GPSLatitude: 1, GPSLongitude: 2 });
+        mocks.map.reverseGeocode.mockResolvedValue({ city: 'Paris', state: 'IDF', country: 'France' });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        const { exif } = mocks.asset.upsertExif.mock.calls[0][0];
+        expect(exif).not.toHaveProperty('city');
+        expect(exif).not.toHaveProperty('country');
+      });
+
+      it('still takes the file’s date when nothing is waiting', async () => {
+        const asset = AssetFactory.create();
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mockReadTags({ DateTimeOriginal: '2023-11-21T16:13:17.517Z' });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.asset.update.mock.calls[0][0].fileCreatedAt).toEqual(new Date('2023-11-21T16:13:17.517Z'));
+      });
+    });
+
     it.each(['CreationDate', 'DateTimeOriginal'] as const)('should prefer %s from a sidecar file', async (tag) => {
       const originalDate = new Date('2023-11-21T16:13:17.517Z');
       const sidecarDate = new Date('2022-01-01T00:00:00.000Z');
