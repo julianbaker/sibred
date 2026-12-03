@@ -27,6 +27,7 @@ import {
   Permission,
   StorageFolder,
 } from 'src/enum.js';
+import { requireNotLocked } from 'src/family/family-membership.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { UploadFile, UploadRequest } from 'src/types.js';
@@ -140,6 +141,7 @@ export class AssetMediaService extends BaseService {
       });
 
       this.requireQuota(auth, file.size);
+      await requireNotLocked(this.familyRepository, auth, dto.visibility);
 
       if (dto.livePhotoVideoId) {
         if (auth.sharedLink) {

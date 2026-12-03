@@ -270,25 +270,50 @@ describe(AssetService.name, () => {
         expect(entries.map(({ entityId }) => entityId)).toEqual(['a1']);
       });
 
-      it('should not record a photo that the edit moves to the Locked folder', async () => {
+      it('should not record a photo that the edit hides', async () => {
         mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['a1']));
         mocks.family.getFamilyAssetIds.mockResolvedValue(new Set(['a1']));
         mocks.asset.getByIds.mockResolvedValue([]);
 
-        await sut.updateAll(authStub.admin, { ids: ['a1'], visibility: AssetVisibility.Locked, description: 'x' });
+        await sut.updateAll(authStub.admin, { ids: ['a1'], visibility: AssetVisibility.Hidden, description: 'x' });
 
         expect(mocks.family.addHistoryMany).not.toHaveBeenCalled();
       });
 
-      it('should forget covers cut from a photo that went Locked', async () => {
+      it('should forget covers cut from a photo that went Hidden', async () => {
         mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['a1']));
         mocks.asset.getByIds.mockResolvedValue([]);
         mocks.family.clearPrivateCovers.mockResolvedValue([]);
         mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
 
-        await sut.updateAll(authStub.admin, { ids: ['a1'], visibility: AssetVisibility.Locked });
+        await sut.updateAll(authStub.admin, { ids: ['a1'], visibility: AssetVisibility.Hidden });
 
         expect(mocks.family.clearPrivateCovers).toHaveBeenCalledWith(familyId, undefined);
+      });
+
+      it('should refuse the Locked folder for a family member', async () => {
+        const asset = AssetFactory.create();
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+
+        await expect(
+          sut.update(authStub.admin, asset.id, { visibility: AssetVisibility.Locked }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          sut.updateAll(authStub.admin, { ids: [asset.id], visibility: AssetVisibility.Locked }),
+        ).rejects.toThrow("Locked Folder isn't available in a family");
+
+        expect(mocks.asset.update).not.toHaveBeenCalled();
+        expect(mocks.asset.updateAll).not.toHaveBeenCalled();
+      });
+
+      it('should still allow the Locked folder for a user outside a family', async () => {
+        mocks.family.getMembership.mockResolvedValue(undefined);
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['a1']));
+        mocks.asset.getByIds.mockResolvedValue([]);
+
+        await sut.updateAll(authStub.admin, { ids: ['a1'], visibility: AssetVisibility.Locked });
+
+        expect(mocks.asset.updateAll).toHaveBeenCalledWith(['a1'], { visibility: AssetVisibility.Locked });
       });
 
       it('should refuse a viewer, even on a photo they own', async () => {

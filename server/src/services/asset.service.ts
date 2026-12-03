@@ -38,6 +38,7 @@ import {
   QueueName,
 } from 'src/enum.js';
 import { familyApplyFavorites, familySetFavorite } from 'src/family/family-favorites.js';
+import { requireNotLocked } from 'src/family/family-membership.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -98,6 +99,7 @@ export class AssetService extends BaseService {
     }
 
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id], familyGrant: true });
+    await requireNotLocked(this.familyRepository, auth, dto.visibility);
     // family fork: personal fields stay with the owner; family edits are recorded in the history
     const recordFamilyHistory = await familyBeforeAssetUpdate(
       { access: this.accessRepository, family: this.familyRepository },
@@ -177,6 +179,7 @@ export class AssetService extends BaseService {
       timeZone,
     } = dto;
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids, familyGrant: true });
+    await requireNotLocked(this.familyRepository, auth, visibility);
     // family fork: personal fields stay with the owner; family edits are recorded in the history
     const recordFamilyHistory = await familyBeforeAssetUpdate(
       { access: this.accessRepository, family: this.familyRepository },

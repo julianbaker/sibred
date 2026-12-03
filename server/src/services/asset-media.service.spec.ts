@@ -10,6 +10,7 @@ import { AssetMediaCreateDto, AssetMediaSize, UploadFieldName } from 'src/dtos/a
 import { MapAsset } from 'src/dtos/asset-response.dto.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetType, AssetVisibility, CacheControl, JobName } from 'src/enum.js';
+import { FamilyRole } from 'src/family/family.enum.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import type { UploadBody } from 'src/types.js';
@@ -301,6 +302,32 @@ describe(AssetMediaService.name, () => {
         expect.stringContaining('/data/upload/admin_id/ra/nd'),
       );
       expect(mocks.storage.mkdirSync).toHaveBeenCalledWith(expect.stringContaining('/data/upload/admin_id/ra/nd'));
+    });
+  });
+
+  describe('uploadAsset family', () => {
+    const file = {
+      uuid: 'random-uuid',
+      originalPath: 'fake_path/asset_1.jpeg',
+      mimeType: 'image/jpeg',
+      checksum: Buffer.from('file hash', 'utf8'),
+      originalName: 'asset_1.jpeg',
+      size: 42,
+    };
+
+    afterEach(() => {
+      delete process.env.IMMICH_FAMILY_ENABLED;
+    });
+
+    it('should refuse an upload straight into the Locked folder for a family member', async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: FamilyRole.Member });
+
+      await expect(
+        sut.uploadAsset(authStub.admin, { ...createDto, visibility: AssetVisibility.Locked }, file),
+      ).rejects.toThrow("Locked Folder isn't available in a family");
+
+      expect(mocks.asset.create).not.toHaveBeenCalled();
     });
   });
 
