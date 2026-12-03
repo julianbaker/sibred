@@ -21578,6 +21578,10 @@
       },
       "AdminConfigServerDto": {
         "properties": {
+          "allowInsecureConnections": {
+            "description": "Allow apps to connect over unencrypted HTTP",
+            "type": "boolean"
+          },
           "externalDomain": {
             "description": "External domain",
             "type": "string"
@@ -21592,6 +21596,7 @@
           }
         },
         "required": [
+          "allowInsecureConnections",
           "externalDomain",
           "loginPageMessage",
           "publicUsers"
@@ -29408,12 +29413,17 @@
       },
       "PublicConfigServerDto": {
         "properties": {
+          "allowInsecureConnections": {
+            "description": "Allow apps to connect over unencrypted HTTP",
+            "type": "boolean"
+          },
           "loginPageMessage": {
             "description": "Login page message",
             "type": "string"
           }
         },
         "required": [
+          "allowInsecureConnections",
           "loginPageMessage"
         ],
         "type": "object"
@@ -31144,6 +31154,10 @@
       },
       "ServerConfigDto": {
         "properties": {
+          "allowInsecureConnections": {
+            "description": "Whether apps may connect over unencrypted HTTP",
+            "type": "boolean"
+          },
           "externalDomain": {
             "description": "External domain URL",
             "type": "string"
@@ -31205,6 +31219,7 @@
           }
         },
         "required": [
+          "allowInsecureConnections",
           "externalDomain",
           "isInitialized",
           "isOnboarded",
@@ -36826,6 +36841,10 @@
       },
       "UserConfigServerDto": {
         "properties": {
+          "allowInsecureConnections": {
+            "description": "Allow apps to connect over unencrypted HTTP",
+            "type": "boolean"
+          },
           "externalDomain": {
             "description": "External domain",
             "type": "string"
@@ -36840,6 +36859,7 @@
           }
         },
         "required": [
+          "allowInsecureConnections",
           "externalDomain",
           "loginPageMessage",
           "publicUsers"

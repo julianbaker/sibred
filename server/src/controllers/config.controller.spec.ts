@@ -103,7 +103,10 @@ describe('config controllers', () => {
       const { status, body } = await request(ctx.getHttpServer()).get('/public/config');
 
       expect(status).toBe(200);
-      expect(body.server).toEqual({ loginPageMessage: defaults.server.loginPageMessage });
+      expect(body.server).toEqual({
+        allowInsecureConnections: defaults.server.allowInsecureConnections,
+        loginPageMessage: defaults.server.loginPageMessage,
+      });
       expect(body.oauth).toEqual({
         autoLaunch: defaults.oauth.autoLaunch,
         buttonText: defaults.oauth.buttonText,

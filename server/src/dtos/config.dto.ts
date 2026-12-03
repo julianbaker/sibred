@@ -440,6 +440,11 @@ const AdminConfigSchemaWithVisibility = z
           .describe('External domain')
           .meta({ visibility: User }),
         loginPageMessage: z.string().describe('Login page message').meta({ visibility: Public }),
+        // sibred: whether the apps may sign in to this server over plain http; the admin's choice at setup, on by
+        // default as upstream behaves (owner 2026-12-03)
+        allowInsecureConnections: configBool
+          .describe('Allow apps to connect over unencrypted HTTP')
+          .meta({ visibility: Public }),
         publicUsers: configBool.describe('Public users').meta({ visibility: User }),
       })
       .meta({ id: 'AdminConfigServerDto' }),
@@ -795,6 +800,7 @@ export const defaults = Object.freeze<SystemConfig>({
   server: {
     externalDomain: '',
     loginPageMessage: '',
+    allowInsecureConnections: true,
     publicUsers: true,
   },
   notifications: {

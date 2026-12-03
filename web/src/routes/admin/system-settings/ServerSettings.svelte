@@ -38,6 +38,13 @@
         />
 
         <SettingSwitch
+          title={$t('admin.server_allow_insecure_connections')}
+          subtitle={$t('admin.server_allow_insecure_connections_description')}
+          {disabled}
+          bind:checked={configToEdit.server.allowInsecureConnections}
+        />
+
+        <SettingSwitch
           title={$t('admin.server_public_users')}
           subtitle={$t('admin.server_public_users_description')}
           {disabled}

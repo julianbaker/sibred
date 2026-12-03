@@ -128,6 +128,7 @@ export class ServerService extends BaseService {
 
     return {
       loginPageMessage: config.server.loginPageMessage,
+      allowInsecureConnections: config.server.allowInsecureConnections,
       trashDays: config.trash.days,
       userDeleteDelay: config.user.deleteDelay,
       oauthButtonText: config.oauth.buttonText,

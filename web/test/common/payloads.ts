@@ -16,6 +16,7 @@ import {
 
 const serverConfig = (overrides: Partial<ResponseOf<'getServerConfig'>> = {}): ResponseOf<'getServerConfig'> => ({
   loginPageMessage: '',
+  allowInsecureConnections: true,
   trashDays: 30,
   userDeleteDelay: 7,
   oauthButtonText: 'Login with OAuth',
@@ -40,7 +41,7 @@ const publicConfig = (overrides: Partial<ResponseOf<'getPublicConfig'>> = {}): R
   oauth: { autoLaunch: false, buttonText: 'Login with OAuth', enabled: false },
   passkey: { enabled: true },
   passwordLogin: { enabled: true },
-  server: { loginPageMessage: '' },
+  server: { allowInsecureConnections: true, loginPageMessage: '' },
   ...overrides,
 });
 
@@ -67,7 +68,7 @@ const userConfig = (overrides: Partial<ResponseOf<'getUserConfig'>> = {}): Respo
   image: { thumbnail: { size: 250 }, preview: { size: 1440 }, fullsize: { enabled: false } },
   trash: { enabled: true, days: 30 },
   notifications: { smtp: { enabled: false } },
-  server: { externalDomain: '', loginPageMessage: '', publicUsers: true },
+  server: { allowInsecureConnections: true, externalDomain: '', loginPageMessage: '', publicUsers: true },
   user: { deleteDelay: 7 },
   ...overrides,
 });
@@ -267,7 +268,7 @@ const adminConfig = (overrides: Partial<ResponseOf<'getAdminConfig'>> = {}): Res
   trash: { enabled: true, days: 30 },
   theme: { customCss: '' },
   library: { scan: { enabled: true, cronExpression: '0 0 * * *' }, watch: { enabled: false } },
-  server: { externalDomain: '', loginPageMessage: '', publicUsers: true },
+  server: { allowInsecureConnections: true, externalDomain: '', loginPageMessage: '', publicUsers: true },
   notifications: {
     smtp: {
       enabled: false,

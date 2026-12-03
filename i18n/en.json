@@ -357,6 +357,8 @@
     "scanning_library": "Scanning library",
     "search_jobs": "Search jobs…",
     "send_welcome_email": "Send welcome email",
+    "server_allow_insecure_connections": "Allow Unencrypted Connections",
+    "server_allow_insecure_connections_description": "Lets the iPhone app sign in to this server over plain HTTP. Turn off if this server is only reached over HTTPS.",
     "server_external_domain_settings": "External domain",
     "server_external_domain_settings_description": "Domain used for external links",
     "server_public_users": "Public Users",

@@ -189,6 +189,7 @@ const updatedConfig = Object.freeze<SystemConfig>({
   server: {
     externalDomain: '',
     loginPageMessage: '',
+    allowInsecureConnections: true,
     publicUsers: true,
   },
   storageTemplate: {

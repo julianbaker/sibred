@@ -376,6 +376,8 @@ export type AdminConfigReverseGeocodingDto = {
     enabled: boolean;
 };
 export type AdminConfigServerDto = {
+    /** Allow apps to connect over unencrypted HTTP */
+    allowInsecureConnections: boolean;
     /** External domain */
     externalDomain: string;
     /** Login page message */
@@ -1646,6 +1648,8 @@ export type UserConfigReverseGeocodingDto = {
     enabled: boolean;
 };
 export type UserConfigServerDto = {
+    /** Allow apps to connect over unencrypted HTTP */
+    allowInsecureConnections: boolean;
     /** External domain */
     externalDomain: string;
     /** Login page message */
@@ -2560,6 +2564,8 @@ export type PublicConfigPasswordLoginDto = {
     enabled: boolean;
 };
 export type PublicConfigServerDto = {
+    /** Allow apps to connect over unencrypted HTTP */
+    allowInsecureConnections: boolean;
     /** Login page message */
     loginPageMessage: string;
 };
@@ -3153,6 +3159,8 @@ export type ServerApkLinksDto = {
     x86_64: string;
 };
 export type ServerConfigDto = {
+    /** Whether apps may connect over unencrypted HTTP */
+    allowInsecureConnections: boolean;
     /** External domain URL */
     externalDomain: string;
     /** Whether the server has been initialized */

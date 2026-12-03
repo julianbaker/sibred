@@ -160,6 +160,7 @@ describe(ServerService.name, () => {
     it('should respond the server configuration', async () => {
       await expect(sut.getSystemConfig()).resolves.toEqual({
         loginPageMessage: '',
+        allowInsecureConnections: true,
         oauthButtonText: 'Login with OAuth',
         oauthAccountManagementUrl: '',
         trashDays: 30,

@@ -121,6 +121,7 @@ describe('/server', () => {
       expect(status).toBe(200);
       expect(body).toEqual({
         loginPageMessage: '',
+        allowInsecureConnections: true,
         oauthButtonText: 'Login with OAuth',
         oauthAccountManagementUrl: '',
         trashDays: 30,

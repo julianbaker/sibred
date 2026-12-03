@@ -19,6 +19,7 @@ const PUBLIC_PROPERTIES = [
   'oauth.enabled',
   'passkey.enabled',
   'passwordLogin.enabled',
+  'server.allowInsecureConnections',
   'server.loginPageMessage',
 ];
 
