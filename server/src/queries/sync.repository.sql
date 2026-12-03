@@ -889,7 +889,7 @@ where
   and "asset"."updateId" <= $3
   and "asset"."updateId" > $4
   and "ownerId" = $5
-  and "asset"."visibility" in ($6, $7)
+  and "asset"."visibility" != $6
 order by
   "asset"."updateId" asc
 
@@ -941,14 +941,14 @@ from
 where
   "asset"."updateId" < $2
   and "asset"."updateId" > $3
-  and "asset"."visibility" in ($4, $5)
+  and "asset"."visibility" != $4
   and "ownerId" in (
     select
       "sharedById"
     from
       "partner"
     where
-      "sharedWithId" = $6
+      "sharedWithId" = $5
   )
 order by
   "asset"."updateId" asc
@@ -989,7 +989,7 @@ where
   and "asset_exif"."updateId" <= $2
   and "asset_exif"."updateId" > $3
   and "asset"."ownerId" = $4
-  and "asset"."visibility" in ($5, $6)
+  and "asset"."visibility" != $5
 order by
   "asset_exif"."updateId" asc
 
@@ -1032,14 +1032,14 @@ where
     from
       "asset"
     where
-      "visibility" in ($3, $4)
+      "visibility" != $3
       and "ownerId" in (
         select
           "sharedById"
         from
           "partner"
         where
-          "sharedWithId" = $5
+          "sharedWithId" = $4
       )
   )
 order by

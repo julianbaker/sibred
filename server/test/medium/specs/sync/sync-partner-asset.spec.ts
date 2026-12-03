@@ -22,12 +22,11 @@ beforeAll(async () => {
 });
 
 describe(SyncRequestType.PartnerAssetsV2, () => {
-  it('should not sync locked or hidden partner assets, upserts or backfill', async () => {
+  it('should not sync locked partner assets', async () => {
     const { auth, ctx } = await setup();
     const { user: user2 } = await ctx.newUser();
     const { asset: shown } = await ctx.newAsset({ ownerId: user2.id });
     await ctx.newAsset({ ownerId: user2.id, visibility: AssetVisibility.Locked });
-    await ctx.newAsset({ ownerId: user2.id, visibility: AssetVisibility.Hidden });
     await ctx.newPartner({ sharedById: user2.id, sharedWithId: auth.user.id });
 
     const response = await ctx.syncStream(auth, [SyncRequestType.PartnerAssetsV2]);
