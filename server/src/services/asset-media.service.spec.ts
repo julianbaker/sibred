@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
@@ -182,6 +183,13 @@ describe(AssetMediaService.name, () => {
   describe('getUploadAssetIdByChecksum', () => {
     it('should return if checksum is undefined', async () => {
       await expect(sut.getUploadAssetIdByChecksum(authStub.admin)).resolves.toBe(undefined);
+    });
+
+    it('should refuse a family viewer before any file is written, with or without a checksum', async () => {
+      mocks.access.family.isViewer.mockResolvedValue(true);
+      await expect(sut.getUploadAssetIdByChecksum(authStub.user1)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(sut.getUploadAssetIdByChecksum(authStub.user1, file1.toString('hex'))).rejects.toBeDefined();
+      expect(mocks.asset.getUploadAssetIdByChecksum).not.toHaveBeenCalled();
     });
 
     it('should reject a shared link without upload permission', async () => {

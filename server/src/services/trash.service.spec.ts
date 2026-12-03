@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { JobName, JobStatus } from 'src/enum.js';
+import { JobName, JobStatus, Permission } from 'src/enum.js';
 import { TrashService } from 'src/services/trash.service.js';
+import { checkAccess } from 'src/utils/access.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
@@ -53,16 +54,46 @@ describe(TrashService.name, () => {
       mocks.access.family.isViewer.mockResolvedValue(true);
     });
 
-    it('should not restore or empty the trash', async () => {
-      await expect(sut.restore(authStub.user1)).rejects.toBeInstanceOf(ForbiddenException);
+    it('should not empty the trash', async () => {
       await expect(sut.empty(authStub.user1)).rejects.toBeInstanceOf(ForbiddenException);
-      expect(mocks.trash.restore).not.toHaveBeenCalled();
       expect(mocks.trash.empty).not.toHaveBeenCalled();
     });
 
-    it('should not restore assets', async () => {
+    it('should restore their own trash', async () => {
+      mocks.trash.restore.mockResolvedValue(2);
+      await expect(sut.restore(authStub.user1)).resolves.toEqual({ count: 2 });
+      expect(mocks.trash.restore).toHaveBeenCalledWith('user-id');
+    });
+
+    it('should restore their own trashed photos', async () => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
-      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-1'] })).rejects.toBeInstanceOf(ForbiddenException);
+      mocks.trash.restoreAll.mockResolvedValue(1);
+      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-1'] })).resolves.toEqual({ count: 1 });
+      expect(mocks.trash.restoreAll).toHaveBeenCalledWith(['asset-1']);
+    });
+
+    it("should not restore someone else's photo", async () => {
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-2'] })).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.trash.restoreAll).not.toHaveBeenCalled();
+    });
+
+    it('should still not trash or edit photos', async () => {
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
+      await expect(
+        checkAccess(mocks.access as never, {
+          auth: authStub.user1,
+          permission: Permission.AssetDelete,
+          ids: ['asset-1'],
+        }),
+      ).resolves.toEqual(new Set());
+      await expect(
+        checkAccess(mocks.access as never, {
+          auth: authStub.user1,
+          permission: Permission.AssetUpdate,
+          ids: ['asset-1'],
+        }),
+      ).resolves.toEqual(new Set());
     });
   });
 
