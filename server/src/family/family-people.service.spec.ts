@@ -296,26 +296,34 @@ describe(FamilyPeopleService.name, () => {
     it('refuses a merge that would make a cycle, before anything is written', async () => {
       // target is the grandchild of source
       const mid = newUuid();
-      mocks.family.mergeFamilyPeople.mockImplementation((_f, _t, _s, _v, plan) => {
-        plan([row(target), row(source), row(mid)], [relation(source, mid), relation(mid, target)]);
-        return Promise.resolve([]);
-      });
+      mocks.family.getFamilyPeople.mockResolvedValue([row(target), row(source), row(mid)] as never);
+      mocks.family.getRelations.mockResolvedValue([relation(source, mid), relation(mid, target)] as never);
       await expect(sut.beforeStockMerge(auth, target, [source])).rejects.toThrow('cannot be merged');
+      expect(mocks.family.completeFamilyMerge).not.toHaveBeenCalled();
       expect(mocks.family.addHistory).not.toHaveBeenCalled();
     });
 
-    it('takes back the relations added for a source whose merge did not complete', async () => {
-      const added = [{ id: newUuid(), source }];
-      mocks.family.dropMergedFamilyPeople.mockResolvedValue([]);
-      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source], added });
-      expect(mocks.family.undoMergeRelations).toHaveBeenCalledWith(familyId, [added[0].id]);
+    it('writes nothing of the family before the stock merge has run', async () => {
+      mocks.family.getFamilyPeople.mockResolvedValue([row(target), row(source)] as never);
+      mocks.family.getRelations.mockResolvedValue([]);
+      await expect(sut.beforeStockMerge(auth, target, [source])).resolves.toEqual({
+        familyId,
+        sourceIds: [source],
+      });
+      expect(mocks.family.completeFamilyMerge).not.toHaveBeenCalled();
+      expect(mocks.family.addHistory).not.toHaveBeenCalled();
     });
 
-    it('keeps the added relations of a source that merged completely', async () => {
-      const added = [{ id: newUuid(), source }];
-      mocks.family.dropMergedFamilyPeople.mockResolvedValue([source]);
-      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source], added });
-      expect(mocks.family.undoMergeRelations).toHaveBeenCalledWith(familyId, []);
+    it('records no merge when no source merged completely', async () => {
+      mocks.family.completeFamilyMerge.mockResolvedValue([]);
+      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source] });
+      expect(mocks.family.addHistory).not.toHaveBeenCalled();
+    });
+
+    it('records the merge once a source has merged completely', async () => {
+      mocks.family.completeFamilyMerge.mockResolvedValue([source]);
+      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source] });
+      expect(mocks.family.addHistory).toHaveBeenCalledWith(expect.objectContaining({ entityId: target }));
     });
   });
 });

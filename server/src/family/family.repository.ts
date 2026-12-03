@@ -1322,94 +1322,87 @@ export class FamilyRepository {
   }
 
   /**
-  Folds `sourceIds` into `targetId` before a merge: the target takes `values` (the combined details)
-  and the relations `plan` returns (the sources' relations re-pointed at the target, already checked
-  against the family's rules, under the graph lock) are added. The sources' own relations stay until the
-  merge deletes their person groups, so a merge that fails can be undone with `undoMergeRelations`.
-  Returns the ids of the relations that were added.
+  Finishes a family-wide merge, once the stock merge has run. In one transaction: finds the sources whose
+  copies are all gone (merged into the target), asks `build` for the combined details and the relations to
+  add (it sees the family's people and relations under the graph lock, plus those source ids), then lets the
+  target take the details and relations, frees the "this is me" links of those sources and drops their
+  family records, so the stock cleanup can delete their empty person groups (and the relations they had).
+  A source whose copies did not all merge is left exactly as it was. `build` returns undefined to change
+  nothing. Returns the sources that were folded in.
   */
-  async mergeFamilyPeople(
+  async completeFamilyMerge(
     familyId: string,
     targetId: string,
     sourceIds: string[],
-    values: Updateable<FamilyPersonTable>,
-    plan: (
+    build: (
       people: Awaited<ReturnType<FamilyRepository['getFamilyPeople']>>,
       relations: Awaited<ReturnType<FamilyRepository['getRelations']>>,
-    ) => Omit<Insertable<FamilyRelationTable>, 'familyId'>[],
-  ): Promise<{ id: string; personGroupId: string; relatedPersonGroupId: string; type: string }[]> {
+      mergedIds: string[],
+    ) => { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] } | undefined,
+  ): Promise<string[]> {
+    if (sourceIds.length === 0) {
+      return [];
+    }
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
+      const merged = (
+        await trx
+          .selectFrom('family_person')
+          .select('personGroupId')
+          .where('familyId', '=', familyId)
+          .where('personGroupId', '=', anyUuid(sourceIds))
+          .where((eb) =>
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('person')
+                  .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
+                  .select('person.ownerId'),
+              ),
+            ),
+          )
+          .execute()
+      ).map((row) => row.personGroupId);
+      if (merged.length === 0) {
+        return [];
+      }
       const [people, relations] = await Promise.all([
         this.getFamilyPeople(familyId, trx),
         this.getRelations(familyId, trx),
       ]);
-      const added = plan(people, relations);
+      const built = build(people, relations, merged);
+      if (!built) {
+        return [];
+      }
       // "this is me" is unique: free it on the sources before the target takes it
       await trx
         .updateTable('family_person')
         .set({ linkedUserId: null })
         .where('familyId', '=', familyId)
-        .where('personGroupId', '=', anyUuid(sourceIds))
+        .where('personGroupId', '=', anyUuid(merged))
         .execute();
-      if (Object.keys(values).length > 0) {
+      if (Object.keys(built.values).length > 0) {
         await trx
           .updateTable('family_person')
-          .set(values)
+          .set(built.values)
           .where('familyId', '=', familyId)
           .where('personGroupId', '=', targetId)
           .execute();
       }
-      if (added.length === 0) {
-        return [];
+      if (built.relations.length > 0) {
+        await trx
+          .insertInto('family_relation')
+          .values(built.relations.map((relation) => ({ ...relation, familyId })))
+          .onConflict((oc) => oc.columns(['personGroupId', 'relatedPersonGroupId', 'type']).doNothing())
+          .execute();
       }
-      return trx
-        .insertInto('family_relation')
-        .values(added.map((relation) => ({ ...relation, familyId })))
-        .onConflict((oc) => oc.columns(['personGroupId', 'relatedPersonGroupId', 'type']).doNothing())
-        .returning(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
+      await trx
+        .deleteFrom('family_person')
+        .where('familyId', '=', familyId)
+        .where('personGroupId', '=', anyUuid(merged))
         .execute();
+      return merged;
     });
-  }
-
-  /** Removes relations a merge added for sources whose merge did not complete. */
-  async undoMergeRelations(familyId: string, ids: string[]): Promise<void> {
-    if (ids.length === 0) {
-      return;
-    }
-    await this.db
-      .deleteFrom('family_relation')
-      .where('familyId', '=', familyId)
-      .where('id', '=', anyUuid(ids))
-      .execute();
-  }
-
-  /**
-  After a merge: drops the family record of each source whose copies are all gone (merged into the
-  target), so the stock cleanup can delete the empty person group (the cleanup never deletes a group
-  that still has a family record). Returns the ones dropped.
-  */
-  async dropMergedFamilyPeople(familyId: string, personGroupIds: string[]): Promise<string[]> {
-    if (personGroupIds.length === 0) {
-      return [];
-    }
-    const rows = await this.db
-      .deleteFrom('family_person')
-      .where('familyId', '=', familyId)
-      .where('personGroupId', '=', anyUuid(personGroupIds))
-      .where((eb) =>
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('person')
-              .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
-              .select('person.ownerId'),
-          ),
-        ),
-      )
-      .returning('personGroupId')
-      .execute();
-    return rows.map((row) => row.personGroupId);
   }
 
   /**

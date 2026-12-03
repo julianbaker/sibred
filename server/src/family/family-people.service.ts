@@ -33,7 +33,7 @@ import {
 } from 'src/family/family-relations.js';
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
 import { familyFlagWarning, isFamilyEnabled } from 'src/family/family.flag.js';
-import { FamilyMembership } from 'src/family/family.repository.js';
+import { FamilyMembership, FamilyRepository } from 'src/family/family.repository.js';
 import { ageOnPartial, endOfPeriod, isPartialDate, stockBirthDateChange } from 'src/family/partial-date.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
@@ -69,11 +69,10 @@ const checkedDate = (which: 'birth' | 'death', value: string | null) => {
 const UNDIRECTED = new Set([RelationType.Spouse, RelationType.Sibling, RelationType.Friend]);
 const isUndirected = (type: RelationType) => UNDIRECTED.has(type);
 
-/** What a family-wide merge needs afterwards: the relations it added, and for which source. */
+/** What a family-wide merge needs afterwards: whose family it is and which family people are folded in. */
 export type FamilyMergePlan = {
   familyId: string;
   sourceIds: string[];
-  added: Array<{ id: string; source: string | undefined }>;
 };
 
 const RECONCILE_DELAY_MS = 15_000;
@@ -293,10 +292,10 @@ export class FamilyPeopleService extends BaseService {
   mirror of the family's record), so a merge is a family-wide change: the stock code must merge every
   member's copy, not stop at the first name clash between two mirrors. This checks that the merged family
   would still be valid (at most two parents, nobody their own ancestor, pets with their companions only;
-  otherwise it refuses the whole merge before anything changes), then folds the sources' details and
-  relations into the target in one transaction. The sources' own relations go with their person groups
-  once the stock merge has deleted them. Returns what `afterStockMerge` needs, or undefined when the
-  merge is not family-wide.
+  otherwise it refuses the whole merge before anything changes). It writes nothing: the family's details,
+  links and relations move in `afterStockMerge`, once the stock merge has succeeded, so a merge that fails
+  leaves them as they were. Returns what `afterStockMerge` needs, or undefined when the merge is not
+  family-wide.
   */
   async beforeStockMerge(auth: AuthDto, targetId: string, sourceIds: string[]): Promise<FamilyMergePlan | undefined> {
     if (!isFamilyEnabled() || sourceIds.length === 0) {
@@ -315,7 +314,30 @@ export class FamilyPeopleService extends BaseService {
       return undefined;
     }
 
-    // the target's own details win; a source only fills what the target lacks
+    const sourceGroupIds = sources.map((person) => person.personGroupId);
+    // refuse now, before the stock merge touches anything; nothing of the family's is written until it is done
+    const [people, relations] = await Promise.all([
+      this.familyRepository.getFamilyPeople(membership.familyId),
+      this.familyRepository.getRelations(membership.familyId),
+    ]);
+    const plan = planMergedRelations(
+      this.toGraphPeople(people),
+      relations.map((relation) => this.toStored(relation)),
+      targetId,
+      sourceGroupIds,
+    );
+    if (plan.error) {
+      throw new BadRequestException(`These people cannot be merged: ${plan.error}`);
+    }
+    return { familyId: membership.familyId, sourceIds: sourceGroupIds };
+  }
+
+  /** The target's own details win; a source only fills what the target lacks. */
+  private mergedValues(
+    auth: AuthDto,
+    target: Awaited<ReturnType<FamilyRepository['getFamilyPeople']>>[number],
+    sources: Awaited<ReturnType<FamilyRepository['getFamilyPeople']>>,
+  ) {
     const values: Updateable<FamilyPersonTable> = {};
     const first = <T>(pick: (person: (typeof sources)[number]) => T | null | undefined): T | undefined =>
       sources
@@ -348,53 +370,7 @@ export class FamilyPeopleService extends BaseService {
     if (Object.keys(values).length > 0) {
       values.updatedById = auth.user.id;
     }
-
-    const sourceGroupIds = sources.map((person) => person.personGroupId);
-    const sourceOf = new Map<string, string>();
-    const added = await this.familyRepository.mergeFamilyPeople(
-      membership.familyId,
-      targetId,
-      sourceGroupIds,
-      values,
-      (people, relations) => {
-        const plan = planMergedRelations(
-          this.toGraphPeople(people),
-          relations.map((relation) => this.toStored(relation)),
-          targetId,
-          sourceGroupIds,
-        );
-        if (plan.error) {
-          throw new BadRequestException(`These people cannot be merged: ${plan.error}`);
-        }
-        for (const relation of plan.added) {
-          sourceOf.set(`${relation.personId}|${relation.relatedPersonId}|${relation.type}`, relation.source);
-        }
-        return plan.added.map((relation) => ({
-          personGroupId: relation.personId,
-          relatedPersonGroupId: relation.relatedPersonId,
-          type: relation.type,
-          qualifier: relation.qualifier,
-          label: relation.label,
-          createdById: auth.user.id,
-        }));
-      },
-    );
-    await this.recordHistory(
-      membership,
-      auth,
-      FamilyHistoryAction.PersonMerge,
-      targetId,
-      { merged: sources.map(({ personGroupId, name }) => ({ personGroupId, name })) },
-      values,
-    );
-    return {
-      familyId: membership.familyId,
-      sourceIds: sourceGroupIds,
-      added: added.map((relation) => ({
-        id: relation.id,
-        source: sourceOf.get(`${relation.personGroupId}|${relation.relatedPersonGroupId}|${relation.type}`),
-      })),
-    };
+    return values;
   }
 
   /**
@@ -437,20 +413,59 @@ export class FamilyPeopleService extends BaseService {
 
   /**
   Called by the stock merge when it has finished the person copies, before it deletes empty person
-  groups. A source whose copies are all merged loses its family record (so its group can go, taking the
-  relations it had). A source that did not fully merge stays as it was, and the relations added for it
-  are taken back, so a failed merge leaves the tree as it was. Then the merged person is copied to every
-  member.
+  groups. This is where the family's records change, in one transaction: each source whose copies are all
+  merged is folded into the target (it fills the target's missing details, its relations move over, its
+  "this is me" link is freed) and loses its family record, so its group can go. A source that did not fully
+  merge stays exactly as it was, with its link, details and relations. The merge is recorded in the
+  history for the sources that were folded in. Then the merged person is copied to every member.
   */
   async afterStockMerge(auth: AuthDto, targetId: string, plan: FamilyMergePlan) {
-    const dropped = new Set(await this.familyRepository.dropMergedFamilyPeople(plan.familyId, plan.sourceIds));
-    const undo = plan.added.filter((relation) => relation.source && !dropped.has(relation.source));
-    await this.familyRepository.undoMergeRelations(
+    let merged: { personGroupId: string; name: string }[] = [];
+    let values: Updateable<FamilyPersonTable> = {};
+    const mergedIds = await this.familyRepository.completeFamilyMerge(
       plan.familyId,
-      undo.map((relation) => relation.id),
+      targetId,
+      plan.sourceIds,
+      (people, relations, ids) => {
+        const target = people.find((person) => person.personGroupId === targetId);
+        if (!target) {
+          return undefined;
+        }
+        const sources = people.filter((person) => ids.includes(person.personGroupId));
+        const planned = planMergedRelations(
+          this.toGraphPeople(people),
+          relations.map((relation) => this.toStored(relation)),
+          targetId,
+          ids,
+        );
+        if (planned.error) {
+          // the family changed since the check; keep the sources as they are rather than break the tree
+          this.logger.error(`Merge into ${targetId} left the family's records alone: ${planned.error}`);
+          return undefined;
+        }
+        merged = sources.map(({ personGroupId, name }) => ({ personGroupId, name }));
+        values = this.mergedValues(auth, target, sources);
+        return {
+          values,
+          relations: planned.added.map((relation) => ({
+            personGroupId: relation.personId,
+            relatedPersonGroupId: relation.relatedPersonId,
+            type: relation.type,
+            qualifier: relation.qualifier,
+            label: relation.label,
+            createdById: auth.user.id,
+          })),
+        };
+      },
     );
-    if (dropped.size < plan.sourceIds.length) {
-      this.logger.warn(`Merge into ${targetId} did not complete for ${plan.sourceIds.length - dropped.size} people`);
+    if (mergedIds.length < plan.sourceIds.length) {
+      this.logger.warn(`Merge into ${targetId} did not complete for ${plan.sourceIds.length - mergedIds.length} people`);
+    }
+    if (mergedIds.length > 0) {
+      const membership = await this.familyRepository.getMembership(auth.user.id);
+      if (membership) {
+        await this.recordHistory(membership, auth, FamilyHistoryAction.PersonMerge, targetId, { merged }, values);
+      }
     }
 
     await this.familyRepository.mirrorFamilyPeople(plan.familyId, targetId);
