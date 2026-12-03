@@ -3,7 +3,7 @@ import { sql, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { MemoryType } from 'src/enum.js';
+import { AssetVisibility, MemoryType } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 import type { SyncAck } from 'src/types.js';
 
@@ -658,6 +658,9 @@ class PartnerSync extends BaseSync {
   }
 }
 
+/** Partners (family members) never receive Locked or Hidden photos' rows: those are the owner's alone. */
+const PARTNER_VISIBILITIES = [AssetVisibility.Timeline, AssetVisibility.Archive];
+
 class PartnerAssetsSync extends BaseSync {
   @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
   getBackfill(options: SyncBackfillOptions, partnerId: string) {
@@ -666,6 +669,7 @@ class PartnerAssetsSync extends BaseSync {
       .select(sql.val(false).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', '=', partnerId)
+      .where('asset.visibility', 'in', PARTNER_VISIBILITIES)
       .stream();
   }
 
@@ -685,6 +689,7 @@ class PartnerAssetsSync extends BaseSync {
       .select(columns.syncPartnerAsset)
       .select(sql.val(false).as('isFavorite'))
       .select('asset.updateId')
+      .where('asset.visibility', 'in', PARTNER_VISIBILITIES)
       .where('ownerId', 'in', (eb) =>
         eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
       )
@@ -700,6 +705,7 @@ class PartnerAssetExifsSync extends BaseSync {
       .select('asset_exif.updateId')
       .innerJoin('asset', 'asset.id', 'asset_exif.assetId')
       .where('asset.ownerId', '=', partnerId)
+      .where('asset.visibility', 'in', PARTNER_VISIBILITIES)
       .stream();
   }
 
@@ -712,6 +718,7 @@ class PartnerAssetExifsSync extends BaseSync {
         eb
           .selectFrom('asset')
           .select('id')
+          .where('visibility', 'in', PARTNER_VISIBILITIES)
           .where('ownerId', 'in', (eb) =>
             eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
           ),

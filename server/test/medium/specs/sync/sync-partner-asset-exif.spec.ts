@@ -1,5 +1,5 @@
 import { Kysely } from 'kysely';
-import { SyncEntityType, SyncRequestType } from 'src/enum.js';
+import { AssetVisibility, SyncEntityType, SyncRequestType } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 import { SyncTestContext } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
@@ -19,6 +19,27 @@ beforeAll(async () => {
 });
 
 describe(SyncRequestType.PartnerAssetExifsV1, () => {
+  it('should not sync the exif of locked or hidden partner assets', async () => {
+    const { auth, ctx } = await setup();
+    const { user: user2 } = await ctx.newUser();
+    await ctx.newPartner({ sharedById: user2.id, sharedWithId: auth.user.id });
+    const { asset: shown } = await ctx.newAsset({ ownerId: user2.id });
+    await ctx.newExif({ assetId: shown.id, make: 'Canon' });
+    for (const visibility of [AssetVisibility.Locked, AssetVisibility.Hidden]) {
+      const { asset } = await ctx.newAsset({ ownerId: user2.id, visibility });
+      await ctx.newExif({ assetId: asset.id, make: 'Secret' });
+    }
+
+    const response = await ctx.syncStream(auth, [SyncRequestType.PartnerAssetExifsV1]);
+    expect(response).toEqual([
+      expect.objectContaining({
+        type: SyncEntityType.PartnerAssetExifV1,
+        data: expect.objectContaining({ assetId: shown.id }),
+      }),
+      expect.objectContaining({ type: SyncEntityType.SyncCompleteV1 }),
+    ]);
+  });
+
   it('should detect and sync the first partner asset exif', async () => {
     const { auth, ctx } = await setup();
     const { user: user2 } = await ctx.newUser();
