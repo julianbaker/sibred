@@ -1,5 +1,6 @@
 import { FamilyAppLoginService } from 'src/family/family-app-login.service.js';
 import { FamilyInviteService } from 'src/family/family-invite.service.js';
+import { FamilyAssetHistoryService } from 'src/family/family-asset-history.service.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { FamilyPetService } from 'src/family/pets/family-pet.service.js';
@@ -118,6 +119,7 @@ export const services = [
   // family fork
   FamilyService,
   FamilyInviteService,
+  FamilyAssetHistoryService,
   FamilyPeopleService,
   FamilyPetService,
   FamilyAppLoginService,

@@ -7547,6 +7547,114 @@
         ]
       }
     },
+    "/family/assets/{id}/history": {
+      "get": {
+        "description": "What family members changed on this photo (caption, date, place), newest first. Family admins and the photo’s owner only.",
+        "operationId": "getFamilyAssetHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FamilyAssetHistoryEntryDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a photo’s edit history",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ]
+      }
+    },
+    "/family/assets/{id}/history/revert": {
+      "post": {
+        "description": "Puts the value from before a recorded change back, and records that as a new change. Family admins and the photo’s owner only; refused with 409 when the photo has changed again since.",
+        "operationId": "revertFamilyAssetHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyAssetHistoryRevertDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Change an edit back",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ]
+      }
+    },
     "/family/assets/{id}/people": {
       "get": {
         "description": "Who is in the photo, their age when it was taken, and how they relate to you.",
@@ -24654,6 +24762,122 @@
         "required": [
           "code"
         ],
+        "type": "object"
+      },
+      "FamilyAssetHistoryEntryDto": {
+        "properties": {
+          "after": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FamilyAssetHistoryValuesDto"
+              }
+            ],
+            "description": "The values after the change"
+          },
+          "before": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FamilyAssetHistoryValuesDto"
+              }
+            ],
+            "description": "The values before the change (only the keys of this field)"
+          },
+          "createdAt": {
+            "example": "2024-01-01T00:00:00.000Z",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "field": {
+            "$ref": "#/components/schemas/FamilyAssetHistoryField"
+          },
+          "id": {
+            "description": "The recorded change; send it with `field` to change it back",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+            "type": "string"
+          },
+          "revertible": {
+            "description": "True while the photo still has the value this change set, so it can be changed back",
+            "type": "boolean"
+          },
+          "userId": {
+            "description": "Who made the change (null once their account is gone)",
+            "nullable": true,
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+            "type": "string"
+          },
+          "userName": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "after",
+          "before",
+          "createdAt",
+          "field",
+          "id",
+          "revertible",
+          "userId",
+          "userName"
+        ],
+        "type": "object"
+      },
+      "FamilyAssetHistoryField": {
+        "description": "What was changed: the caption, the date and time (with its time zone), or the place",
+        "enum": [
+          "description",
+          "date",
+          "place"
+        ],
+        "type": "string"
+      },
+      "FamilyAssetHistoryRevertDto": {
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/FamilyAssetHistoryField"
+          },
+          "id": {
+            "description": "The recorded change to change back",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "id"
+        ],
+        "type": "object"
+      },
+      "FamilyAssetHistoryValuesDto": {
+        "properties": {
+          "dateTimeOriginal": {
+            "description": "Date and time, ISO 8601 (UTC)",
+            "nullable": true,
+            "type": "string"
+          },
+          "description": {
+            "description": "Caption",
+            "nullable": true,
+            "type": "string"
+          },
+          "latitude": {
+            "nullable": true,
+            "type": "number"
+          },
+          "longitude": {
+            "nullable": true,
+            "type": "number"
+          },
+          "timeZone": {
+            "description": "Time zone of the date and time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "FamilyAssetPersonResponseDto": {

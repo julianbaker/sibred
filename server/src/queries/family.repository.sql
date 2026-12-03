@@ -498,12 +498,76 @@ from
   "family_history"
 where
   "familyId" = $1
+  and (
+    "entityType" != $2
+    or "entityId" is null
+    or exists (
+      select
+        1
+      from
+        "asset"
+        inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+      where
+        "asset"."id" = "family_history"."entityId"
+        and "family_member"."familyId" = $3
+        and "asset"."deletedAt" is null
+        and "asset"."visibility" in ('timeline', 'archive')
+    )
+  )
 order by
   "createdAt" desc
 limit
-  $2
+  $4
 offset
-  $3
+  $5
+
+-- FamilyRepository.getSharedAssetOwner
+select
+  "asset"."ownerId"
+from
+  "asset"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+where
+  "family_member"."familyId" = $1
+  and "asset"."id" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ('timeline', 'archive')
+
+-- FamilyRepository.getAssetHistory
+select
+  "family_history"."id",
+  "family_history"."userId",
+  "family_history"."action",
+  "family_history"."before",
+  "family_history"."after",
+  "family_history"."createdAt",
+  "user"."name" as "userName"
+from
+  "family_history"
+  left join "user" on "user"."id" = "family_history"."userId"
+where
+  "family_history"."familyId" = $1
+  and "family_history"."entityType" = $2
+  and "family_history"."entityId" = $3
+  and "family_history"."action" in ($4, $5)
+order by
+  "family_history"."createdAt" desc,
+  "family_history"."id" desc
+
+-- FamilyRepository.getAssetHistoryEntry
+select
+  "id",
+  "action",
+  "before",
+  "after"
+from
+  "family_history"
+where
+  "familyId" = $1
+  and "entityType" = $2
+  and "entityId" = $3
+  and "id" = $4
+  and "action" in ($5, $6)
 
 -- FamilyRepository.getInvites
 select

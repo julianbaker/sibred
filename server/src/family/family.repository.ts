@@ -773,16 +773,88 @@ export class FamilyRepository {
       .execute();
   }
 
+  /**
+  The family-wide feed. Entries about a photo the family no longer shares (trashed, Locked, hidden, or its
+  owner left) are left out: they carry its description, date and place.
+  */
   @GenerateSql({ params: [DummyValue.UUID, { take: 50, skip: 0 }] })
   getHistory(familyId: string, { take, skip }: { take: number; skip: number }) {
     return this.db
       .selectFrom('family_history')
       .selectAll()
       .where('familyId', '=', familyId)
+      .where((eb) =>
+        eb.or([
+          eb('entityType', '!=', 'asset'),
+          eb('entityId', 'is', null),
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
+              .select(sql`1`.as('one'))
+              .whereRef('asset.id', '=', 'family_history.entityId')
+              .where('family_member.familyId', '=', familyId)
+              .where('asset.deletedAt', 'is', null)
+              .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)]),
+          ),
+        ]),
+      )
       .orderBy('createdAt', 'desc')
       .limit(take)
       .offset(skip)
       .execute();
+  }
+
+  /** The owner of a photo the family shares (none when it isn't one: trashed, Locked, hidden, or owned outside the family). */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getSharedAssetOwner(familyId: string, assetId: string) {
+    return this.db
+      .selectFrom('asset')
+      .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
+      .select('asset.ownerId')
+      .where('family_member.familyId', '=', familyId)
+      .where('asset.id', '=', assetId)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
+      .executeTakeFirst();
+  }
+
+  /** The recorded edits (and reverts) of one photo, newest first, with the name of who made them. */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getAssetHistory(familyId: string, assetId: string) {
+    return this.db
+      .selectFrom('family_history')
+      .leftJoin('user', 'user.id', 'family_history.userId')
+      .select([
+        'family_history.id',
+        'family_history.userId',
+        'family_history.action',
+        'family_history.before',
+        'family_history.after',
+        'family_history.createdAt',
+        'user.name as userName',
+      ])
+      .where('family_history.familyId', '=', familyId)
+      .where('family_history.entityType', '=', 'asset')
+      .where('family_history.entityId', '=', assetId)
+      .where('family_history.action', 'in', [FamilyHistoryAction.AssetUpdate, FamilyHistoryAction.AssetRevert])
+      .orderBy('family_history.createdAt', 'desc')
+      .orderBy('family_history.id', 'desc')
+      .execute();
+  }
+
+  /** One recorded edit of a photo (to change back). */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.UUID] })
+  getAssetHistoryEntry(familyId: string, assetId: string, id: string) {
+    return this.db
+      .selectFrom('family_history')
+      .select(['id', 'action', 'before', 'after'])
+      .where('familyId', '=', familyId)
+      .where('entityType', '=', 'asset')
+      .where('entityId', '=', assetId)
+      .where('id', '=', id)
+      .where('action', 'in', [FamilyHistoryAction.AssetUpdate, FamilyHistoryAction.AssetRevert])
+      .executeTakeFirst();
   }
 
   // invites
