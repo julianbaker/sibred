@@ -35,6 +35,12 @@ export type AccessRequest = {
   identification and an admin's trashing opt in.
   */
   familyGrant?: boolean;
+  /**
+  Family fork: a Viewer may still restore their OWN photos from the trash (an admin can trash a Viewer's
+  photo, and the nightly job would otherwise delete it for good). Only `AssetDelete` is affected, and
+  only the owner check applies, so nothing else is newly allowed.
+  */
+  viewerMayRestoreOwn?: boolean;
 };
 
 export type AccessPersonRequest = {
@@ -89,7 +95,7 @@ export const requireAccess = async (access: AccessRepository, request: AccessReq
   if (areSetsEqual(new Set(request.ids), allowedIds)) {
     return;
   }
-  if (VIEWER_BLOCKED_PERMISSIONS.has(request.permission)) {
+  if (VIEWER_BLOCKED_PERMISSIONS.has(request.permission) && !request.viewerMayRestoreOwn) {
     await requireFamilyWriter(access, request.auth);
   }
   throw new BadRequestException(`Not found or no ${request.permission} access`);
@@ -145,7 +151,7 @@ export const checkPersonAccess = async (
 
 export const checkAccess = async (
   access: AccessRepository,
-  { ids, auth, permission, familyGrant }: AccessRequest,
+  { ids, auth, permission, familyGrant, viewerMayRestoreOwn }: AccessRequest,
 ): Promise<Set<string>> => {
   const idSet = Array.isArray(ids) ? new Set(ids) : ids;
   if (idSet.size === 0) {
@@ -153,7 +159,13 @@ export const checkAccess = async (
   }
 
   // family fork: a Viewer's writes are refused before any stock owner grant
-  if (!auth.sharedLink && VIEWER_BLOCKED_PERMISSIONS.has(permission) && (await access.family.isViewer(auth.user.id))) {
+  const ownRestore = viewerMayRestoreOwn && permission === Permission.AssetDelete;
+  if (
+    !ownRestore &&
+    !auth.sharedLink &&
+    VIEWER_BLOCKED_PERMISSIONS.has(permission) &&
+    (await access.family.isViewer(auth.user.id))
+  ) {
     return new Set<string>();
   }
 
