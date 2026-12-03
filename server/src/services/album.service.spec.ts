@@ -221,6 +221,7 @@ describe(AlbumService.name, () => {
       mocks.user.get.mockResolvedValue(UserFactory.create({ id: viewerId }));
       mocks.user.getMetadata.mockResolvedValue([]);
       mocks.family.getViewersInOwnerFamily.mockResolvedValue(new Set([viewerId]));
+      mocks.family.getUsersOutsideFamilyOf.mockResolvedValue([]);
 
       await sut.create(AuthFactory.create(owner), {
         albumName: 'test',
@@ -237,6 +238,22 @@ describe(AlbumService.name, () => {
         ],
         owner.id,
       );
+    });
+
+    it('should refuse creating an album shared with an account outside the family', async () => {
+      const outsiderId = newUuid();
+      const album = AlbumFactory.from({ albumName: 'test' }).build();
+      const { user: owner } = album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)!;
+      mocks.user.get.mockResolvedValue(UserFactory.create({ id: outsiderId }));
+      mocks.family.getUsersOutsideFamilyOf.mockResolvedValue([outsiderId]);
+
+      await expect(
+        sut.create(AuthFactory.create(owner), {
+          albumName: 'test',
+          albumUsers: [{ userId: outsiderId, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow('only be shared with family members');
+      expect(mocks.album.create).not.toHaveBeenCalled();
     });
 
     it('should keep a viewer a viewer when an owner promotes them', async () => {

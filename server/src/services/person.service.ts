@@ -216,11 +216,14 @@ export class PersonService extends BaseService {
       ids: [{ personGroupId, ownerId: auth.user.id }],
     });
     const personGroup = await this.personRepository.getForThumbnail({ ownerId: auth.user.id, personGroupId });
+    const familyPeople = BaseService.create(FamilyPeopleService, this);
+    // family fork: an own crop cut from a photo the requester can no longer open is not served
+    const ownPath = personGroup?.thumbnailPath && (await familyPeople.canServeOwnThumbnail(auth, personGroupId));
     const thumbnailPath =
-      personGroup?.thumbnailPath ||
+      (ownPath ? personGroup?.thumbnailPath : undefined) ||
       personGroup?.sharedThumbnailPath ||
       // family fork: another member's copy of the same person
-      (await BaseService.create(FamilyPeopleService, this).getThumbnailFallback(auth, personGroupId));
+      (await familyPeople.getThumbnailFallback(auth, personGroupId));
     if (!thumbnailPath) {
       throw new NotFoundException();
     }

@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/com
 import { Selectable, Updateable } from 'kysely';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { ImmichWorker, JobName } from 'src/enum.js';
+import { ImmichWorker, JobName, Permission } from 'src/enum.js';
 import { CONTRIBUTOR_ROLES, requireFamilyRole } from 'src/family/family-membership.js';
 import {
   FamilyAssetPersonResponseDto,
@@ -406,6 +406,24 @@ export class FamilyPeopleService extends BaseService {
   */
   async getPeopleToKeep(personGroupIds: string[]): Promise<Set<string>> {
     return this.familyRepository.getFamilyPersonGroupIds(personGroupIds);
+  }
+
+  /**
+  Called by the stock thumbnail endpoint before it serves the requester's own stored crop. A crop cut
+  from a photo the requester neither owns nor can still open (they left the family, or the photo's
+  owner did) is not served, whatever the record still says. Crops from their own photos, or from photos
+  they can still open, are kept.
+  */
+  async canServeOwnThumbnail(auth: AuthDto, personGroupId: string): Promise<boolean> {
+    if (!isFamilyEnabled()) {
+      return true;
+    }
+    const source = await this.familyRepository.getCoverSource(auth.user.id, personGroupId);
+    if (!source || source.ownerId === auth.user.id) {
+      return true;
+    }
+    const allowed = await this.checkAccess({ auth, permission: Permission.AssetRead, ids: [source.assetId] });
+    return allowed.has(source.assetId);
   }
 
   /** Called by the stock thumbnail endpoint when the viewer's own copy has no face crop. */

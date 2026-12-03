@@ -99,7 +99,7 @@ describe(FamilyService.name, () => {
 
     it('moves a removed member to a cluster group of their own', async () => {
       const userId = newUuid();
-      mocks.family.removeMemberChecked.mockResolvedValue({ result: 'removed', role: FamilyRole.Member });
+      mocks.family.removeMemberChecked.mockResolvedValue({ result: 'removed', role: FamilyRole.Member, staleCrops: [] });
       mocks.clusterGroup.create.mockResolvedValue({ id: 'new-group' } as never);
       await sut.removeMember(adminAuth, userId);
       expect(mocks.person.reassignCluster).toHaveBeenCalledWith({ userId, newClusterId: 'new-group' });

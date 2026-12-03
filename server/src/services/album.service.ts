@@ -16,6 +16,7 @@ import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
 import { AlbumUserRole, Permission } from 'src/enum.js';
+import { requireFamilyAlbumUsers, requireFamilyOnlyAlbum } from 'src/family/family-membership.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -111,6 +112,13 @@ export class AlbumService extends BaseService {
       }
     }
 
+    // family fork: no account outside the family on a family member's album
+    await requireFamilyAlbumUsers(
+      this.familyRepository,
+      auth.user.id,
+      albumUsers.map(({ userId }) => userId),
+    );
+
     const allowedAssetIdsSet = await this.checkAccess({
       auth,
       permission: Permission.AssetShare,
@@ -182,6 +190,7 @@ export class AlbumService extends BaseService {
   async addAssets(auth: AuthDto, id: string, dto: BulkIdsDto): Promise<BulkIdResponseDto[]> {
     const album = await this.findOrFail(id, auth.user.id);
     await this.requireAccess({ auth, permission: Permission.AlbumAssetCreate, ids: [id] });
+    await requireFamilyOnlyAlbum(this.familyRepository, auth.user.id, id);
 
     const results = await addAssets(
       auth,
@@ -223,6 +232,10 @@ export class AlbumService extends BaseService {
     if (allowedAlbumIds.size === 0) {
       results.error = BulkIdErrorReason.NO_PERMISSION;
       return results;
+    }
+
+    for (const albumId of allowedAlbumIds) {
+      await requireFamilyOnlyAlbum(this.familyRepository, auth.user.id, albumId);
     }
 
     const allowedAssetIds = await this.checkAccess({ auth, permission: Permission.AssetShare, ids: dto.assetIds });
@@ -298,6 +311,13 @@ export class AlbumService extends BaseService {
     await this.requireAccess({ auth, permission: Permission.AlbumShare, ids: [id] });
 
     const album = await this.findOrFail(id, auth.user.id);
+
+    // family fork: checked for everyone first, so a refused request adds nobody
+    await requireFamilyAlbumUsers(
+      this.familyRepository,
+      album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)?.user.id ?? auth.user.id,
+      albumUsers.map(({ userId }) => userId),
+    );
 
     for (const { userId, role } of albumUsers) {
       if (role === AlbumUserRole.Owner) {
