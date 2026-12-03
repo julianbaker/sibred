@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { ImmichWorker } from 'src/enum.js';
+import { ImmichWorker, JobName } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import {
   FamilyBrandingResponseDto,
   FamilyCreateDto,
@@ -153,14 +154,26 @@ export class FamilyService extends BaseService {
 
   async removeMember(auth: AuthDto, userId: string): Promise<void> {
     const membership = await this.requireFamilyAdmin(auth);
-    // one transaction under a lock on the family: sharing the family wrote is restored, the
-    // membership goes, and the last admin can never be removed
+    // one transaction under a lock on the family: sharing the family wrote is restored, what albums and
+    // face crops shared with the rest of the family would still reveal is cut, the membership goes, and
+    // the last admin can never be removed
     const removal = await this.familyRepository.removeMemberChecked(membership.familyId, userId, auth.user.id);
     if (removal.result === 'not-a-member') {
       throw new BadRequestException('Not a member of this family');
     }
     if (removal.result === 'last-admin') {
       throw new BadRequestException('The family needs at least one admin');
+    }
+
+    // crops of the cleared covers are no longer wanted; remaining members whose cover went get another
+    // (repeatable, and run again by the next cover repair)
+    try {
+      if (removal.staleCrops.length > 0) {
+        await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: removal.staleCrops } });
+      }
+      await BaseService.create(FamilyPeopleService, this).repairCovers(membership.familyId);
+    } catch (error) {
+      this.logger.error(`Family covers could not be repaired after a removal: ${error}`);
     }
 
     // like leaving a cluster group: the user's people move to a new group of their own. If this fails

@@ -89,3 +89,31 @@ export const requireFamilyAdminForClusterGroup = async (
     throw new ForbiddenException('Only a family admin can do this');
   }
 };
+
+/**
+In a family, an album is shared only with members of the family: an outside account would see the
+family's photos. Checked when an album owned by a family member is created or shared; albums of people
+outside a family keep the stock rule.
+*/
+export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId: string, userIds: string[]) => {
+  if (!isFamilyEnabled()) {
+    return;
+  }
+  const outsiders = await family.getUsersOutsideFamilyOf(ownerId, userIds);
+  if (outsiders.length > 0) {
+    throw new BadRequestException('Albums in a family can only be shared with family members');
+  }
+};
+
+/** A family member's photos go only into albums whose users are all in their family. */
+export const requireFamilyOnlyAlbum = async (family: FamilyRepository, userId: string, albumId: string) => {
+  if (!isFamilyEnabled()) {
+    return;
+  }
+  const membership = await family.getMembership(userId);
+  if (membership && (await family.albumHasUsersOutsideFamily(albumId, membership.familyId))) {
+    throw new BadRequestException(
+      "This album is shared with someone outside the family, so family photos can't go in it",
+    );
+  }
+};

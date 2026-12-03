@@ -246,14 +246,20 @@ export class FamilyRepository {
 
   /**
   Removes a member in one transaction, with the family row locked (the last admin cannot go, even with
-  two removals at once): restores the sharing the family wrote for them, deletes the membership and
-  records it. The caller then moves the user to a cluster group of their own.
+  two removals at once): restores the sharing the family wrote for them, cuts what the albums and face
+  crops they shared with the rest of the family would still reveal, deletes the membership and records it.
+  `staleCrops` are the cached face crops that were cleared (files for the caller to delete). The caller
+  then moves the user to a cluster group of their own.
   */
   async removeMemberChecked(
     familyId: string,
     userId: string,
     actorId: string,
-  ): Promise<{ result: 'removed'; role: FamilyRole } | { result: 'not-a-member' | 'last-admin' }> {
+  ): Promise<
+    | { result: 'removed'; role: FamilyRole; staleCrops: string[] }
+    | { result: 'not-a-member' }
+    | { result: 'last-admin' }
+  > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
       const members = await trx
@@ -271,6 +277,8 @@ export class FamilyRepository {
       const otherIds = members.map((item) => item.userId).filter((id) => id !== userId);
       await this.removePartnerMesh(userId, otherIds, trx);
       await this.removeAlbumUsers(userId, otherIds, trx);
+      await this.removeCrossOwnerAlbumAccess(userId, otherIds, trx);
+      const staleCrops = await this.clearCrossOwnerFaces(userId, otherIds, trx);
       await trx.deleteFrom('family_member').where('userId', '=', userId).execute();
       await trx
         .insertInto('family_history')
@@ -284,7 +292,7 @@ export class FamilyRepository {
           after: null,
         })
         .execute();
-      return { result: 'removed' as const, role: member.role as FamilyRole };
+      return { result: 'removed' as const, role: member.role as FamilyRole, staleCrops };
     });
   }
 
@@ -297,6 +305,14 @@ export class FamilyRepository {
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   async ensurePartnerMesh(familyId: string): Promise<void> {
+    // under the family lock, so a removal in flight cannot be followed by grants from the older member list
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      await this.writePartnerMesh(trx, familyId);
+    });
+  }
+
+  private async writePartnerMesh(db: Kysely<DB>, familyId: string): Promise<void> {
     await sql`
       with desired as (
         select a."userId" as "sharedById", b."userId" as "sharedWithId"
@@ -320,7 +336,7 @@ export class FamilyRepository {
       select "sharedById", "sharedWithId", true from desired
       on conflict ("sharedById", "sharedWithId") do update set "inTimeline" = true
       where "partner"."inTimeline" = false
-    `.execute(this.db);
+    `.execute(db);
   }
 
   /**
@@ -378,6 +394,18 @@ export class FamilyRepository {
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   async ensureAlbumUsers(familyId: string, options: { albumId?: string; refreshRoles?: boolean } = {}) {
+    // under the family lock, so a removal in flight cannot be followed by grants from the older member list
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      await this.writeAlbumUsers(trx, familyId, options);
+    });
+  }
+
+  private async writeAlbumUsers(
+    db: Kysely<DB>,
+    familyId: string,
+    options: { albumId?: string; refreshRoles?: boolean },
+  ) {
     const { albumId, refreshRoles } = options;
     await sql`
       with desired as (
@@ -410,7 +438,54 @@ export class FamilyRepository {
       on conflict ("albumId", "userId") do update set "role" = excluded."role"
         where "album_user"."role" != excluded."role" and "album_user"."role" != ${AlbumUserRole.Owner}
           and (${refreshRoles ? sql`true` : sql`false`} or excluded."role" = ${AlbumUserRole.Viewer})
-    `.execute(this.db);
+    `.execute(db);
+  }
+
+  /**
+  The users among `userIds` who are not in the family `ownerId` belongs to. Empty when the owner is in no
+  family (stock albums can be shared with any account).
+  */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async getUsersOutsideFamilyOf(ownerId: string, userIds: string[]): Promise<string[]> {
+    if (userIds.length === 0) {
+      return [];
+    }
+
+    const owner = await this.getMembership(ownerId);
+    if (!owner) {
+      return [];
+    }
+    const members = await this.db
+      .selectFrom('family_member')
+      .select('userId')
+      .where('familyId', '=', owner.familyId)
+      .where('userId', '=', anyUuid(userIds))
+      .execute();
+    const inside = new Set(members.map(({ userId }) => userId));
+    return userIds.filter((id) => !inside.has(id));
+  }
+
+  /** True when the album is shared with (or owned by) an account outside the family. */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async albumHasUsersOutsideFamily(albumId: string, familyId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('album_user')
+      .select('album_user.userId')
+      .where('album_user.albumId', '=', albumId)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('family_member')
+              .select(sql`1`.as('one'))
+              .whereRef('family_member.userId', '=', 'album_user.userId')
+              .where('family_member.familyId', '=', familyId),
+          ),
+        ),
+      )
+      .limit(1)
+      .executeTakeFirst();
+    return !!row;
   }
 
   /** The users among `userIds` who are Viewers in the same family as `ownerId` (their album roles are capped). */
@@ -465,6 +540,97 @@ export class FamilyRepository {
       using scope s
       where g."albumId" = s."albumId" and g."userId" = s."userId"
     `.execute(db);
+  }
+
+  /**
+  A leaving member and the rest of the family stop reaching each other's photos through albums. Photos
+  of the remaining members are taken out of albums the leaver owns, and the leaver's photos out of the
+  remaining members' albums. The leaver also goes from remaining members' albums that still hold a
+  remaining member's photo (sharing the owner added by hand, which the grant records leave alone).
+  Only album-to-photo links and the leaver's share rows go, never an album or a photo. Done at removal
+  rather than in the access check: every path that opens a photo through an album (download, view,
+  search, sync) is then right without a new predicate on each of them, and nothing else about the
+  albums changes. An album thumbnail that was one of the removed photos is replaced by stock's
+  `updateThumbnails` the next time the album is read.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async removeCrossOwnerAlbumAccess(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<void> {
+    if (otherIds.length === 0) {
+      return;
+    }
+
+    await sql`
+      delete from "album_asset" aa
+      using "album_user" owner_row, "asset" a
+      where owner_row."albumId" = aa."albumId" and owner_row."role" = ${AlbumUserRole.Owner} and a."id" = aa."assetId"
+        and ((owner_row."userId" = ${userId} and a."ownerId" = ${anyUuid(otherIds)})
+          or (owner_row."userId" = ${anyUuid(otherIds)} and a."ownerId" = ${userId}))
+    `.execute(db);
+
+    await sql`
+      delete from "album_user" au
+      using "album_user" owner_row
+      where owner_row."albumId" = au."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
+        and owner_row."userId" = ${anyUuid(otherIds)}
+        and au."userId" = ${userId} and au."role" != ${AlbumUserRole.Owner}
+        and exists (
+          select 1 from "album_asset" x join "asset" xa on xa."id" = x."assetId"
+          where x."albumId" = au."albumId" and xa."ownerId" = ${anyUuid(otherIds)}
+        )
+    `.execute(db);
+
+    // the grant records of the rows just deleted
+    await sql`
+      delete from "family_album_grant" g
+      where g."userId" = ${userId} and not exists (
+        select 1 from "album_user" au where au."albumId" = g."albumId" and au."userId" = g."userId"
+      )
+    `.execute(db);
+  }
+
+  /**
+  A face crop is cut from a photo, so a person copy whose cover face is on a photo of someone on the
+  other side of the removal (the leaver's copy on a remaining member's photo, or a remaining member's
+  copy on the leaver's photo) forgets the cover and its crop. Returns the crop files to delete. Covers on
+  photos the copy's owner owns are kept, and so are covers on third members' photos for the remaining
+  members (the family still shares those).
+  */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async clearCrossOwnerFaces(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<string[]> {
+    if (otherIds.length === 0) {
+      return [];
+    }
+
+    const { rows } = await sql<{ thumbnailPath: string }>`
+      with stale as (
+        select p."ownerId", p."personGroupId", p."thumbnailPath"
+        from "person" p
+        join "asset_face" f on f."id" = p."faceAssetId"
+        join "asset" a on a."id" = f."assetId"
+        where (p."ownerId" = ${userId} and a."ownerId" = ${anyUuid(otherIds)})
+          or (p."ownerId" = ${anyUuid(otherIds)} and a."ownerId" = ${userId})
+      ), cleared as (
+        update "person" set "faceAssetId" = null, "thumbnailPath" = ''
+        from stale
+        where "person"."ownerId" = stale."ownerId" and "person"."personGroupId" = stale."personGroupId"
+        returning 1
+      )
+      select "thumbnailPath" from stale where "thumbnailPath" != ''
+    `.execute(db);
+    return rows.map(({ thumbnailPath }) => thumbnailPath);
+  }
+
+  /** The owner of the photo a person copy's cover face is cut from (none when it has no cover face). */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getCoverSource(ownerId: string, personGroupId: string) {
+    return this.db
+      .selectFrom('person')
+      .innerJoin('asset_face', 'asset_face.id', 'person.faceAssetId')
+      .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+      .select(['asset.id as assetId', 'asset.ownerId'])
+      .where('person.ownerId', '=', ownerId)
+      .where('person.personGroupId', '=', personGroupId)
+      .executeTakeFirst();
   }
 
   /**

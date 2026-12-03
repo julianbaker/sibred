@@ -71,6 +71,14 @@ where
   )
 
 -- FamilyRepository.ensurePartnerMesh
+begin
+select
+  "id"
+from
+  "family"
+where
+  "id" = $1
+for update
 with
   desired as (
     select
@@ -123,6 +131,7 @@ set
   "inTimeline" = true
 where
   "partner"."inTimeline" = false
+rollback
 
 -- FamilyRepository.removePartnerMesh
 with
@@ -175,6 +184,14 @@ where
   and "b"."userId" = $2
 
 -- FamilyRepository.ensureAlbumUsers
+begin
+select
+  "id"
+from
+  "family"
+where
+  "id" = $1
+for update
 with
   desired as (
     select
@@ -233,6 +250,45 @@ select
 from
   desired
 on conflict ("albumId", "userId") do nothing
+rollback
+
+-- FamilyRepository.getUsersOutsideFamilyOf
+select
+  "family_member"."familyId",
+  "family"."clusterGroupId",
+  "family_member"."role"
+from
+  "family_member"
+  inner join "family" on "family"."id" = "family_member"."familyId"
+where
+  "family_member"."userId" = $1
+
+select
+  "userId"
+from
+  "family_member"
+where
+  "familyId" = $1
+  and "userId" = any ($2)
+
+-- FamilyRepository.albumHasUsersOutsideFamily
+select
+  "album_user"."userId"
+from
+  "album_user"
+where
+  "album_user"."albumId" = $1
+  and not exists (
+    select
+      1 as "one"
+    from
+      "family_member"
+    where
+      "family_member"."userId" = "album_user"."userId"
+      and "family_member"."familyId" = $2
+  )
+limit
+  $3
 
 -- FamilyRepository.removeAlbumUsers
 with
@@ -277,6 +333,108 @@ delete from "family_album_grant" g using scope s
 where
   g."albumId" = s."albumId"
   and g."userId" = s."userId"
+
+-- FamilyRepository.removeCrossOwnerAlbumAccess
+delete from "album_asset" aa using "album_user" owner_row,
+"asset" a
+where
+  owner_row."albumId" = aa."albumId"
+  and owner_row."role" = $1
+  and a."id" = aa."assetId"
+  and (
+    (
+      owner_row."userId" = $2
+      and a."ownerId" = any ($3::uuid[])
+    )
+    or (
+      owner_row."userId" = any ($4::uuid[])
+      and a."ownerId" = $5
+    )
+  )
+
+delete from "album_user" au using "album_user" owner_row
+where
+  owner_row."albumId" = au."albumId"
+  and owner_row."role" = $1
+  and owner_row."userId" = any ($2::uuid[])
+  and au."userId" = $3
+  and au."role" != $4
+  and exists (
+    select
+      1
+    from
+      "album_asset" x
+      join "asset" xa on xa."id" = x."assetId"
+    where
+      x."albumId" = au."albumId"
+      and xa."ownerId" = any ($5::uuid[])
+  )
+
+delete from "family_album_grant" g
+where
+  g."userId" = $1
+  and not exists (
+    select
+      1
+    from
+      "album_user" au
+    where
+      au."albumId" = g."albumId"
+      and au."userId" = g."userId"
+  )
+
+-- FamilyRepository.clearCrossOwnerFaces
+with
+  stale as (
+    select
+      p."ownerId",
+      p."personGroupId",
+      p."thumbnailPath"
+    from
+      "person" p
+      join "asset_face" f on f."id" = p."faceAssetId"
+      join "asset" a on a."id" = f."assetId"
+    where
+      (
+        p."ownerId" = $1
+        and a."ownerId" = any ($2::uuid[])
+      )
+      or (
+        p."ownerId" = any ($3::uuid[])
+        and a."ownerId" = $4
+      )
+  ),
+  cleared as (
+    update "person"
+    set
+      "faceAssetId" = null,
+      "thumbnailPath" = ''
+    from
+      stale
+    where
+      "person"."ownerId" = stale."ownerId"
+      and "person"."personGroupId" = stale."personGroupId"
+    returning
+      1
+  )
+select
+  "thumbnailPath"
+from
+  stale
+where
+  "thumbnailPath" != ''
+
+-- FamilyRepository.getCoverSource
+select
+  "asset"."id" as "assetId",
+  "asset"."ownerId"
+from
+  "person"
+  inner join "asset_face" on "asset_face"."id" = "person"."faceAssetId"
+  inner join "asset" on "asset"."id" = "asset_face"."assetId"
+where
+  "person"."ownerId" = $1
+  and "person"."personGroupId" = $2
 
 -- FamilyRepository.getFavoriteAssetIds
 select
