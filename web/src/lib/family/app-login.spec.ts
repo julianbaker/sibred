@@ -1,16 +1,14 @@
-import { isMobileDevice, sibredAppUrl } from '#lib/family/app-login.ts';
+import { isMobileDevice, sibredSignInUrl } from '#lib/family/app-login.ts';
 
-describe(sibredAppUrl.name, () => {
-  it('names the server and the code, encoded', () => {
-    expect(sibredAppUrl('https://photos.example.com', 'abc-_123')).toBe(
-      'sibred://app-login?server=https%3A%2F%2Fphotos.example.com&code=abc-_123',
+describe(sibredSignInUrl.name, () => {
+  it('names only the server, encoded', () => {
+    expect(sibredSignInUrl('https://photos.example.com')).toBe(
+      'sibred://sign-in?server=https%3A%2F%2Fphotos.example.com',
     );
   });
 
   it('keeps a port in the server address', () => {
-    expect(sibredAppUrl('http://192.168.1.2:2283', 'code')).toBe(
-      'sibred://app-login?server=http%3A%2F%2F192.168.1.2%3A2283&code=code',
-    );
+    expect(sibredSignInUrl('http://192.168.1.2:2283')).toBe('sibred://sign-in?server=http%3A%2F%2F192.168.1.2%3A2283');
   });
 });
 

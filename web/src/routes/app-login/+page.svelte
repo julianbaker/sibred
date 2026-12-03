@@ -1,9 +1,10 @@
 <script lang="ts">
-  // family fork: a one-time sign-in link opened in a browser. Offers the app again through its own
-  // sibred:// link, which names this server, and where to get the app.
+  // family fork: where a sign-in link sent before the app took only the server address lands. Those links carried
+  // a one-time code that no longer does anything; this page offers the app through the sibred:// link that names
+  // this server, and where to get the app.
   import AuthPageLayout from '#lib/components/layouts/AuthPageLayout.svelte';
-  import { APP_LOGIN_MINUTES, isMobileDevice, sibredAppUrl } from '#lib/family/app-login.ts';
-  import { Alert, Button, Link, Stack, Text } from '@immich/ui';
+  import { isMobileDevice, sibredSignInUrl } from '#lib/family/app-login.ts';
+  import { Button, Link, Stack, Text } from '@immich/ui';
   import { onMount } from 'svelte';
   import type { PageData } from './$types';
 
@@ -11,40 +12,29 @@
   let { data }: Props = $props();
 
   let mobile = $state(true);
+  let appUrl = $state('');
   onMount(() => {
     mobile = isMobileDevice(navigator.userAgent, navigator.maxTouchPoints);
+    appUrl = sibredSignInUrl(location.origin);
   });
-
-  const appUrl = $derived(data.code ? sibredAppUrl(location.origin, data.code) : '');
 </script>
 
 <AuthPageLayout title={data.meta.title}>
   <Stack gap={4}>
-    {#if !data.code}
-      <Alert color="danger" title="This sign-in link is missing its code. Check that you copied the whole link." />
-    {:else}
-      <Text>This link signs the sibred app in to this photo library, so you don't have to type the server address.</Text
-      >
+    <Text>Open the sibred app on your iPhone. It opens ready to sign in to this photo library.</Text>
 
-      {#if mobile}
-        <Button href={appUrl} shape="round" size="large" fullWidth>Open in sibred</Button>
-        {#if data.storeUrl}
-          <Text size="small">
-            Don't have the app yet? <Link href={data.storeUrl}>Get the app</Link>, then come back and tap Open in
-            sibred.
-          </Text>
-        {/if}
-      {:else}
-        <Text>Open this link on your iPhone, or scan the QR code shown on the website with your iPhone camera.</Text>
-        {#if data.storeUrl}
-          <Text size="small"><Link href={data.storeUrl}>Get the app</Link></Text>
-        {/if}
+    {#if mobile}
+      <Button href={appUrl} shape="round" size="large" fullWidth>Open in sibred</Button>
+      {#if data.storeUrl}
+        <Text size="small">
+          Don't have the app yet? <Link href={data.storeUrl}>Get the app</Link>, then come back and tap Open in sibred.
+        </Text>
       {/if}
-
-      <Text size="small" color="muted">
-        The link works once and expires {APP_LOGIN_MINUTES} minutes after it was made. If it doesn't work, make a new one
-        on the website.
-      </Text>
+    {:else}
+      <Text>Open this page on your iPhone, or scan the QR code shown on the website with your iPhone camera.</Text>
+      {#if data.storeUrl}
+        <Text size="small"><Link href={data.storeUrl}>Get the app</Link></Text>
+      {/if}
     {/if}
   </Stack>
 </AuthPageLayout>
