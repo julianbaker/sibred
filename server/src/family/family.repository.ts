@@ -5,6 +5,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserRole, AssetFileType, AssetVisibility, SourceType } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
+import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
 import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
 import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
@@ -28,6 +29,32 @@ export type FamilyReport = {
   faces: number;
   facesWithPerson: number;
 };
+
+/** Where the feed resumes: the last item's time (microsecond-precision UTC text, from the database) and id. */
+export type FeedCursor = { at: string; id: string };
+
+export type FeedPhotoGroupRow = {
+  id: string;
+  userId: string;
+  userName: string;
+  assetIds: string[];
+  count: number;
+  startedAt: Date;
+  createdAt: Date;
+  cursorAt: string;
+};
+
+export type FeedCommentRow = {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  assetId: string;
+  text: string;
+  createdAt: Date;
+  cursorAt: string;
+};
+
+const FEED_TIMESTAMP = sql.raw(`'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`);
 
 @Injectable()
 export class FamilyRepository {
@@ -1534,6 +1561,103 @@ export class FamilyRepository {
       .where('family_person.familyId', '=', familyId)
       .orderBy('asset_face.boundingBoxX1', 'asc')
       .execute();
+  }
+
+  // feed
+
+  /**
+  Uploads of the family's shared photos (FAMILY_VISIBILITIES) as groups, newest first: for the local
+  day of `now` in `timeZone`, one group per uploader per upload session (a gap over 30 minutes starts
+  a new one); for earlier days, one group per uploader per local day. A group's time is its latest
+  upload. Groups are built over all matching photos, then cut at the cursor, so paging never splits one.
+  */
+  @GenerateSql({
+    params: [DummyValue.UUID, { timeZone: 'UTC', now: DummyValue.DATE, limit: 21, before: undefined }],
+  })
+  async getFeedPhotoGroups(
+    familyId: string,
+    options: { timeZone: string; now: Date; limit: number; before?: FeedCursor },
+  ): Promise<FeedPhotoGroupRow[]> {
+    const { timeZone, now, limit, before } = options;
+    const after = before
+      ? sql`where ("createdAt", "id" collate "C") < (${before.at}::timestamptz, ${before.id}::text collate "C")`
+      : sql``;
+    const { rows } = await sql<FeedPhotoGroupRow>`
+      with "visible" as (
+        select
+          a."id", a."ownerId", a."createdAt",
+          (a."createdAt" at time zone ${timeZone})::date as "day",
+          (a."createdAt" at time zone ${timeZone})::date >= (${now}::timestamptz at time zone ${timeZone})::date as "today"
+        from "asset" a
+        inner join "family_member" m on m."userId" = a."ownerId" and m."familyId" = ${familyId}
+        where a."deletedAt" is null and a."visibility" in (${sql.join(FAMILY_VISIBILITIES)})
+      ),
+      "marked" as (
+        select v.*,
+          case when "today" and "createdAt" - lag("createdAt") over w <= interval '30 minutes' then 0 else 1 end as "breaks"
+        from "visible" v
+        window w as (partition by "ownerId", "today" order by "createdAt", "id")
+      ),
+      "grouped" as (
+        select "ownerId", min("createdAt") as "startedAt", max("createdAt") as "createdAt", count(*)::int as "count",
+          (array_agg("id" order by "createdAt" desc, "id" desc))[1:${FEED_ITEM_ASSET_CAP}] as "assetIds"
+        from (
+          select mk.*,
+            case when "today" then 's' || (sum("breaks") over (partition by "ownerId", "today" order by "createdAt", "id"))::text
+            else "day"::text end as "groupKey"
+          from "marked" mk
+        ) keyed
+        group by "ownerId", "groupKey"
+      ),
+      "items" as (
+        select
+          g."ownerId"::text || '_' || (floor(extract(epoch from g."startedAt") * 1000))::bigint::text as "id",
+          g."ownerId" as "userId", u."name" as "userName", g."assetIds", g."count", g."startedAt", g."createdAt",
+          to_char(g."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP}) as "cursorAt"
+        from "grouped" g
+        inner join "user" u on u."id" = g."ownerId"
+      )
+      select * from "items" ${after}
+      order by "createdAt" desc, "id" collate "C" desc
+      limit ${limit}
+    `.execute(this.db);
+    return rows;
+  }
+
+  /** Comments on the family's shared photos (FAMILY_VISIBILITIES), newest first, from `before` on. */
+  @GenerateSql({ params: [DummyValue.UUID, { limit: 21, before: undefined }] })
+  async getFeedComments(familyId: string, options: { limit: number; before?: FeedCursor }): Promise<FeedCommentRow[]> {
+    const { limit, before } = options;
+    let query = this.db
+      .selectFrom('family_comment')
+      .innerJoin('asset', 'asset.id', 'family_comment.assetId')
+      .innerJoin('family_member', (join) =>
+        join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
+      )
+      .leftJoin('user', 'user.id', 'family_comment.userId')
+      .select([
+        'family_comment.id',
+        'family_comment.userId',
+        'family_comment.assetId',
+        'family_comment.text',
+        'family_comment.createdAt',
+        'user.name as userName',
+        sql<string>`to_char("family_comment"."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP})`.as('cursorAt'),
+      ])
+      .where('family_comment.familyId', '=', familyId)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', FAMILY_VISIBILITIES);
+    if (before) {
+      query = query.where(
+        sql<boolean>`("family_comment"."createdAt", "family_comment"."id"::text collate "C") < (${before.at}::timestamptz, ${before.id}::text collate "C")`,
+      );
+    }
+    const rows = await query
+      .orderBy('family_comment.createdAt', 'desc')
+      .orderBy(sql`"family_comment"."id"::text collate "C"`, 'desc')
+      .limit(limit)
+      .execute();
+    return rows as unknown as FeedCommentRow[];
   }
 
   // comments

@@ -1,0 +1,26 @@
+import { Controller, Get, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Endpoint, HistoryBuilder } from 'src/decorators.js';
+import type { AuthDto } from 'src/dtos/auth.dto.js';
+import { ApiTag } from 'src/enum.js';
+import { FamilyFeedQueryDto, FamilyFeedResponseDto } from 'src/family/family-feed.dto.js';
+import { FamilyFeedService } from 'src/family/family-feed.service.js';
+import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
+
+@ApiTags(ApiTag.Family)
+@Controller('family/feed')
+export class FamilyFeedController {
+  constructor(private service: FamilyFeedService) {}
+
+  @Get()
+  @Authenticated()
+  @Endpoint({
+    summary: 'Get the family feed',
+    description:
+      'Everyone’s recent activity, yours included, newest first: uploads grouped by person (today by upload session, earlier days by day) and comments on photos you can see. Every member, viewers too.',
+    history: new HistoryBuilder().added('v3.4.2'),
+  })
+  getFamilyFeed(@Auth() auth: AuthDto, @Query() dto: FamilyFeedQueryDto): Promise<FamilyFeedResponseDto> {
+    return this.service.getFeed(auth, dto);
+  }
+}

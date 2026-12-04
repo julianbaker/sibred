@@ -906,6 +906,130 @@ where
 order by
   "asset_face"."boundingBoxX1" asc
 
+-- FamilyRepository.getFeedPhotoGroups
+with
+  "visible" as (
+    select
+      a."id",
+      a."ownerId",
+      a."createdAt",
+      (a."createdAt" at time zone $1)::date as "day",
+      (a."createdAt" at time zone $2)::date >= ($3::timestamptz at time zone $4)::date as "today"
+    from
+      "asset" a
+      inner join "family_member" m on m."userId" = a."ownerId"
+      and m."familyId" = $5
+    where
+      a."deletedAt" is null
+      and a."visibility" in ($6, $7)
+  ),
+  "marked" as (
+    select
+      v.*,
+      case
+        when "today"
+        and "createdAt" - lag("createdAt") over w <= interval '30 minutes' then 0
+        else 1
+      end as "breaks"
+    from
+      "visible" v
+    window
+      w as (
+        partition by
+          "ownerId",
+          "today"
+        order by
+          "createdAt",
+          "id"
+      )
+  ),
+  "grouped" as (
+    select
+      "ownerId",
+      min("createdAt") as "startedAt",
+      max("createdAt") as "createdAt",
+      count(*)::int as "count",
+      (
+        array_agg(
+          "id"
+          order by
+            "createdAt" desc,
+            "id" desc
+        )
+      )[1:$8] as "assetIds"
+    from
+      (
+        select
+          mk.*,
+          case
+            when "today" then 's' || (
+              sum("breaks") over (
+                partition by
+                  "ownerId",
+                  "today"
+                order by
+                  "createdAt",
+                  "id"
+              )
+            )::text
+            else "day"::text
+          end as "groupKey"
+        from
+          "marked" mk
+      ) keyed
+    group by
+      "ownerId",
+      "groupKey"
+  ),
+  "items" as (
+    select
+      g."ownerId"::text || '_' || (floor(extract(epoch from g."startedAt") * 1000))::bigint::text as "id",
+      g."ownerId" as "userId",
+      u."name" as "userName",
+      g."assetIds",
+      g."count",
+      g."startedAt",
+      g."createdAt",
+      to_char(g."createdAt" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"
+    from
+      "grouped" g
+      inner join "user" u on u."id" = g."ownerId"
+  )
+select
+  *
+from
+  "items"
+order by
+  "createdAt" desc,
+  "id" collate "C" desc
+limit
+  $9
+
+-- FamilyRepository.getFeedComments
+select
+  "family_comment"."id",
+  "family_comment"."userId",
+  "family_comment"."assetId",
+  "family_comment"."text",
+  "family_comment"."createdAt",
+  "user"."name" as "userName",
+  to_char("family_comment"."createdAt" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"
+from
+  "family_comment"
+  inner join "asset" on "asset"."id" = "family_comment"."assetId"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+  and "family_member"."familyId" = $1
+  left join "user" on "user"."id" = "family_comment"."userId"
+where
+  "family_comment"."familyId" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
+order by
+  "family_comment"."createdAt" desc,
+  "family_comment"."id"::text collate "C" desc
+limit
+  $5
+
 -- FamilyRepository.getComments
 select
   "family_comment".*,
