@@ -1624,6 +1624,32 @@ export class FamilyRepository {
     return rows;
   }
 
+  /**
+  Every photo of one photos item in the feed (getFeedPhotoGroups names at most FEED_ITEM_ASSET_CAP): the uploader's
+  shared photos uploaded from the item's first upload to its last, newest first. An uploader's groups never overlap in
+  time, so the range holds exactly the group's photos. The item's times reach the app at millisecond precision, so the
+  uploads' times are compared at that precision.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, { userId: DummyValue.UUID, from: DummyValue.DATE, to: DummyValue.DATE }] })
+  async getFeedGroupPhotos(familyId: string, options: { userId: string; from: Date; to: Date }): Promise<string[]> {
+    const { userId, from, to } = options;
+    const rows = await this.db
+      .selectFrom('asset')
+      .innerJoin('family_member', (join) =>
+        join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
+      )
+      .select('asset.id')
+      .where('asset.ownerId', '=', userId)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
+      .where(sql`date_trunc('milliseconds', "asset"."createdAt")`, '>=', from)
+      .where(sql`date_trunc('milliseconds', "asset"."createdAt")`, '<=', to)
+      .orderBy('asset.createdAt', 'desc')
+      .orderBy('asset.id', 'desc')
+      .execute();
+    return rows.map((row) => row.id);
+  }
+
   /** Comments on the family's shared photos (FAMILY_VISIBILITIES), newest first, from `before` on. */
   @GenerateSql({ params: [DummyValue.UUID, { limit: 21, before: undefined }] })
   async getFeedComments(familyId: string, options: { limit: number; before?: FeedCursor }): Promise<FeedCommentRow[]> {

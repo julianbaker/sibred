@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import request from 'supertest';
 import { AssetVisibility } from 'src/enum.js';
 import { FamilyFeedController } from 'src/family/family-feed.controller.js';
@@ -393,6 +393,134 @@ describe('GET /family/feed', () => {
     it('requires authentication', async () => {
       http.authenticate.mockRejectedValue(new UnauthorizedException());
       const { status } = await request(http.getHttpServer()).get('/family/feed');
+      expect(status).toBe(401);
+    });
+  });
+});
+
+const getPhotos = (user: { id: string }, query: Record<string, string>) => {
+  http.authenticate.mockResolvedValue(factory.auth({ user: user as any }));
+  return request(http.getHttpServer()).get('/family/feed/photos').query(query);
+};
+
+// a photos item's own fields, as the app has them from the feed
+const rangeOf = (item: any) => ({ userId: item.userId, from: item.startedAt, to: item.createdAt });
+
+describe('GET /family/feed/photos', () => {
+  it('returns every photo of an item bigger than the feed names, newest first', async () => {
+    const f = await newFamily();
+    const ids: string[] = [];
+    for (let i = 0; i < 55; i++) {
+      ids.push(await upload(f.ann.id, new Date(Date.parse('2026-12-02T10:00:00Z') + i * 1000).toISOString()));
+    }
+    const [item] = await itemsOf(f.bob);
+    const { status, body } = await getPhotos(f.bob, rangeOf(item));
+    expect(status).toBe(200);
+    expect(body.assetIds).toEqual(ids.toReversed());
+  });
+
+  it('keeps to the item: not the uploader’s other groups, nor anyone else’s photos in its time', async () => {
+    const f = await newFamily();
+    await upload(f.ann.id, '2026-12-01T10:00:00Z'); // the day before
+    const first = await upload(f.ann.id, '2026-12-02T09:00:00Z');
+    await upload(f.bob.id, '2026-12-02T09:30:00Z'); // someone else, in between
+    const last = await upload(f.ann.id, '2026-12-02T18:00:00Z');
+    const items = await itemsOf(f.bob);
+    const item = items.find((entry: any) => entry.userId === f.ann.id && entry.count === 2);
+    const { body } = await getPhotos(f.bob, rangeOf(item));
+    expect(body.assetIds).toEqual([last, first]);
+  });
+
+  it('finds the first and last photo when their times carry microseconds', async () => {
+    const f = await newFamily();
+    const first = await upload(f.ann.id, '2026-12-02T09:00:00Z');
+    const last = await upload(f.ann.id, '2026-12-02T10:00:00Z');
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ createdAt: sql`'2026-12-02T09:00:00.123456Z'::timestamptz` as any })
+      .where('id', '=', first)
+      .execute();
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ createdAt: sql`'2026-12-02T10:00:00.987654Z'::timestamptz` as any })
+      .where('id', '=', last)
+      .execute();
+    const [item] = await itemsOf(f.bob);
+    const { body } = await getPhotos(f.bob, rangeOf(item));
+    expect(body.assetIds).toEqual([last, first]);
+  });
+
+  it('leaves out trashed, locked and hidden photos, as the feed does', async () => {
+    const f = await newFamily();
+    const shown = await upload(f.ann.id, '2026-12-01T10:00:00Z');
+    await upload(f.ann.id, '2026-12-01T11:00:00Z', { deletedAt: at('2026-12-02T00:00:00Z') });
+    await upload(f.ann.id, '2026-12-01T12:00:00Z', { visibility: AssetVisibility.Locked });
+    await upload(f.ann.id, '2026-12-01T13:00:00Z', { visibility: AssetVisibility.Hidden });
+    const archived = await upload(f.ann.id, '2026-12-01T14:00:00Z', { visibility: AssetVisibility.Archive });
+    const { body } = await getPhotos(f.bob, {
+      userId: f.ann.id,
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-01T23:59:59.999Z',
+    });
+    expect(body.assetIds).toEqual([archived, shown]);
+  });
+
+  it('never shows another family’s or a former member’s photos', async () => {
+    const f = await newFamily();
+    const outsider = await setup.ctx.newUser();
+    await upload(outsider.user.id, '2026-12-01T10:00:00Z');
+    await upload(f.former.id, '2026-12-01T10:00:00Z');
+    await defaultDatabase.deleteFrom('family_member').where('userId', '=', f.former.id).execute();
+    const range = { from: '2026-12-01T00:00:00.000Z', to: '2026-12-01T23:59:59.999Z' };
+    for (const userId of [outsider.user.id, f.former.id]) {
+      const { status, body } = await getPhotos(f.bob, { userId, ...range });
+      expect(status).toBe(200);
+      expect(body.assetIds).toEqual([]);
+    }
+    const { status } = await getPhotos(outsider.user, { userId: f.ann.id, ...range });
+    expect(status).toBe(400);
+  });
+
+  it('lets a viewer read it', async () => {
+    const f = await newFamily();
+    const id = await upload(f.ann.id, '2026-12-01T10:00:00Z');
+    const { status, body } = await getPhotos(f.viewer, {
+      userId: f.ann.id,
+      from: '2026-12-01T00:00:00.000Z',
+      to: '2026-12-01T23:59:59.999Z',
+    });
+    expect(status).toBe(200);
+    expect(body.assetIds).toEqual([id]);
+  });
+
+  describe('request validation', () => {
+    it.each([
+      ['no userId', { from: '2026-12-01T00:00:00.000Z', to: '2026-12-01T01:00:00.000Z' }],
+      [
+        'a userId that is not a uuid',
+        { userId: 'ann', from: '2026-12-01T00:00:00.000Z', to: '2026-12-01T01:00:00.000Z' },
+      ],
+      [
+        'a from that is not a date',
+        { userId: '01890a5d-ac96-774b-bcce-f5c3bd6f3a2b', from: 'yesterday', to: '2026-12-01T01:00:00.000Z' },
+      ],
+      [
+        'from after to',
+        {
+          userId: '01890a5d-ac96-774b-bcce-f5c3bd6f3a2b',
+          from: '2026-12-01T02:00:00.000Z',
+          to: '2026-12-01T01:00:00.000Z',
+        },
+      ],
+    ])('rejects %s', async (_, query) => {
+      const f = await newFamily();
+      const { status } = await getPhotos(f.ann, query as Record<string, string>);
+      expect(status).toBe(400);
+    });
+
+    it('requires authentication', async () => {
+      http.authenticate.mockRejectedValue(new UnauthorizedException());
+      const { status } = await request(http.getHttpServer()).get('/family/feed/photos');
       expect(status).toBe(401);
     });
   });

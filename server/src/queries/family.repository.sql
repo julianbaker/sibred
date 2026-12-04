@@ -1005,6 +1005,23 @@ order by
 limit
   $9
 
+-- FamilyRepository.getFeedGroupPhotos
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+  and "family_member"."familyId" = $1
+where
+  "asset"."ownerId" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ('timeline', 'archive')
+  and date_trunc('milliseconds', "asset"."createdAt") >= $3
+  and date_trunc('milliseconds', "asset"."createdAt") <= $4
+order by
+  "asset"."createdAt" desc,
+  "asset"."id" desc
+
 -- FamilyRepository.getFeedComments
 select
   "family_comment"."id",

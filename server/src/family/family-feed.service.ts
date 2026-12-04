@@ -1,6 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { FamilyFeedItemDto, FamilyFeedQueryDto, FamilyFeedResponseDto } from 'src/family/family-feed.dto.js';
+import {
+  FamilyFeedItemDto,
+  FamilyFeedPhotosQueryDto,
+  FamilyFeedPhotosResponseDto,
+  FamilyFeedQueryDto,
+  FamilyFeedResponseDto,
+} from 'src/family/family-feed.dto.js';
 import { requireFamilyRole } from 'src/family/family-membership.js';
 import { FeedCommentRow, FeedCursor, FeedPhotoGroupRow } from 'src/family/family.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -50,6 +56,15 @@ export class FamilyFeedService extends BaseService {
       items: page.map(({ item }) => item),
       nextCursor: rows.length > dto.size ? encodeCursor(page.at(-1)!.cursor) : null,
     };
+  }
+
+  /** Every photo of a photos item, for one bigger than the item names (FEED_ITEM_ASSET_CAP). */
+  async getFeedPhotos(auth: AuthDto, dto: FamilyFeedPhotosQueryDto): Promise<FamilyFeedPhotosResponseDto> {
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth);
+    if (dto.from > dto.to) {
+      throw new BadRequestException('from must not be after to');
+    }
+    return { assetIds: await this.familyRepository.getFeedGroupPhotos(familyId, dto) };
   }
 }
 

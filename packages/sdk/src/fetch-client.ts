@@ -1897,6 +1897,10 @@ export type FamilyFeedResponseDto = {
     /** Pass as `before` for the next page; null at the end */
     nextCursor: string | null;
 };
+export type FamilyFeedPhotosResponseDto = {
+    /** Every photo of the item, newest first */
+    assetIds: string[];
+};
 export type FamilyHistoryResponseDto = {
     action: string;
     after: {
@@ -6113,6 +6117,25 @@ export function getFamilyFeed({ before, size, timeZone }: {
         before,
         size,
         timeZone
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Get every photo of a feed item
+ */
+export function getFamilyFeedPhotos({ $from, to, userId }: {
+    $from: string;
+    to: string;
+    userId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyFeedPhotosResponseDto;
+    }>(`/family/feed/photos${QS.query(QS.explode({
+        "from": $from,
+        to,
+        userId
     }))}`, {
         ...opts
     }));

@@ -61,6 +61,22 @@ const FamilyFeedResponseSchema = z
   })
   .meta({ id: 'FamilyFeedResponseDto' });
 
+const FamilyFeedPhotosQuerySchema = z
+  .object({
+    userId: z.uuid().describe('The uploader: the photos item’s `userId`'),
+    from: isoDatetimeToDate.describe('The photos item’s `startedAt`'),
+    to: isoDatetimeToDate.describe('The photos item’s `createdAt`'),
+  })
+  .meta({ id: 'FamilyFeedPhotosQueryDto' });
+
+const FamilyFeedPhotosResponseSchema = z
+  .object({
+    assetIds: z.array(z.uuid()).describe('Every photo of the item, newest first'),
+  })
+  .meta({ id: 'FamilyFeedPhotosResponseDto' });
+
 export class FamilyFeedQueryDto extends createZodDto(FamilyFeedQuerySchema) {}
+export class FamilyFeedPhotosQueryDto extends createZodDto(FamilyFeedPhotosQuerySchema) {}
+export class FamilyFeedPhotosResponseDto extends createZodDto(FamilyFeedPhotosResponseSchema) {}
 export class FamilyFeedItemDto extends createZodDto(FamilyFeedItemSchema) {}
 export class FamilyFeedResponseDto extends createZodDto(FamilyFeedResponseSchema) {}
