@@ -1871,6 +1871,32 @@ export type FamilyBrandingResponseDto = {
     /** Text shown in place of a logo on the website; empty when the server has no family features (stock branding) */
     wordmark: string;
 };
+export type FamilyFeedItemDto = {
+    /** Comment: the photo it is on */
+    assetId?: string;
+    /** Photos: the group’s photos, newest first (capped; see `count`) */
+    assetIds?: string[];
+    /** Photos: how many photos the group has in all */
+    count?: number;
+    /** When the item happened: the latest upload in a group, or the comment */
+    createdAt: string;
+    /** Stable item id: the comment id, or the uploader and the start of the group */
+    id: string;
+    /** Photos: the first upload in the group */
+    startedAt?: string;
+    /** Comment: the text */
+    text?: string;
+    "type": FamilyFeedItemType;
+    /** Who uploaded or commented (null once a commenter’s account is gone) */
+    userId: string | null;
+    userName: string | null;
+};
+export type FamilyFeedResponseDto = {
+    /** Newest first */
+    items: FamilyFeedItemDto[];
+    /** Pass as `before` for the next page; null at the end */
+    nextCursor: string | null;
+};
 export type FamilyHistoryResponseDto = {
     action: string;
     after: {
@@ -6073,6 +6099,25 @@ export function deleteFamilyComment({ id }: {
     }));
 }
 /**
+ * Get the family feed
+ */
+export function getFamilyFeed({ before, size, timeZone }: {
+    before?: string;
+    size?: number;
+    timeZone?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyFeedResponseDto;
+    }>(`/family/feed${QS.query(QS.explode({
+        before,
+        size,
+        timeZone
+    }))}`, {
+        ...opts
+    }));
+}
+/**
  * Get the family history
  */
 export function getFamilyHistory({ skip, take }: {
@@ -9317,6 +9362,10 @@ export enum FamilyAssetHistoryField {
     Description = "description",
     Date = "date",
     Place = "place"
+}
+export enum FamilyFeedItemType {
+    Photos = "photos",
+    Comment = "comment"
 }
 export enum FamilyInviteRequestStatus {
     Pending = "pending",
