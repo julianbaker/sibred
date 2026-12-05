@@ -1,4 +1,13 @@
-import { PER_PAGE, TEMPLATES, addedLabel, facePosition, feedTime, mosaic, toPages } from '#lib/family/activity/feed.ts';
+import {
+  PER_PAGE,
+  TEMPLATES,
+  addedLabel,
+  facePosition,
+  feedTime,
+  mosaic,
+  pageDots,
+  toPages,
+} from '#lib/family/activity/feed.ts';
 import type { AssetFaceResponseDto } from '@immich/sdk';
 
 describe('Activity feed', () => {
@@ -63,5 +72,23 @@ describe('Activity feed', () => {
     expect(facePosition([face], 100, 100)).toBe('100% 50%');
     expect(facePosition([], 100, 100)).toBeUndefined();
     expect(facePosition([face], 0, 0)).toBeUndefined();
+  });
+});
+
+describe('pageDots', () => {
+  it('shows every page up to seven', () => {
+    expect(pageDots(3, 1)).toEqual([0, 1, 2].map((index) => ({ index, small: false })));
+  });
+
+  it('keeps seven dots around the current page, small at an edge with more beyond', () => {
+    const atStart = pageDots(67, 0);
+    expect(atStart.map((dot) => dot.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(atStart.map((dot) => dot.small)).toEqual([false, false, false, false, false, false, true]);
+    const middle = pageDots(67, 30);
+    expect(middle.map((dot) => dot.index)).toEqual([27, 28, 29, 30, 31, 32, 33]);
+    expect(middle[0].small && middle[6].small).toBe(true);
+    const atEnd = pageDots(67, 66);
+    expect(atEnd.map((dot) => dot.index)).toEqual([60, 61, 62, 63, 64, 65, 66]);
+    expect(atEnd.at(-1)!.small).toBe(false);
   });
 });

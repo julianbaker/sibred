@@ -241,3 +241,21 @@ export const facePosition = (faces: AssetFaceResponseDto[] | undefined, tileWidt
   );
   return `${left} ${top}`;
 };
+
+export const MAX_DOTS = 7;
+
+/**
+The page dots to show: every page up to MAX_DOTS; past that, a window of MAX_DOTS around the current page whose end
+dots are small when more pages lie beyond them, as iOS's page control does with many pages.
+*/
+export const pageDots = (count: number, current: number) => {
+  if (count <= MAX_DOTS) {
+    return Array.from({ length: count }, (_, index) => ({ index, small: false }));
+  }
+  const start = Math.min(Math.max(current - Math.floor(MAX_DOTS / 2), 0), count - MAX_DOTS);
+  return Array.from({ length: MAX_DOTS }, (_, offset) => {
+    const index = start + offset;
+    const small = (offset === 0 && index > 0) || (offset === MAX_DOTS - 1 && index < count - 1);
+    return { index, small };
+  });
+};

@@ -6,8 +6,8 @@
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import { AssetMediaSize, type AssetFaceResponseDto } from '@immich/sdk';
 
-  type Props = { id: string; tile: Tile; near: boolean; onOpen: (id: string) => void };
-  let { id, tile, near, onOpen }: Props = $props();
+  type Props = { id: string; tile: Tile; near: boolean; label: string; onOpen: (id: string) => void };
+  let { id, tile, near, label, onOpen }: Props = $props();
 
   let width = $state(0);
   let height = $state(0);
@@ -27,12 +27,12 @@
 
 <button
   type="button"
-  class="relative overflow-hidden bg-gray-200 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary dark:bg-gray-700"
+  class="group/tile relative overflow-hidden bg-gray-200 transition-opacity outline-none hover:opacity-90 dark:bg-gray-700"
   style:grid-column="{tile.column + 1} / span {tile.width}"
   style:grid-row="{tile.row + 1} / span {tile.height}"
   bind:clientWidth={width}
   bind:clientHeight={height}
-  aria-label="Open Photo"
+  aria-label={label}
   onclick={() => onOpen(id)}
 >
   {#if near && !failed}
@@ -45,4 +45,9 @@
       onerror={() => (failed = true)}
     />
   {/if}
+  <!-- the keyboard focus ring, drawn over the photo (B231) -->
+  <span
+    class="pointer-events-none absolute inset-0 hidden ring-3 ring-primary ring-inset group-focus-visible/tile:block"
+    aria-hidden="true"
+  ></span>
 </button>
