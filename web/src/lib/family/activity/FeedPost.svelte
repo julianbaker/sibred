@@ -31,8 +31,8 @@
     item: FamilyFeedItemDto;
     /** The family person the poster's account is, for their picture. */
     person?: FamilyPersonResponseDto;
-    /** Opens the viewer on `id`, moving through `ids`. */
-    onOpen: (id: string, ids: string[]) => void;
+    /** Opens the viewer on `id`, moving through `ids()` (read late, as a big post's photos may still be loading). */
+    onOpen: (id: string, ids: () => string[]) => void;
     onComments: (assetId: string) => void;
   };
   let { item, person, onOpen, onComments }: Props = $props();
@@ -61,9 +61,14 @@
     }
   });
   const commentCount = $derived(item.assetId ? (assetSocial.comments[item.assetId]?.length ?? 0) : 0);
+  // a comment deleted since Activity loaded takes its post with it (B231)
+  const deleted = $derived.by(() => {
+    const comments = isComment && item.assetId ? assetSocial.comments[item.assetId] : undefined;
+    return !!comments && comments.every((comment) => comment.id !== item.id);
+  });
 </script>
 
-{#if isComment || ids.length > 0}
+{#if (isComment && !deleted) || (!isComment && ids.length > 0)}
   <article class="flex flex-col gap-2.5 py-3">
     <header class="flex items-center gap-2.5">
       <PosterAvatar userId={item.userId} {name} {person} />
@@ -101,7 +106,7 @@
         type="button"
         class="block overflow-hidden rounded-xl bg-gray-200 transition-opacity hover:opacity-90 dark:bg-gray-700"
         aria-label="Open Photo"
-        onclick={() => onOpen(assetId, [assetId])}
+        onclick={() => onOpen(assetId, () => [assetId])}
       >
         <img
           src={getAssetMediaUrl({ id: assetId, size: AssetMediaSize.Preview })}
@@ -114,7 +119,7 @@
         />
       </button>
     {:else}
-      <FeedPhotos {ids} seed={item.id} onOpen={(id) => onOpen(id, ids)} />
+      <FeedPhotos {ids} seed={item.id} onOpen={(id) => onOpen(id, () => ids)} />
     {/if}
   </article>
 {/if}

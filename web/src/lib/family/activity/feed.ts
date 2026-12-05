@@ -1,6 +1,6 @@
 // family fork: Activity, the mobile app's Feed (P152, renamed P160) in the web app (P147 part 2). The logic here is
 // the app's (src/lib/feed.ts, src/components/feed-post.tsx), so a post looks the same in both.
-import type { AssetFaceResponseDto } from '@immich/sdk';
+import type { AssetFaceResponseDto, FamilyFeedItemDto } from '@immich/sdk';
 
 export const PAGE_SIZE = 20;
 /** Photos per mosaic page. */
@@ -258,4 +258,29 @@ export const pageDots = (count: number, current: number) => {
     const small = (offset === 0 && index > 0) || (offset === MAX_DOTS - 1 && index < count - 1);
     return { index, small };
   });
+};
+
+type FeedPage = { items: FamilyFeedItemDto[]; nextCursor: string | null };
+
+const isOlder = (item: FamilyFeedItemDto, than: FamilyFeedItemDto) =>
+  item.createdAt < than.createdAt || (item.createdAt === than.createdAt && item.id < than.id);
+
+/**
+Activity after a refresh (B229): the first page as it is now, then the posts already shown below it, so the reader
+keeps their place. Posts gone from the top are gone. With more new posts than a page holds, it starts again from the
+top, as there'd be a gap.
+*/
+export const mergeRefresh = (shown: FeedPage, first: FeedPage): FeedPage => {
+  const last = first.items.at(-1);
+  if (!last || !first.nextCursor) {
+    return first;
+  }
+  const fresh = new Set(first.items.map((item) => item.id));
+  if (shown.items.every((item) => !fresh.has(item.id))) {
+    return first;
+  }
+  return {
+    items: [...first.items, ...shown.items.filter((item) => !fresh.has(item.id) && isOlder(item, last))],
+    nextCursor: shown.nextCursor,
+  };
 };

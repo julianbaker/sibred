@@ -9,16 +9,18 @@
   import Portal from '#lib/elements/Portal.svelte';
   import CommentsPanel from '#lib/family/activity/CommentsPanel.svelte';
   import FeedPost from '#lib/family/activity/FeedPost.svelte';
-  import { PAGE_SIZE, timeZone } from '#lib/family/activity/feed.ts';
+  import { PAGE_SIZE, mergeRefresh, timeZone } from '#lib/family/activity/feed.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { peopleByUser } from '#lib/family/people-by-user.svelte.ts';
   import { assetCacheManager } from '#lib/managers/AssetCacheManager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
+  import type { OnUndoDelete } from '#lib/utils/actions.ts';
   import { navigate } from '#lib/utils/navigation.ts';
   import { getFamilyFeed, type AssetResponseDto, type FamilyFeedItemDto } from '@immich/sdk';
   import { Alert, Button, LoadingSpinner, Text } from '@immich/ui';
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import type { PageData } from './$types';
 
   type Props = { data: PageData };
@@ -36,28 +38,52 @@
   });
   const personOf = $derived(peopleByUser.map);
 
-  /** The first page again (`fresh`), or the page after the last one shown. */
-  const load = async (fresh: boolean) => {
-    if (loading || (!fresh && loaded && !nextCursor)) {
+  type Load = 'first' | 'more' | 'refresh';
+  // a refresh asked for while a page loads runs once that's done, rather than being dropped (B229)
+  let refreshAfter = false;
+
+  /**
+  The first page (`first`), the page after the last one shown (`more`), or what's new since (`refresh`): new and
+  changed posts come in at the top and the ones already scrolled to stay, so coming back to the tab doesn't jump to
+  the start. A refresh that fails says nothing, as the posts shown are still good (B229).
+  */
+  const load = async (kind: Load) => {
+    if (loading) {
+      refreshAfter ||= kind === 'refresh';
+      return;
+    }
+    if (kind === 'more' && (!loaded || !nextCursor)) {
       return;
     }
     loading = true;
     try {
       const page = await getFamilyFeed({
-        before: fresh ? undefined : (nextCursor ?? undefined),
+        before: kind === 'more' ? (nextCursor ?? undefined) : undefined,
         size: PAGE_SIZE,
         timeZone: timeZone(),
       });
-      const shown = fresh ? [] : items;
-      const seen = new Set(shown.map((item) => item.id));
-      items = [...shown, ...page.items.filter((item) => !seen.has(item.id))];
-      nextCursor = page.nextCursor;
+      if (kind === 'more') {
+        const seen = new Set(items.map((item) => item.id));
+        items = [...items, ...page.items.filter((item) => !seen.has(item.id))];
+        nextCursor = page.nextCursor;
+      } else if (kind === 'refresh' && loaded) {
+        ({ items, nextCursor } = mergeRefresh({ items, nextCursor }, page));
+      } else {
+        items = page.items;
+        nextCursor = page.nextCursor;
+      }
       failed = false;
       loaded = true;
     } catch {
-      failed = true;
+      if (kind !== 'refresh' || !loaded) {
+        failed = true;
+      }
     } finally {
       loading = false;
+      if (refreshAfter) {
+        refreshAfter = false;
+        void load('refresh');
+      }
     }
   };
 
@@ -68,7 +94,7 @@
     }
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
-        void load(false);
+        void load('more');
       }
     });
     observer.observe(sentinel);
@@ -77,12 +103,12 @@
 
   onMount(() => {
     if (familyState.inFamily) {
-      void load(true);
+      void load('first');
     }
     // back on the tab: what's new since
     const onVisible = () => {
       if (document.visibilityState === 'visible' && familyState.inFamily && !assetViewerManager.isViewing) {
-        void load(true);
+        void load('refresh');
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -90,50 +116,72 @@
   });
 
   // ---- the viewer, moving through the photos of the post that was clicked
-  let postIds = $state<string[]>([]);
+  // read through a function, so a post that finishes loading all its photos after it was opened gives the viewer
+  // every one (B231)
+  let postOf = $state<() => string[]>();
+  // trashed or deleted from the viewer; Undo puts them back
+  const removed = new SvelteSet<string>();
+  const viewingId = $derived(assetViewerManager.isViewing ? assetViewerManager.asset?.id : undefined);
+  // opened from a link or a reload: the post on screen that holds the photo, once Activity has loaded (B231)
+  const postOnScreen = $derived(
+    viewingId
+      ? items.find((item) => (item.assetIds ?? (item.assetId ? [item.assetId] : [])).includes(viewingId))
+      : undefined,
+  );
+  const postIds = $derived(
+    (postOf?.() ?? postOnScreen?.assetIds ?? (postOnScreen?.assetId ? [postOnScreen.assetId] : [])).filter(
+      (id) => !removed.has(id),
+    ),
+  );
   let nextAsset = $state<AssetResponseDto>();
   let previousAsset = $state<AssetResponseDto>();
 
-  const open = (id: string, ids: string[]) => {
-    postIds = ids;
+  const open = (id: string, ids: () => string[]) => {
+    postOf = ids;
     handlePromiseError(navigate({ targetRoute: 'current', assetId: id }));
   };
 
   $effect(() => {
-    const index = assetViewerManager.asset ? postIds.indexOf(assetViewerManager.asset.id) : -1;
+    const index = viewingId ? postIds.indexOf(viewingId) : -1;
     const nextId = index === -1 ? undefined : postIds[index + 1];
     const previousId = index === -1 ? undefined : postIds[index - 1];
     nextAsset = undefined;
     previousAsset = undefined;
+    // a slow answer for a photo left behind doesn't become the neighbor of the one now open (B230)
+    let current = true;
     if (nextId) {
       void assetCacheManager
         .getAsset({ id: nextId })
-        .then((asset) => (nextAsset = asset))
+        .then((asset) => current && (nextAsset = asset))
         .catch(() => {});
     }
     if (previousId) {
       void assetCacheManager
         .getAsset({ id: previousId })
-        .then((asset) => (previousAsset = asset))
+        .then((asset) => current && (previousAsset = asset))
         .catch(() => {});
     }
+    return () => {
+      current = false;
+    };
   });
 
   const cursor = $derived<AssetCursor>({ current: assetViewerManager.asset!, nextAsset, previousAsset });
 
   const closeViewer = () => {
     assetViewerManager.showAssetViewer(false);
+    postOf = undefined;
     handlePromiseError(navigate({ targetRoute: 'current', assetId: null }));
   };
 
   const onAction = (action: Action) => {
     switch (action.type) {
-      case AssetAction.ARCHIVE:
+      // archived photos stay in family Activity (FAMILY_VISIBILITIES), so Archive leaves the post as it is (B231)
       case AssetAction.DELETE:
       case AssetAction.TRASH: {
         const next = nextAsset ?? previousAsset;
-        postIds = postIds.filter((id) => id !== action.asset.id);
-        void load(true);
+        removed.add(action.asset.id);
+        void load('refresh');
         if (next) {
           handlePromiseError(navigate({ targetRoute: 'current', assetId: next.id }));
         } else {
@@ -143,6 +191,14 @@
       }
       // no default
     }
+  };
+
+  // Undo on the "moved to Trash" notice puts the photo back in its post and Activity (B231)
+  const onUndoDelete: OnUndoDelete = (assets) => {
+    for (const asset of assets) {
+      removed.delete(asset.id);
+    }
+    void load('refresh');
   };
 
   // ---- a comment post's comments, beside Activity
@@ -176,7 +232,9 @@
         {#if failed}
           <div class="flex flex-col items-start gap-2 py-8">
             <Text color="muted">Couldn’t load Activity.</Text>
-            <Button size="small" variant="ghost" onclick={() => load(items.length === 0)}>Try Again</Button>
+            <Button size="small" variant="ghost" onclick={() => load(items.length === 0 ? 'first' : 'more')}
+              >Try Again</Button
+            >
           </div>
         {:else if loading}
           <div class="flex justify-center py-8"><LoadingSpinner /></div>
@@ -197,7 +255,7 @@
 {#if assetViewerManager.isViewing && assetViewerManager.asset}
   <Portal target="body">
     {#await import('#lib/components/asset-viewer/AssetViewer.svelte') then { default: AssetViewer }}
-      <AssetViewer {cursor} {onAction} onClose={closeViewer} />
+      <AssetViewer {cursor} {onAction} {onUndoDelete} onClose={closeViewer} />
     {/await}
   </Portal>
 {/if}

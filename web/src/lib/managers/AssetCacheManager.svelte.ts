@@ -48,6 +48,12 @@ class AssetCacheManager {
       AssetUpdate: (asset) => {
         this.invalidateAsset(asset.id);
       },
+      // family fork: the next account signed in on this tab sees nothing cached for the last one (B230)
+      AuthLogout: () => {
+        this.#assetCache.clear();
+        this.#ocrCache.clear();
+        this.#faceCache.clear();
+      },
     });
   }
 

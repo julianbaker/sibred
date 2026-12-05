@@ -4,6 +4,7 @@ import {
   addedLabel,
   facePosition,
   feedTime,
+  mergeRefresh,
   mosaic,
   pageDots,
   toPages,
@@ -90,5 +91,43 @@ describe('pageDots', () => {
     const atEnd = pageDots(67, 66);
     expect(atEnd.map((dot) => dot.index)).toEqual([60, 61, 62, 63, 64, 65, 66]);
     expect(atEnd.at(-1)!.small).toBe(false);
+  });
+});
+
+describe('mergeRefresh', () => {
+  const post = (id: string, createdAt: string) =>
+    ({ id, createdAt, type: 'photos', userId: null, userName: null }) as never;
+  const a = post('a', '2026-12-05T10:00:00.000Z');
+  const b = post('b', '2026-12-04T10:00:00.000Z');
+  const c = post('c', '2026-12-03T10:00:00.000Z');
+  const d = post('d', '2026-12-02T10:00:00.000Z');
+  const e = post('e', '2026-12-01T10:00:00.000Z');
+  const n = post('n', '2026-12-06T10:00:00.000Z');
+
+  it('puts what is new on top and keeps the posts already scrolled to', () => {
+    const merged = mergeRefresh(
+      { items: [a, b, c, d, e], nextCursor: 'after-e' },
+      { items: [n, a, b], nextCursor: 'after-b' },
+    );
+    expect(merged.items.map((item: { id: string }) => item.id)).toEqual(['n', 'a', 'b', 'c', 'd', 'e']);
+    expect(merged.nextCursor).toBe('after-e');
+  });
+
+  it('drops a post gone from the top', () => {
+    const merged = mergeRefresh(
+      { items: [a, b, c, d], nextCursor: 'after-d' },
+      { items: [a, c], nextCursor: 'after-c' },
+    );
+    expect(merged.items.map((item: { id: string }) => item.id)).toEqual(['a', 'c', 'd']);
+  });
+
+  it('starts again with more new posts than a page', () => {
+    const first = { items: [n], nextCursor: 'after-n' };
+    expect(mergeRefresh({ items: [a, b], nextCursor: 'after-b' }, first)).toBe(first);
+  });
+
+  it('takes the whole feed when it fits in one page', () => {
+    const first = { items: [n, a], nextCursor: null };
+    expect(mergeRefresh({ items: [a, b, c], nextCursor: null }, first)).toBe(first);
   });
 });

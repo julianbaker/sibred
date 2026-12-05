@@ -1,10 +1,21 @@
 // family fork: each account's family person (the person marked as that account), for faces beside posts and
 // comments (B199). Loaded once per page load and shared.
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { getFamilyPeople, type FamilyPersonResponseDto } from '@immich/sdk';
 
 class PeopleByUser {
   map = $state(new Map<string | null, FamilyPersonResponseDto>());
   #loading?: Promise<void>;
+
+  constructor() {
+    // another account may sign in on this tab, maybe in another family (B230)
+    eventManager.on({
+      AuthLogout: () => {
+        this.map = new Map();
+        this.#loading = undefined;
+      },
+    });
+  }
 
   /** Uses people already loaded by the page, or loads them once. */
   load(people?: FamilyPersonResponseDto[] | null) {

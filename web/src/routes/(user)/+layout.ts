@@ -16,7 +16,18 @@ export const load = (async ({ url, params, route }) => {
       redirect(307, Route.familySetup());
     }
   }
-  const asset = await getAssetInfoFromParam(params);
+  // family fork: a link to a photo that's gone (deleted, or no longer shared) opens its page without the viewer,
+  // not Immich's error page with a stack trace (B231)
+  let asset;
+  try {
+    asset = await getAssetInfoFromParam(params);
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (params.assetId && (status === 400 || status === 404)) {
+      redirect(307, url.pathname.replace(/\/photos\/[^/]+\/?$/, '') + url.search);
+    }
+    throw error;
+  }
 
   return {
     asset,
