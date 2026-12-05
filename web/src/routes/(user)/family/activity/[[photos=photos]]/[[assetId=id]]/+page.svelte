@@ -1,6 +1,6 @@
 <script lang="ts">
   // family fork: Activity, the mobile app's Feed in the web app (P147 part 2, owner 2026-12-04): what the family has
-  // added and said, newest first, in one column about 600px wide in the middle of the page (full width on a phone).
+  // added and said, newest first, in one column 500px wide (a whole post fits in a computer window) in the middle of the page (full width on a phone).
   // More loads as you scroll; coming back to the tab shows what's new.
   import type { AssetCursor } from '#lib/components/asset-viewer/AssetViewer.svelte';
   import type { Action } from '#lib/components/asset-viewer/actions/action.ts';
@@ -11,6 +11,7 @@
   import FeedPost from '#lib/family/activity/FeedPost.svelte';
   import { PAGE_SIZE, timeZone } from '#lib/family/activity/feed.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
+  import { peopleByUser } from '#lib/family/people-by-user.svelte.ts';
   import { assetCacheManager } from '#lib/managers/AssetCacheManager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
@@ -30,9 +31,10 @@
   let loaded = $state(false);
 
   // each account's family person, for the posters' faces (B199)
-  const personOf = $derived(
-    new Map((data.people ?? []).filter((person) => person.linkedUserId).map((person) => [person.linkedUserId, person])),
-  );
+  $effect(() => {
+    void peopleByUser.load(data.people);
+  });
+  const personOf = $derived(peopleByUser.map);
 
   /** The first page again (`fresh`), or the page after the last one shown. */
   const load = async (fresh: boolean) => {
@@ -148,7 +150,7 @@
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <div class="mx-auto w-full max-w-150 px-2 pb-8">
+  <div class="mx-auto w-full max-w-125 px-2 pb-8">
     {#if !familyState.inFamily}
       <Alert color="secondary" title="You're not in a family library yet." />
     {:else}

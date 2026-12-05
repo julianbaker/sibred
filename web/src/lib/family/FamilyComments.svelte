@@ -1,36 +1,76 @@
 <script lang="ts">
-  // family fork: a photo's family comments and the field to add one. Shown in the viewer's Info panel and in
-  // Activity's comments panel (P147 part 2); both read the same list (asset-social.svelte.ts).
+  // family fork: a photo's family comments and the field to add one, in the look of Immich's own album comments
+  // (ActivityViewer): each comment a gray bubble beside the writer's picture, the time under it, and a rounded
+  // field to write in. In a panel (`pinned`) the list scrolls and the field stays at the bottom; in the viewer's
+  // Info panel they sit in the flow. Both read the same list (asset-social.svelte.ts), shown in the viewer's Info
+  // panel and in Activity's comments panel (P147 part 2).
+  import PosterAvatar from '#lib/family/activity/PosterAvatar.svelte';
+  import { feedTime } from '#lib/family/activity/feed.ts';
   import { assetSocial } from '#lib/family/asset-social.svelte.ts';
+  import { peopleByUser } from '#lib/family/people-by-user.svelte.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import type { FamilyCommentResponseDto } from '@immich/sdk';
-  import { Button, IconButton, Text, Textarea } from '@immich/ui';
-  import { mdiDeleteOutline } from '@mdi/js';
+  import { IconButton, LoadingSpinner, Text, Textarea } from '@immich/ui';
+  import { mdiDeleteOutline, mdiSend } from '@mdi/js';
+  import { tick } from 'svelte';
 
-  type Props = { assetId: string };
-  let { assetId }: Props = $props();
+  type Props = {
+    assetId: string;
+    /** In a panel: the list scrolls, the field stays at the bottom. */
+    pinned?: boolean;
+  };
+  let { assetId, pinned = false }: Props = $props();
+
+  const personOf = $derived(peopleByUser.map);
+  $effect(() => {
+    void peopleByUser.load();
+  });
 
   const comments = $derived(assetSocial.comments[assetId] ?? []);
   let text = $state('');
   let sending = $state(false);
+  let list = $state<HTMLElement>();
 
   $effect(() => {
     void assetSocial.loadComments(assetId);
   });
 
-  const onsubmit = async (event: Event) => {
-    event.preventDefault();
-    if (!text.trim()) {
+  // in a panel, open on the newest comment, at the bottom by the field, as a conversation does
+  let scrolledFor = '';
+  $effect(() => {
+    if (pinned && list && comments.length > 0 && scrolledFor !== assetId) {
+      scrolledFor = assetId;
+      void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
+    }
+  });
+
+  const send = async () => {
+    if (!text.trim() || sending) {
       return;
     }
     sending = true;
     try {
       await assetSocial.addComment(assetId, text.trim());
       text = '';
+      await tick();
+      list?.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
     } catch (error) {
       handleError(error, 'Could not add the comment');
     } finally {
       sending = false;
+    }
+  };
+
+  const onsubmit = (event: Event) => {
+    event.preventDefault();
+    void send();
+  };
+
+  // Enter sends; Shift-Enter starts a new line
+  const onkeydown = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void send();
     }
   };
 
@@ -42,37 +82,82 @@
     }
   };
 
-  const formatDate = (date: string) => new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const fullDate = (date: string) =>
+    new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
-{#if comments.length === 0}
-  <Text size="small" color="muted">No comments yet.</Text>
-{/if}
-<ul class="flex flex-col gap-3">
-  {#each comments as comment (comment.id)}
-    <li class="flex items-start gap-2">
-      <div class="min-w-0 flex-1">
-        <Text size="small" class="wrap-break-word whitespace-pre-wrap">{comment.text}</Text>
-        <Text size="tiny" color="muted">{comment.userName ?? 'Former member'} · {formatDate(comment.createdAt)}</Text>
-      </div>
-      {#if comment.canDelete}
-        <IconButton
-          icon={mdiDeleteOutline}
-          aria-label="Delete comment"
-          size="small"
-          shape="round"
-          color="secondary"
-          variant="ghost"
-          onclick={() => onDelete(comment)}
-        />
-      {/if}
-    </li>
-  {/each}
-</ul>
-<!-- viewers may comment too (owner 2026-11-25) -->
-<form {onsubmit} class="mt-3 flex flex-col gap-2">
-  <Textarea bind:value={text} placeholder="Add a comment: who, where, when…" />
-  <div>
-    <Button size="small" type="submit" loading={sending} disabled={!text.trim()}>Comment</Button>
+<div class={pinned ? 'flex min-h-0 grow flex-col' : 'flex flex-col'}>
+  <div bind:this={list} class={pinned ? 'min-h-0 grow immich-scrollbar overflow-y-auto px-4' : ''}>
+    {#if comments.length === 0}
+      <Text size="small" color="muted" class={pinned ? 'py-2' : ''}>No comments yet.</Text>
+    {/if}
+    <ul class="flex flex-col gap-3 {pinned ? 'pb-3' : ''}">
+      {#each comments as comment (comment.id)}
+        <li class="group flex items-start gap-2.5">
+          <PosterAvatar
+            userId={comment.userId}
+            name={comment.userName ?? 'Former member'}
+            person={comment.userId ? personOf.get(comment.userId) : undefined}
+            size="small"
+          />
+          <div class="flex min-w-0 grow flex-col gap-1">
+            <div class="rounded-2xl rounded-tl-md bg-gray-200 px-3 py-2 dark:bg-gray-800">
+              <p class="text-xs font-semibold">{comment.userName ?? 'Former member'}</p>
+              <p class="text-sm wrap-break-word whitespace-pre-wrap">{comment.text}</p>
+            </div>
+            <time
+              datetime={comment.createdAt}
+              title={fullDate(comment.createdAt)}
+              class="ps-3 text-xs text-gray-500 dark:text-gray-400">{feedTime(comment.createdAt)}</time
+            >
+          </div>
+          {#if comment.canDelete}
+            <div
+              class="opacity-100 transition-opacity md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100"
+            >
+              <IconButton
+                icon={mdiDeleteOutline}
+                aria-label="Delete Comment"
+                size="small"
+                shape="round"
+                color="secondary"
+                variant="ghost"
+                onclick={() => onDelete(comment)}
+              />
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   </div>
-</form>
+
+  <!-- viewers may comment too (owner 2026-11-25) -->
+  <form {onsubmit} class={pinned ? 'border-t border-subtle p-3' : 'mt-4'}>
+    <div class="flex items-end gap-2 rounded-3xl bg-gray-200 py-1 ps-4 pe-1 dark:bg-gray-800">
+      <Textarea
+        bind:value={text}
+        rows={1}
+        grow
+        {onkeydown}
+        aria-label="Add a Comment"
+        placeholder="Add a comment: who, where, when…"
+        class="max-h-40 grow resize-none border-0 bg-transparent py-2 text-sm ring-0! outline-none dark:bg-transparent"
+      />
+      <div class="flex size-10 shrink-0 items-center justify-center">
+        {#if sending}
+          <LoadingSpinner />
+        {:else}
+          <IconButton
+            type="submit"
+            icon={mdiSend}
+            aria-label="Send"
+            shape="round"
+            variant="ghost"
+            color={text.trim() ? 'primary' : 'secondary'}
+            disabled={!text.trim()}
+          />
+        {/if}
+      </div>
+    </div>
+  </form>
+</div>
