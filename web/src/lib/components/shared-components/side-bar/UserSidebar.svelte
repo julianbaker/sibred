@@ -24,6 +24,8 @@
     mdiCards,
     mdiCardsOutline,
     mdiFolderOutline,
+    mdiForum,
+    mdiForumOutline,
     mdiHeart,
     mdiHeartOutline,
     mdiImageAlbum,
@@ -54,14 +56,15 @@
 </script>
 
 <Sidebar ariaLabel={$t('primary')}>
-  <!-- family fork: a family library's menu (owner 2026-11-29), led by the mobile app's tabs: Library and People
-       (Activity joins them with the feed), in that order (owner 2026-12-04, P147). People holds the family tree;
+  <!-- family fork: a family library's menu (owner 2026-11-29), led by the mobile app's tabs: Library, People
+       and Activity, in that order (owner 2026-12-04, P147). People holds the family tree;
        Favorites is Bookmarks, so the heart can mean Like (P154). Then each person's own library. Explore, Sharing, Shared Links, Folders and Recently Added are
        not offered (src/lib/family/retired-pages.ts); Memories and Tags are always here, whatever the person's
        own sidebar preferences say. Search is in the top bar. -->
   {#if familyState.inFamily}
     <NavbarItem title="Library" href={Route.photos()} icon={mdiImageMultipleOutline} activeIcon={mdiImageMultiple} />
     <NavbarItem title={$t('people')} href={Route.familyPeople()} icon={mdiAccountOutline} activeIcon={mdiAccount} />
+    <NavbarItem title="Activity" href={Route.familyActivity()} icon={mdiForumOutline} activeIcon={mdiForum} />
     <!-- who is in the family, and inviting someone: for everyone (owner 2026-11-30); the admin's tools are inside -->
     <NavbarItem title="Family" href={Route.family()} icon={mdiAccountGroupOutline} activeIcon={mdiAccountGroup} />
     {#if config.map.enabled}

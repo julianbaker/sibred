@@ -8,6 +8,7 @@
   import PreviousAssetAction from '#lib/components/asset-viewer/actions/PreviousAssetAction.svelte';
   import type { Action, OnAction, PreAction } from '#lib/components/asset-viewer/actions/action.ts';
   import { AssetAction, ProjectionType } from '#lib/constants.ts';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { activityManager } from '#lib/managers/activity-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -450,8 +451,11 @@
     return 'PhotoViewer';
   });
 
+  // family fork: in a family, Likes and Comments are the family's, in the top bar (P147 part 2); Immich's album
+  // likes and comments (this heart and its panel) stay out of the way
   const showActivityStatus = $derived(
-    $slideshowState === SlideshowState.None &&
+    !familyState.inFamily &&
+      $slideshowState === SlideshowState.None &&
       isShared &&
       ((album && album.isActivityEnabled) || activityManager.commentCount > 0) &&
       !activityManager.isLoading,
@@ -680,7 +684,7 @@
     </div>
   {/if}
 
-  {#if isShared && album && assetViewerManager.isShowActivityPanel && authManager.authenticated}
+  {#if !familyState.inFamily && isShared && album && assetViewerManager.isShowActivityPanel && authManager.authenticated}
     <div
       transition:fly={{ duration: 150 }}
       id="activity-panel"

@@ -7,6 +7,7 @@
   import SetVisibilityAction from '#lib/components/asset-viewer/actions/SetVisibilityAction.svelte';
   import type { OnAction, PreAction } from '#lib/components/asset-viewer/actions/action.ts';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import FamilyViewerSocial from '#lib/family/FamilyViewerSocial.svelte';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -122,6 +123,10 @@
       <ActionButton action={Actions.Copy} />
     </div>
     <ActionButton action={Actions.SharedLinkDownload} />
+    <!-- family fork: Likes and Comments with their counts, beside the other actions (P147 part 2, P153) -->
+    {#if familyState.inFamily && !sharedLink}
+      <FamilyViewerSocial assetId={asset.id} />
+    {/if}
     <ActionButton action={Actions.Info} />
     <ActionButton action={Actions.Favorite} />
     <ActionButton action={Actions.Unfavorite} />

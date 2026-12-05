@@ -239,8 +239,11 @@
 
   const isOwned = $derived(isAlbumOwner(album));
 
+  // family fork: a family has one Like and one set of comments, the family's (P147 part 2); Immich's album
+  // likes and comments stay out of the way
   let showActivityStatus = $derived(
-    album.albumUsers.length > 1 &&
+    !familyState.inFamily &&
+      album.albumUsers.length > 1 &&
       !assetViewerManager.isViewing &&
       (album.isActivityEnabled || activityManager.commentCount > 0),
   );
@@ -541,7 +544,7 @@
       {/if}
     {/if}
   </div>
-  {#if album.albumUsers.length > 1 && album && assetViewerManager.isShowActivityPanel && authManager.authenticated && !assetViewerManager.isViewing}
+  {#if !familyState.inFamily && album.albumUsers.length > 1 && album && assetViewerManager.isShowActivityPanel && authManager.authenticated && !assetViewerManager.isViewing}
     <div class="flex">
       <div
         transition:fly={{ duration: 150 }}

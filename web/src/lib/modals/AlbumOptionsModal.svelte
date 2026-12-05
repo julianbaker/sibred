@@ -2,6 +2,7 @@
   import HeaderActionButton from '#lib/components/HeaderActionButton.svelte';
   import AlbumSharedLink from '#lib/components/album-page/AlbumSharedLink.svelte';
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { getAlbumQuery, updateAlbumInfoMutation } from '#lib/queries/album.query.ts';
   import { executeMutation, queryClient } from '#lib/queries/client.ts';
   import { getAllSharedLinksQuery } from '#lib/queries/shared-link.query.ts';
@@ -74,12 +75,15 @@
               />
             </Field>
           {/if}
-          <Field label={$t('comments_and_likes')} description={$t('let_others_respond')} disabled={readOnly}>
-            <Switch
-              checked={album.isActivityEnabled}
-              onCheckedChange={(checked) => updateAlbum({ isActivityEnabled: checked })}
-            />
-          </Field>
+          <!-- family fork: a family's likes and comments are on every photo, not per album (P147 part 2) -->
+          {#if !familyState.inFamily}
+            <Field label={$t('comments_and_likes')} description={$t('let_others_respond')} disabled={readOnly}>
+              <Switch
+                checked={album.isActivityEnabled}
+                onCheckedChange={(checked) => updateAlbum({ isActivityEnabled: checked })}
+              />
+            </Field>
+          {/if}
         </div>
       </div>
 

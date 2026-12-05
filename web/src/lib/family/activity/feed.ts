@@ -1,0 +1,243 @@
+// family fork: Activity, the mobile app's Feed (P152, renamed P160) in the web app (P147 part 2). The logic here is
+// the app's (src/lib/feed.ts, src/components/feed-post.tsx), so a post looks the same in both.
+import type { AssetFaceResponseDto } from '@immich/sdk';
+
+export const PAGE_SIZE = 20;
+/** Photos per mosaic page. */
+export const PER_PAGE = 6;
+
+/** The browser's time zone: the server decides "today" (and so how uploads group) in it. */
+export const timeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+When something happened, as a list in Messages or Mail words it: the time today, "Yesterday", the weekday within a
+week, then the date (with the year once it isn't this year).
+*/
+export const feedTime = (iso: string, now = new Date()) => {
+  const date = new Date(iso);
+  const startOfDay = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) {
+    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  if (days === 1) {
+    return 'Yesterday';
+  }
+  if (days < 7) {
+    return date.toLocaleDateString(undefined, { weekday: 'long' });
+  }
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+};
+
+/** "added 12 photos", "added a photo". The feed sends only ids, so videos count as photos, as in Photos' own counts. */
+export const addedLabel = (count: number) => (count === 1 ? 'added a photo' : `added ${count} photos`);
+
+/** Splits a post's photos into pages of up to six. */
+export const toPages = (ids: string[]) => {
+  const pages: string[][] = [];
+  for (let index = 0; index < ids.length; index += PER_PAGE) {
+    pages.push(ids.slice(index, index + PER_PAGE));
+  }
+  return pages;
+};
+
+/** A tile on a 6 × 6 grid: column, row, columns wide, rows tall. */
+type Cell = [number, number, number, number];
+
+/**
+Bento layouts for a page of 1 to 6 photos (owner 2026-12-04: tiles of different sizes and places, not a plain
+grid). Each fills the 6 × 6 grid exactly once.
+*/
+export const TEMPLATES: Record<number, Cell[][]> = {
+  1: [[[0, 0, 6, 6]]],
+  2: [
+    [
+      [0, 0, 3, 6],
+      [3, 0, 3, 6],
+    ],
+    [
+      [0, 0, 4, 6],
+      [4, 0, 2, 6],
+    ],
+    [
+      [0, 0, 6, 4],
+      [0, 4, 6, 2],
+    ],
+    [
+      [0, 0, 6, 3],
+      [0, 3, 6, 3],
+    ],
+  ],
+  3: [
+    [
+      [0, 0, 4, 6],
+      [4, 0, 2, 3],
+      [4, 3, 2, 3],
+    ],
+    [
+      [0, 0, 6, 4],
+      [0, 4, 3, 2],
+      [3, 4, 3, 2],
+    ],
+    [
+      [0, 0, 3, 6],
+      [3, 0, 3, 4],
+      [3, 4, 3, 2],
+    ],
+  ],
+  4: [
+    [
+      [0, 0, 4, 4],
+      [4, 0, 2, 2],
+      [4, 2, 2, 2],
+      [0, 4, 6, 2],
+    ],
+    [
+      [0, 0, 6, 3],
+      [0, 3, 2, 3],
+      [2, 3, 2, 3],
+      [4, 3, 2, 3],
+    ],
+    [
+      [0, 0, 4, 6],
+      [4, 0, 2, 2],
+      [4, 2, 2, 2],
+      [4, 4, 2, 2],
+    ],
+    [
+      [0, 0, 4, 3],
+      [4, 0, 2, 3],
+      [0, 3, 2, 3],
+      [2, 3, 4, 3],
+    ],
+  ],
+  5: [
+    [
+      [0, 0, 4, 4],
+      [4, 0, 2, 2],
+      [4, 2, 2, 2],
+      [0, 4, 3, 2],
+      [3, 4, 3, 2],
+    ],
+    [
+      [0, 0, 3, 3],
+      [3, 0, 3, 3],
+      [0, 3, 2, 3],
+      [2, 3, 2, 3],
+      [4, 3, 2, 3],
+    ],
+    [
+      [0, 0, 4, 3],
+      [4, 0, 2, 3],
+      [0, 3, 2, 3],
+      [2, 3, 2, 3],
+      [4, 3, 2, 3],
+    ],
+  ],
+  6: [
+    [
+      [0, 0, 4, 4],
+      [4, 0, 2, 2],
+      [4, 2, 2, 2],
+      [0, 4, 2, 2],
+      [2, 4, 2, 2],
+      [4, 4, 2, 2],
+    ],
+    [
+      [0, 0, 3, 4],
+      [3, 0, 3, 2],
+      [3, 2, 3, 2],
+      [0, 4, 2, 2],
+      [2, 4, 2, 2],
+      [4, 4, 2, 2],
+    ],
+    [
+      [0, 0, 6, 2],
+      [0, 2, 3, 2],
+      [3, 2, 3, 2],
+      [0, 4, 2, 2],
+      [2, 4, 2, 2],
+      [4, 4, 2, 2],
+    ],
+    [
+      [0, 0, 2, 2],
+      [2, 0, 4, 4],
+      [0, 2, 2, 2],
+      [0, 4, 2, 2],
+      [2, 4, 2, 2],
+      [4, 4, 2, 2],
+    ],
+  ],
+};
+
+/** A number from 0 to 1 that is always the same for the same text (FNV-1a, then one round of mixing). */
+export const stableRandom = (text: string) => {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < text.length; index++) {
+    hash = Math.imul(hash ^ (text.codePointAt(index) ?? 0), 16_777_619);
+  }
+  hash = Math.imul(hash ^ (hash >>> 15), 2_246_822_507);
+  hash = Math.imul(hash ^ (hash >>> 13), 3_266_489_909);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 4_294_967_296;
+};
+
+export type Tile = { column: number; row: number; width: number; height: number; big: boolean };
+
+/**
+Where each of a page's photos sits on the 6 × 6 grid, and whether its tile is big. The layout is chosen at random,
+then flipped sideways and upside down at random, but from the post and the page, so a page looks the same every
+time it shows (and the same as in the app).
+*/
+export const mosaic = (count: number, seed: string): Tile[] => {
+  const options = TEMPLATES[Math.min(Math.max(count, 1), PER_PAGE)];
+  const cells = options[Math.floor(stableRandom(seed) * options.length)];
+  const flipX = stableRandom(`${seed}:x`) < 0.5;
+  const flipY = stableRandom(`${seed}:y`) < 0.5;
+  return cells.map(([column, row, width, height]) => ({
+    column: flipX ? 6 - column - width : column,
+    row: flipY ? 6 - row - height : row,
+    width,
+    height,
+    big: width * height >= 12,
+  }));
+};
+
+/**
+Where a photo sits in a tile it fills, so its faces show rather than the middle of it (P158): the middle of all its
+faces, as near the tile's middle as the photo allows. A position along each axis, as CSS's object-position takes
+it. No faces, or no size yet: undefined (the middle).
+*/
+export const facePosition = (faces: AssetFaceResponseDto[] | undefined, tileWidth: number, tileHeight: number) => {
+  const face = faces?.[0];
+  if (!faces || !face || face.imageWidth <= 0 || face.imageHeight <= 0 || tileWidth <= 0 || tileHeight <= 0) {
+    return;
+  }
+  const { imageWidth, imageHeight } = face;
+  const scale = Math.max(tileWidth / imageWidth, tileHeight / imageHeight);
+  const axis = (from: number, to: number, image: number, tile: number) => {
+    const overflow = image * scale - tile;
+    if (overflow <= 0.5) {
+      return '50%';
+    }
+    const middle = ((from + to) / 2) * scale;
+    const offset = Math.min(Math.max(middle - tile / 2, 0), overflow);
+    return `${Math.round((offset / overflow) * 100)}%`;
+  };
+  const left = axis(
+    Math.min(...faces.map((f) => f.boundingBoxX1)),
+    Math.max(...faces.map((f) => f.boundingBoxX2)),
+    imageWidth,
+    tileWidth,
+  );
+  const top = axis(
+    Math.min(...faces.map((f) => f.boundingBoxY1)),
+    Math.max(...faces.map((f) => f.boundingBoxY2)),
+    imageHeight,
+    tileHeight,
+  );
+  return `${left} ${top}`;
+};

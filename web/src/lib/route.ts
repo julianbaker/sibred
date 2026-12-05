@@ -110,6 +110,8 @@ export const Route = {
   family: () => '/family/settings',
   familySetup: () => '/family/setup',
   familyPeople: () => '/family/people',
+  // family fork: Activity, the app's Feed (P147 part 2)
+  familyActivity: () => '/family/activity',
   familyPerson: ({ id }: { id: string }) => `/family/people/${id}`,
   familyUnidentified: () => '/family/people/unidentified',
   familyHidden: () => '/family/people/hidden',
