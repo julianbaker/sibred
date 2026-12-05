@@ -7678,7 +7678,7 @@
     },
     "/family/assets/{id}/likes": {
       "get": {
-        "description": "How many people liked the photo, and who.",
+        "description": "How many people liked the photo, and whether you did. Likes are anonymous.",
         "operationId": "getFamilyLikes",
         "parameters": [
           {
