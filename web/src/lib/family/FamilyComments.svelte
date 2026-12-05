@@ -1,3 +1,10 @@
+<script lang="ts" module>
+  import { SvelteMap as DraftMap } from 'svelte/reactivity';
+
+  // what's typed and not sent yet, per photo, so a draft stays with its photo and survives closing the panel (B228)
+  const drafts = new DraftMap<string, string>();
+</script>
+
 <script lang="ts">
   // family fork: a photo's family comments and the field to add one, in the look of Immich's own album comments
   // (ActivityViewer): each comment a gray bubble beside the writer's picture, the time under it, and a rounded
@@ -27,7 +34,14 @@
   });
 
   const comments = $derived(assetSocial.comments[assetId] ?? []);
-  let text = $state('');
+  const text = $derived(drafts.get(assetId) ?? '');
+  const setText = (value: string) => {
+    if (value) {
+      drafts.set(assetId, value);
+    } else {
+      drafts.delete(assetId);
+    }
+  };
   let sending = $state(false);
   let list = $state<HTMLElement>();
 
@@ -45,13 +59,18 @@
   });
 
   const send = async () => {
-    if (!text.trim() || sending) {
+    // the photo and text at the moment of sending, even if another photo opens while it sends (B228)
+    const id = assetId;
+    const body = text.trim();
+    if (!body || sending) {
       return;
     }
     sending = true;
     try {
-      await assetSocial.addComment(assetId, text.trim());
-      text = '';
+      await assetSocial.addComment(id, body);
+      if (drafts.get(id)?.trim() === body) {
+        drafts.delete(id);
+      }
       await tick();
       list?.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
     } catch (error) {
@@ -68,6 +87,20 @@
 
   // Enter sends; Shift-Enter starts a new line
   const onkeydown = (event: KeyboardEvent) => {
+    // Escape with something typed leaves the field and keeps the draft, rather than closing what's around it (B228)
+    if (event.key === 'Escape' && text) {
+      event.preventDefault();
+      event.stopPropagation();
+      const field = event.currentTarget as HTMLElement;
+      // focus stays in the comments panel, if there is one, rather than falling to the page
+      const panel = field.closest<HTMLElement>('aside[tabindex]');
+      if (panel) {
+        panel.focus();
+      } else {
+        field.blur();
+      }
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void send();
@@ -135,7 +168,7 @@
   <form {onsubmit} class={pinned ? 'border-t border-subtle p-3' : 'mt-4'}>
     <div class="flex items-end gap-2 rounded-3xl bg-gray-200 py-1 ps-4 pe-1 dark:bg-gray-800">
       <Textarea
-        bind:value={text}
+        bind:value={() => text, setText}
         rows={1}
         grow
         {onkeydown}
