@@ -39,14 +39,14 @@
 <aside
   transition:fly={phone.current ? { duration: 200, y: 400, opacity: 1 } : { duration: 150, x: 40 }}
   aria-label="Comments"
-  class="fixed z-50 flex flex-col bg-light max-md:inset-x-0 max-md:bottom-0 max-md:h-[75dvh] max-md:rounded-t-3xl max-md:shadow-2xl md:top-(--navbar-height) md:right-0 md:bottom-0 md:w-96 md:border-l md:border-subtle md:bg-subtle max-md:dark:bg-gray-900"
+  class="fixed z-50 flex flex-col bg-light max-md:inset-x-0 max-md:bottom-0 max-md:h-[75dvh] max-md:rounded-t-3xl max-md:shadow-2xl md:top-(--navbar-height) md:right-0 md:bottom-0 md:w-80 md:border-l md:bg-subtle xl:w-96 max-md:dark:bg-gray-900"
 >
   {#if phone.current}
     <div class="flex justify-center pt-2" aria-hidden="true">
       <div class="h-1.5 w-10 rounded-full bg-gray-300 dark:bg-gray-600"></div>
     </div>
   {/if}
-  <div class="flex items-center justify-between gap-2 py-2 ps-4 pe-2">
+  <div class="flex h-16 shrink-0 items-center justify-between gap-2 border-b ps-4 pe-2">
     <h2 class="text-lg font-semibold">Comments</h2>
     <IconButton icon={mdiClose} aria-label="Close" shape="round" color="secondary" variant="ghost" onclick={onClose} />
   </div>

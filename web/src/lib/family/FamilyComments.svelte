@@ -87,7 +87,7 @@
 </script>
 
 <div class={pinned ? 'flex min-h-0 grow flex-col' : 'flex flex-col'}>
-  <div bind:this={list} class={pinned ? 'min-h-0 grow immich-scrollbar overflow-y-auto px-4' : ''}>
+  <div bind:this={list} class={pinned ? 'min-h-0 grow immich-scrollbar overflow-y-auto px-4 pt-3' : ''}>
     {#if comments.length === 0}
       <Text size="small" color="muted" class={pinned ? 'py-2' : ''}>No comments yet.</Text>
     {/if}

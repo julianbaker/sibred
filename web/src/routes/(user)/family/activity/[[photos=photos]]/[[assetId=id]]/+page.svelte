@@ -150,40 +150,43 @@
 </script>
 
 <UserPageLayout title={data.meta.title}>
-  <div class="mx-auto w-full max-w-125 px-2 pb-8">
-    {#if !familyState.inFamily}
-      <Alert color="secondary" title="You're not in a family library yet." />
-    {:else}
-      <div class="flex flex-col divide-y dark:divide-gray-800">
-        {#each items as item (item.id)}
-          <FeedPost
-            {item}
-            person={item.userId ? personOf.get(item.userId) : undefined}
-            onOpen={open}
-            onComments={(assetId) => (commentsFor = assetId)}
-          />
-        {/each}
-      </div>
-
-      {#if loaded && items.length === 0 && !failed}
-        <div class="py-16">
-          <Text color="muted">Nothing yet. When someone in the family adds photos or comments, it shows here.</Text>
+  <!-- with the comments panel open on a computer, the column centers in the space left of it (B225) -->
+  <div class={['transition-[padding] duration-150', commentsFor && 'md:pe-80 xl:pe-96']}>
+    <div class="mx-auto w-full max-w-125 px-2 pb-8">
+      {#if !familyState.inFamily}
+        <Alert color="secondary" title="You're not in a family library yet." />
+      {:else}
+        <div class="flex flex-col divide-y dark:divide-gray-800">
+          {#each items as item (item.id)}
+            <FeedPost
+              {item}
+              person={item.userId ? personOf.get(item.userId) : undefined}
+              onOpen={open}
+              onComments={(assetId) => (commentsFor = assetId)}
+            />
+          {/each}
         </div>
-      {/if}
 
-      {#if failed}
-        <div class="flex flex-col items-start gap-2 py-8">
-          <Text color="muted">Couldn’t load Activity.</Text>
-          <Button size="small" variant="ghost" onclick={() => load(items.length === 0)}>Try Again</Button>
-        </div>
-      {:else if loading}
-        <div class="flex justify-center py-8"><LoadingSpinner /></div>
-      {/if}
+        {#if loaded && items.length === 0 && !failed}
+          <div class="py-16">
+            <Text color="muted">Nothing yet. When someone in the family adds photos or comments, it shows here.</Text>
+          </div>
+        {/if}
 
-      {#if loaded && nextCursor && !failed}
-        <div bind:this={sentinel} class="h-px"></div>
+        {#if failed}
+          <div class="flex flex-col items-start gap-2 py-8">
+            <Text color="muted">Couldn’t load Activity.</Text>
+            <Button size="small" variant="ghost" onclick={() => load(items.length === 0)}>Try Again</Button>
+          </div>
+        {:else if loading}
+          <div class="flex justify-center py-8"><LoadingSpinner /></div>
+        {/if}
+
+        {#if loaded && nextCursor && !failed}
+          <div bind:this={sentinel} class="h-px"></div>
+        {/if}
       {/if}
-    {/if}
+    </div>
   </div>
 </UserPageLayout>
 
