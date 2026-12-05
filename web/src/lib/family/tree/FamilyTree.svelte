@@ -13,16 +13,7 @@
     type FamilyRelationResponseDto,
   } from '@immich/sdk';
   import { Button, Icon, IconButton, Text } from '@immich/ui';
-  import {
-    mdiAccountCircleOutline,
-    mdiChevronDown,
-    mdiChevronUp,
-    mdiClose,
-    mdiFitToScreenOutline,
-    mdiMagnify,
-    mdiMinus,
-    mdiPlus,
-  } from '@mdi/js';
+  import { mdiChevronDown, mdiChevronUp, mdiClose, mdiFitToScreenOutline, mdiMinus, mdiPlus } from '@mdi/js';
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import PersonPicker from './PersonPicker.svelte';
@@ -38,11 +29,29 @@
     myUserId: string;
     onFocus: (id: string) => void;
     onChanged: () => Promise<void>;
+    /** '/' asks for the People bar's search (finding someone lives there, owner 2026-12-04). */
+    onSearch?: () => void;
+    /** Pets when People's Show Pets is off: left out of the tree, but still named where they're mentioned. */
+    hidePets?: boolean;
   };
-  let { people, relations, focusId, meId, canEdit, myUserId, onFocus, onChanged }: Props = $props();
+  let {
+    people,
+    relations,
+    focusId,
+    meId,
+    canEdit,
+    myUserId,
+    onFocus,
+    onChanged,
+    onSearch,
+    hidePets = false,
+  }: Props = $props();
 
   const byId = $derived(new Map(people.map((person) => [person.id, person])));
-  const graph = $derived(buildGraph(people, relations));
+  // relations to anyone left out are dropped with them (buildGraph skips people it doesn't have)
+  const graph = $derived(
+    buildGraph(hidePets ? people.filter((person) => person.kind !== FamilyPersonKind.Pet) : people, relations),
+  );
   // pets hang from their owners; they get no father, mother, partner or child slots
   const isPet = (id: string) => people.find((person) => person.id === id)?.kind === FamilyPersonKind.Pet;
   const layout = $derived(layoutTree(graph, focusId, { editable: canEdit, isPet }));
@@ -114,13 +123,12 @@
   /** On a phone the panel is one row (who is selected) until opened; on a computer it is always whole. */
   let panelExpanded = $state(false);
   let adding = $state<{ kind: RelativeKind; forId: string } | null>(null);
-  let searching = $state(false);
   let saving = $state(false);
   let linkCompanion = $state(true);
 
-  const choose = (id: string) => {
+  /** Centre on someone; also called by People's bar when a search picks someone (bind:this). */
+  export const choose = (id: string) => {
     adding = null;
-    searching = false;
     panelOpen = true;
     if (id !== focusId) {
       onFocus(id);
@@ -320,9 +328,8 @@
         break;
       }
       case 'Escape': {
-        if (adding || searching) {
+        if (adding) {
           adding = null;
-          searching = false;
         } else {
           panelOpen = false;
         }
@@ -330,7 +337,7 @@
       }
       case '/': {
         event.preventDefault();
-        searching = true;
+        onSearch?.();
         break;
       }
       case '+':
@@ -512,42 +519,8 @@
       {/each}
     </div>
 
-    <!-- controls -->
-    <div class="absolute top-3 left-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-2" data-no-pan>
-      {#if searching}
-        <div class="rounded-2xl bg-white p-2 shadow-lg dark:bg-gray-800">
-          <PersonPicker
-            {people}
-            placeholder="Find someone in the tree"
-            allowNew={false}
-            onPick={(person) => choose(person.id)}
-            onCancel={() => (searching = false)}
-          />
-        </div>
-      {:else}
-        <div>
-          <Button
-            size="small"
-            shape="round"
-            color="secondary"
-            leadingIcon={mdiMagnify}
-            onclick={() => (searching = true)}
-          >
-            Find someone
-          </Button>
-        </div>
-      {/if}
-    </div>
+    <!-- controls: finding someone is in People's bar; Go to Me was dropped as in the app (owner 2026-12-04) -->
     <div class="absolute top-3 right-3 flex flex-col gap-2" data-no-pan>
-      {#if meId}
-        <IconButton
-          icon={mdiAccountCircleOutline}
-          aria-label="Go to Me"
-          shape="round"
-          color="secondary"
-          onclick={() => choose(meId!)}
-        />
-      {/if}
       <IconButton
         icon={mdiPlus}
         aria-label="Zoom In"

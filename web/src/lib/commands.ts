@@ -1,3 +1,4 @@
+import { bookmarks } from '#lib/family/bookmarks.ts';
 import { familyState } from '#lib/family/family-state.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { readPreloadedQuery } from '#lib/queries/client.ts';
@@ -127,8 +128,9 @@ export const getPagesProvider = ($t: MessageFormatter) => {
       $if: () => authManager.authenticated,
     },
     {
-      title: $t('favorites'),
-      icon: mdiHeartOutline,
+      // family fork: Bookmarks in a family (P154)
+      title: bookmarks.on ? bookmarks.page : $t('favorites'),
+      icon: bookmarks.on ? bookmarks.icon : mdiHeartOutline,
       onAction: () => goto(Route.favorites()),
       $if: () => authManager.authenticated,
     },

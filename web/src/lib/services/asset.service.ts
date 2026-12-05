@@ -1,4 +1,5 @@
 import { ProjectionType } from '#lib/constants.ts';
+import { bookmarks } from '#lib/family/bookmarks.ts';
 import { familyState } from '#lib/family/family-state.svelte.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -240,9 +241,10 @@ export const getAssetActions = (
     onAction: () => slideshowStore.slideshowState.set(SlideshowState.PlaySlideshow),
   };
 
+  // family fork: Bookmark in a family (P154)
   const Favorite: ActionItem = {
-    title: $t('to_favorite'),
-    icon: mdiHeartOutline,
+    title: bookmarks.on ? bookmarks.add : $t('to_favorite'),
+    icon: bookmarks.on ? bookmarks.icon : mdiHeartOutline,
     // family fork: favorites are personal, on any photo the family shares (a viewer's too)
     $if: () => (isOwner || familyState.inFamily) && !asset.isFavorite,
     onAction: () => handleFavorite(asset),
@@ -250,8 +252,8 @@ export const getAssetActions = (
   };
 
   const Unfavorite: ActionItem = {
-    title: $t('unfavorite'),
-    icon: mdiHeart,
+    title: bookmarks.on ? bookmarks.remove : $t('unfavorite'),
+    icon: bookmarks.on ? bookmarks.iconOn : mdiHeart,
     $if: () => (isOwner || familyState.inFamily) && asset.isFavorite,
     onAction: () => handleUnfavorite(asset),
     shortcuts: [{ key: 'f' }],
@@ -483,7 +485,7 @@ const handleFavorite = async (asset: AssetResponseDto) => {
 
   try {
     const response = await updateAsset({ id: asset.id, updateAssetDto: { isFavorite: true } });
-    toastManager.primary($t('added_to_favorites'));
+    toastManager.primary(bookmarks.on ? bookmarks.added : $t('added_to_favorites'));
     eventManager.emit('AssetUpdate', response);
   } catch (error) {
     handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: asset.isFavorite } }));
@@ -495,7 +497,7 @@ const handleUnfavorite = async (asset: AssetResponseDto) => {
 
   try {
     const response = await updateAsset({ id: asset.id, updateAssetDto: { isFavorite: false } });
-    toastManager.primary($t('removed_from_favorites'));
+    toastManager.primary(bookmarks.on ? bookmarks.removed : $t('removed_from_favorites'));
     eventManager.emit('AssetUpdate', response);
   } catch (error) {
     handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: asset.isFavorite } }));
@@ -522,9 +524,13 @@ export const toggleFavoriteAssets = async (
     onFavorite?.(ids, isFavorite);
 
     toastManager.primary(
-      isFavorite
-        ? $t('added_to_favorites_count', { values: { count: ids.length } })
-        : $t('removed_from_favorites_count', { values: { count: ids.length } }),
+      bookmarks.on
+        ? isFavorite
+          ? bookmarks.addedCount(ids.length)
+          : bookmarks.removedCount(ids.length)
+        : isFavorite
+          ? $t('added_to_favorites_count', { values: { count: ids.length } })
+          : $t('removed_from_favorites_count', { values: { count: ids.length } }),
     );
   } catch (error) {
     handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: isFavorite } }));

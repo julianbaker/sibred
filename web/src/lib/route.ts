@@ -113,7 +113,9 @@ export const Route = {
   familyPerson: ({ id }: { id: string }) => `/family/people/${id}`,
   familyUnidentified: () => '/family/people/unidentified',
   familyHidden: () => '/family/people/hidden',
-  familyTree: (params?: { focus?: string }) => '/family/tree' + asQueryString(params),
+  // family fork: the Family Tree is People's Tree view (owner 2026-12-04)
+  familyTree: (params?: { focus?: string; choose?: boolean }) =>
+    '/family/people' + asQueryString({ view: 'tree', ...params, choose: params?.choose || undefined }),
   familyBrowse: (params: { people: string; mode?: 'any' | 'together'; title?: string }) =>
     '/family/browse' + asQueryString(params),
 

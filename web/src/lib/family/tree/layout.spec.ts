@@ -342,6 +342,17 @@ describe('pets', () => {
     // the owner stays straight above
     expect(tile(layout, 'Ann').x).toBe(tile(layout, 'Rex').x);
   });
+
+  it('leaves a pet out entirely when the family is passed without it (Show Pets off), keeping everyone else', () => {
+    // the People page builds the tree from everyone but the pets; their relations to people are dropped with them
+    const graph = buildGraph(people(['Ann', 'female'], ['Kid']), [parent('Ann', 'Rex'), parent('Ann', 'Kid')]);
+
+    const layout = layoutTree(graph, 'Ann', { editable: false });
+
+    const shown = layout.tiles.flatMap((t) => (t.kind === 'person' ? t.personId : [])).toSorted();
+    expect(shown).toEqual(['Ann', 'Kid']);
+    expect(layout.lines.some((line) => line.key.includes('Rex'))).toBe(false);
+  });
 });
 
 describe('people who are related two ways', () => {

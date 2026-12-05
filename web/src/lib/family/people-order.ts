@@ -13,6 +13,16 @@ export const peoplePrefs = persisted<{ sort: PeopleSort; withoutPhotos: boolean;
   { sort: 'closest', withoutPhotos: false, shown: 'all' },
 );
 
+/** How People shows everyone: the family tree (the default), a grid of faces, or a list (owner 2026-12-04). */
+export type PeopleView = 'tree' | 'grid' | 'list';
+export const PEOPLE_VIEWS: PeopleView[] = ['tree', 'grid', 'list'];
+
+/** People's view, and whether the tree shows pets (owner 2026-12-04: a show/hide pets switch); remembered here. */
+export const peopleView = persisted<{ view: PeopleView; treePets: boolean }>('family-people-view', {
+  view: 'tree',
+  treePets: true,
+});
+
 const EXACT = new Map<string, number>(
   Object.entries({
     self: 0,

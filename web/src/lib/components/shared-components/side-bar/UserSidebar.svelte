@@ -19,9 +19,10 @@
     mdiAccountOutline,
     mdiArchiveArrowDown,
     mdiArchiveArrowDownOutline,
+    mdiBookmark,
+    mdiBookmarkOutline,
     mdiCards,
     mdiCardsOutline,
-    mdiFamilyTree,
     mdiFolderOutline,
     mdiHeart,
     mdiHeartOutline,
@@ -53,28 +54,24 @@
 </script>
 
 <Sidebar ariaLabel={$t('primary')}>
-  <!-- family fork: a family library's menu (owner 2026-11-29). The places to browse, then each person's own
-       library. Explore, Sharing, Shared Links, Folders and Recently Added are
+  <!-- family fork: a family library's menu (owner 2026-11-29), led by the mobile app's tabs: Library and People
+       (Activity joins them with the feed), in that order (owner 2026-12-04, P147). People holds the family tree;
+       Favorites is Bookmarks, so the heart can mean Like (P154). Then each person's own library. Explore, Sharing, Shared Links, Folders and Recently Added are
        not offered (src/lib/family/retired-pages.ts); Memories and Tags are always here, whatever the person's
        own sidebar preferences say. Search is in the top bar. -->
   {#if familyState.inFamily}
-    <NavbarItem
-      title={$t('photos')}
-      href={Route.photos()}
-      icon={mdiImageMultipleOutline}
-      activeIcon={mdiImageMultiple}
-    />
+    <NavbarItem title="Library" href={Route.photos()} icon={mdiImageMultipleOutline} activeIcon={mdiImageMultiple} />
     <NavbarItem title={$t('people')} href={Route.familyPeople()} icon={mdiAccountOutline} activeIcon={mdiAccount} />
-    <NavbarItem title="Family Tree" href={Route.familyTree()} icon={mdiFamilyTree} />
     <!-- who is in the family, and inviting someone: for everyone (owner 2026-11-30); the admin's tools are inside -->
     <NavbarItem title="Family" href={Route.family()} icon={mdiAccountGroupOutline} activeIcon={mdiAccountGroup} />
     {#if config.map.enabled}
       <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
     {/if}
 
-    <NavbarGroup title={$t('library')} size="tiny" />
+    <!-- 'Collections', as Photos names this group: the top item is already Library -->
+    <NavbarGroup title="Collections" size="tiny" />
 
-    <NavbarItem title={$t('favorites')} href={Route.favorites()} icon={mdiHeartOutline} activeIcon={mdiHeart} />
+    <NavbarItem title="Bookmarks" href={Route.favorites()} icon={mdiBookmarkOutline} activeIcon={mdiBookmark} />
     <NavbarItem
       title={$t('albums')}
       href={Route.albums()}

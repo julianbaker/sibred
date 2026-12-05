@@ -1,5 +1,6 @@
 <script lang="ts">
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { toggleFavoriteAssets } from '#lib/services/asset.service.ts';
@@ -16,8 +17,25 @@
 
   let { onFavorite, menuItem = false, removeFavorite }: Props = $props();
 
-  let text = $derived(removeFavorite ? $t('remove_from_favorites') : $t('to_favorite'));
-  let icon = $derived(removeFavorite ? mdiHeartMinusOutline : mdiHeartOutline);
+  // family fork: Bookmark in a family (P154)
+  let text = $derived(
+    bookmarks.on
+      ? removeFavorite
+        ? bookmarks.remove
+        : bookmarks.add
+      : removeFavorite
+        ? $t('remove_from_favorites')
+        : $t('to_favorite'),
+  );
+  let icon = $derived(
+    bookmarks.on
+      ? removeFavorite
+        ? bookmarks.iconRemove
+        : bookmarks.icon
+      : removeFavorite
+        ? mdiHeartMinusOutline
+        : mdiHeartOutline,
+  );
 
   let loading = $state(false);
 

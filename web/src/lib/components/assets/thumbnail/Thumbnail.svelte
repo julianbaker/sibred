@@ -1,6 +1,7 @@
 <script lang="ts">
   import Thumbhash from '#lib/components/Thumbhash.svelte';
   import { ProjectionType } from '#lib/constants.ts';
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
@@ -321,7 +322,13 @@
         <!-- Favorite asset star -->
         {#if !authManager.isSharedLink && asset.isFavorite}
           <div class="absolute inset-s-2 bottom-2 z-2">
-            <Icon data-testid="favorite-icon" icon={mdiHeart} size="24" class="text-white" />
+            <!-- family fork: a bookmark in a family (P154) -->
+            <Icon
+              data-testid="favorite-icon"
+              icon={bookmarks.on ? bookmarks.iconOn : mdiHeart}
+              size="24"
+              class="text-white"
+            />
           </div>
         {/if}
 
