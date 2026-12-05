@@ -838,7 +838,8 @@ export class FamilyPeopleService extends BaseService {
     };
   }
 
-  // likes are public, and anyone in the family may like any shared photo, viewers too; nobody is told (owner 2026-12-04)
+  // anyone in the family may like any shared photo, viewers too; nobody is told (owner 2026-12-04); likes are
+  // anonymous: a count, never who liked (owner 2026-12-05)
 
   async getLikes(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
     const membership = await requireFamilyRole(this.familyRepository, auth);
@@ -862,15 +863,7 @@ export class FamilyPeopleService extends BaseService {
 
   private async likesOf(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
     const rows = await this.familyRepository.getLikes(assetId);
-    return {
-      count: rows.length,
-      likedByMe: rows.some((row) => row.userId === auth.user.id),
-      likes: rows.map((row) => ({
-        userId: row.userId,
-        userName: row.userName,
-        createdAt: row.createdAt as unknown as Date,
-      })),
-    };
+    return { count: rows.length, likedByMe: rows.some((row) => row.userId === auth.user.id) };
   }
 
   async deleteComment(auth: AuthDto, id: string): Promise<void> {

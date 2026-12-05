@@ -1721,16 +1721,13 @@ export class FamilyRepository {
 
   // likes
 
-  /** Who liked a photo, newest first. */
+  /** A photo's likes, for counting and for whether you liked it; never sent on (likes are anonymous). */
   @GenerateSql({ params: [DummyValue.UUID] })
   getLikes(assetId: string) {
     return this.db
       .selectFrom('family_asset_like')
-      .innerJoin('user', 'user.id', 'family_asset_like.userId')
-      .select(['family_asset_like.userId', 'user.name as userName', 'family_asset_like.createdAt'])
+      .select('family_asset_like.userId')
       .where('family_asset_like.assetId', '=', assetId)
-      .orderBy('family_asset_like.createdAt', 'desc')
-      .orderBy('family_asset_like.userId', 'desc')
       .execute();
   }
 

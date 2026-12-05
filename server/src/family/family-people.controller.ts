@@ -184,7 +184,7 @@ export class FamilyPeopleController {
 
   @Get('assets/:id/likes')
   @Authenticated()
-  @Endpoint({ summary: 'Likes on a photo', description: 'How many people liked the photo, and who.', history: added() })
+  @Endpoint({ summary: 'Likes on a photo', description: 'How many people liked the photo, and whether you did. Likes are anonymous.', history: added() })
   getFamilyLikes(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyLikesResponseDto> {
     return this.service.getLikes(auth, id);
   }

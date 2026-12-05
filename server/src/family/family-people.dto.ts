@@ -170,15 +170,6 @@ const FamilyLikesResponseSchema = z
   .object({
     count: z.number().int().describe('How many people liked the photo'),
     likedByMe: z.boolean().describe('Whether you liked it'),
-    likes: z
-      .array(
-        z.object({
-          userId: z.uuidv4(),
-          userName: z.string(),
-          createdAt: isoDatetimeToDate,
-        }),
-      )
-      .describe('Who liked it, newest first'),
   })
   .meta({ id: 'FamilyLikesResponseDto' });
 

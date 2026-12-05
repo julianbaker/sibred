@@ -1856,12 +1856,6 @@ export type FamilyLikesResponseDto = {
     count: number;
     /** Whether you liked it */
     likedByMe: boolean;
-    /** Who liked it, newest first */
-    likes: {
-        createdAt: string;
-        userId: string;
-        userName: string;
-    }[];
 };
 export type FamilyRelationshipDto = {
     /** Stable key, e.g. grandparent, first cousin */
