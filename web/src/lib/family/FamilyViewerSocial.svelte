@@ -56,7 +56,7 @@
     variant="ghost"
     shape="round"
     color="secondary"
-    class={['h-10 gap-1', value > 0 ? 'ps-2 pe-3' : 'w-10 px-0']}
+    class="h-10 gap-1 {value > 0 ? 'ps-2 pe-3' : 'w-10 px-0'}"
     aria-label={value > 0 ? `${label}, ${value.toLocaleString()}` : label}
     aria-pressed={pressed}
     {title}
