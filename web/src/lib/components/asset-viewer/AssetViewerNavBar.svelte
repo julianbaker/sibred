@@ -94,7 +94,11 @@
   </div>
 
   <div
-    class="dark -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
+    class={[
+      'dark -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0',
+      // family fork: closer together on a phone, so Likes and Comments with large counts still fit (B224)
+      familyState.inFamily && 'max-sm:gap-0',
+    ]}
     data-testid="asset-viewer-navbar-actions"
   >
     {#if assetViewerManager.isImageLoading}
@@ -122,15 +126,21 @@
     <div class={familyState.inFamily ? 'contents max-sm:hidden' : 'contents'}>
       <ActionButton action={Actions.Copy} />
     </div>
-    <ActionButton action={Actions.SharedLinkDownload} />
-    <!-- family fork: Likes and Comments with their counts, beside the other actions (P147 part 2, P153) -->
-    {#if familyState.inFamily && !sharedLink}
+    <!-- family fork: on a phone, Download and Edit move into More so Likes and Comments fit (owner 2026-12-05, B224) -->
+    <div class={familyState.inFamily ? 'contents max-sm:hidden' : 'contents'}>
+      <ActionButton action={Actions.SharedLinkDownload} />
+    </div>
+    <!-- family fork: Likes and Comments with their counts, beside the other actions (P147 part 2, P153); not on
+      photos in the Trash, which can't be liked or commented on -->
+    {#if familyState.inFamily && !sharedLink && !asset.isTrashed}
       <FamilyViewerSocial assetId={asset.id} />
     {/if}
     <ActionButton action={Actions.Info} />
     <ActionButton action={Actions.Favorite} />
     <ActionButton action={Actions.Unfavorite} />
-    <ActionButton action={Actions.Edit} />
+    <div class={familyState.inFamily ? 'contents max-sm:hidden' : 'contents'}>
+      <ActionButton action={Actions.Edit} />
+    </div>
 
     {#if isOwner}
       <DeleteAction {asset} {onAction} {preAction} {onUndoDelete} />
@@ -140,7 +150,10 @@
       <ButtonContextMenu direction="left" align="top-right" color="secondary" title={$t('more')} icon={mdiDotsVertical}>
         <ActionMenuItem action={Actions.PlaySlideshow} />
         {#if familyState.inFamily}
-          <div class="sm:hidden"><ActionMenuItem action={Actions.Copy} /></div>
+          <div class="sm:hidden">
+            <ActionMenuItem action={Actions.Edit} />
+            <ActionMenuItem action={Actions.Copy} />
+          </div>
         {/if}
 
         <ActionMenuItem action={Actions.Download} />
