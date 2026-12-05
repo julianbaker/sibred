@@ -24,19 +24,22 @@ export class FamilyState {
   }
 
   /**
-  Loads the membership once. A failed request is not kept: the next call asks again. The in-flight
-  request is shared, and forgotten as soon as it settles. Resolves once the membership is known for the
-  user as they are now, even if it was invalidated on the way.
+  Loads the membership once. A failed request is not kept: the next call asks again. Every caller while a
+  request is in flight shares one promise, which resolves once the membership is known for the user as they
+  are now: an answer dropped by an invalidation on the way is asked again for all of them, not only the
+  first (B232: the second sharer used to get the bare request and read "not in a family").
   */
   load(): Promise<void> {
     if (this.#loaded) {
       return Promise.resolve();
     }
-    if (this.#loading) {
-      return this.#loading;
-    }
+    this.#loading ??= this.#ask();
+    return this.#loading;
+  }
+
+  #ask(): Promise<void> {
     const generation = this.#generation;
-    const request = getMyFamily()
+    const settled: Promise<void> = getMyFamily()
       .then((family) => {
         if (generation === this.#generation) {
           this.inFamily = true;
@@ -54,15 +57,15 @@ export class FamilyState {
           this.noFamily = isHttpError(error) && error.status >= 400 && error.status < 500 && error.status !== 401;
         }
       })
-      .finally(() => {
-        if (this.#loading === request) {
+      .then(() => {
+        if (this.#loading === settled) {
           this.#loading = null;
         }
+        // forgotten while in flight (signing in announces the user more than once as a page loads): its answer
+        // was dropped, so everyone waiting is answered by a fresh ask, never told "not in a family"
+        return generation === this.#generation ? undefined : this.load();
       });
-    this.#loading = request;
-    // Forgotten while it was in flight (signing in announces the user more than once as a page loads): its answer
-    // was dropped, so whoever is waiting asks again rather than being told "not in a family"
-    return request.then(() => (generation === this.#generation ? undefined : this.load()));
+    return settled;
   }
 
   /** Forgets the membership: after signing in or out, or when a role may have changed. */

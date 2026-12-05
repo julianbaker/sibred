@@ -53,6 +53,22 @@ describe('FamilyState', () => {
     expect(state.role).toBe(FamilyRole.Member);
   });
 
+  it('a second caller sharing a request in flight also gets the answer as it is now (the /people race)', async () => {
+    const state = new FamilyState();
+    let resolve!: (value: { role: FamilyRole }) => void;
+    mocks.getMyFamily.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    const first = state.load();
+    const second = state.load();
+    state.invalidate();
+    mocks.getMyFamily.mockResolvedValueOnce({ role: FamilyRole.Member });
+    resolve({ role: FamilyRole.Admin });
+    await second;
+    expect(state.inFamily).toBe(true);
+    expect(state.role).toBe(FamilyRole.Member);
+    await first;
+    expect(mocks.getMyFamily).toHaveBeenCalledTimes(2);
+  });
+
   it('tells "in no family" (the server said so) from a question that failed', async () => {
     const state = new FamilyState();
     mocks.getMyFamily.mockRejectedValueOnce(new Error('offline'));
