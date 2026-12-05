@@ -8,6 +8,7 @@ import {
   FamilyAssetPersonResponseDto,
   FamilyCommentCreateDto,
   FamilyCommentResponseDto,
+  FamilyLikesResponseDto,
   FamilyPersonCoverDto,
   FamilyPersonCreateDto,
   FamilyPersonResponseDto,
@@ -834,6 +835,41 @@ export class FamilyPeopleService extends BaseService {
       text: comment.text,
       createdAt: comment.createdAt as unknown as Date,
       canDelete: true,
+    };
+  }
+
+  // likes are public, and anyone in the family may like any shared photo, viewers too; nobody is told (owner 2026-12-04)
+
+  async getLikes(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
+    const membership = await requireFamilyRole(this.familyRepository, auth);
+    await this.requireFamilyAsset(membership, assetId);
+    return this.likesOf(auth, assetId);
+  }
+
+  async like(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
+    const membership = await requireFamilyRole(this.familyRepository, auth);
+    await this.requireFamilyAsset(membership, assetId);
+    await this.familyRepository.addLike(auth.user.id, assetId);
+    return this.likesOf(auth, assetId);
+  }
+
+  async unlike(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
+    const membership = await requireFamilyRole(this.familyRepository, auth);
+    await this.requireFamilyAsset(membership, assetId);
+    await this.familyRepository.removeLike(auth.user.id, assetId);
+    return this.likesOf(auth, assetId);
+  }
+
+  private async likesOf(auth: AuthDto, assetId: string): Promise<FamilyLikesResponseDto> {
+    const rows = await this.familyRepository.getLikes(assetId);
+    return {
+      count: rows.length,
+      likedByMe: rows.some((row) => row.userId === auth.user.id),
+      likes: rows.map((row) => ({
+        userId: row.userId,
+        userName: row.userName,
+        createdAt: row.createdAt as unknown as Date,
+      })),
     };
   }
 

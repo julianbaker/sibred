@@ -1069,6 +1069,20 @@ where
   "id" = $1
   and "familyId" = $2
 
+-- FamilyRepository.getLikes
+select
+  "family_asset_like"."userId",
+  "user"."name" as "userName",
+  "family_asset_like"."createdAt"
+from
+  "family_asset_like"
+  inner join "user" on "user"."id" = "family_asset_like"."userId"
+where
+  "family_asset_like"."assetId" = $1
+order by
+  "family_asset_like"."createdAt" desc,
+  "family_asset_like"."userId" desc
+
 -- FamilyRepository.getReport
 select
   f."id" as "familyId",

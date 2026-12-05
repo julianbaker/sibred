@@ -1851,6 +1851,18 @@ export type FamilyAssetHistoryRevertDto = {
     /** The recorded change to change back */
     id: string;
 };
+export type FamilyLikesResponseDto = {
+    /** How many people liked the photo */
+    count: number;
+    /** Whether you liked it */
+    likedByMe: boolean;
+    /** Who liked it, newest first */
+    likes: {
+        createdAt: string;
+        userId: string;
+        userName: string;
+    }[];
+};
 export type FamilyRelationshipDto = {
     /** Stable key, e.g. grandparent, first cousin */
     key: string;
@@ -6066,6 +6078,47 @@ export function revertFamilyAssetHistory({ id, familyAssetHistoryRevertDto }: {
         method: "POST",
         body: familyAssetHistoryRevertDto
     })));
+}
+/**
+ * Unlike a photo
+ */
+export function unlikeFamilyAsset({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyLikesResponseDto;
+    }>(`/family/assets/${encodeURIComponent(id)}/like`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Like a photo
+ */
+export function likeFamilyAsset({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyLikesResponseDto;
+    }>(`/family/assets/${encodeURIComponent(id)}/like`, {
+        ...opts,
+        method: "PUT"
+    }));
+}
+/**
+ * Likes on a photo
+ */
+export function getFamilyLikes({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyLikesResponseDto;
+    }>(`/family/assets/${encodeURIComponent(id)}/likes`, {
+        ...opts
+    }));
 }
 /**
  * People in a photo

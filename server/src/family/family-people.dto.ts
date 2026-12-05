@@ -166,6 +166,22 @@ const FamilyCommentResponseSchema = z
   })
   .meta({ id: 'FamilyCommentResponseDto' });
 
+const FamilyLikesResponseSchema = z
+  .object({
+    count: z.number().int().describe('How many people liked the photo'),
+    likedByMe: z.boolean().describe('Whether you liked it'),
+    likes: z
+      .array(
+        z.object({
+          userId: z.uuidv4(),
+          userName: z.string(),
+          createdAt: isoDatetimeToDate,
+        }),
+      )
+      .describe('Who liked it, newest first'),
+  })
+  .meta({ id: 'FamilyLikesResponseDto' });
+
 export class FamilyPersonResponseDto extends createZodDto(FamilyPersonResponseSchema) {}
 export class FamilyPersonCreateDto extends createZodDto(FamilyPersonCreateSchema) {}
 export class FamilyPersonUpdateDto extends createZodDto(FamilyPersonUpdateSchema) {}
@@ -179,3 +195,4 @@ export class FamilyRelativesQueryDto extends createZodDto(FamilyRelativesQuerySc
 export class FamilyAssetPersonResponseDto extends createZodDto(FamilyAssetPersonResponseSchema) {}
 export class FamilyCommentCreateDto extends createZodDto(FamilyCommentCreateSchema) {}
 export class FamilyCommentResponseDto extends createZodDto(FamilyCommentResponseSchema) {}
+export class FamilyLikesResponseDto extends createZodDto(FamilyLikesResponseSchema) {}

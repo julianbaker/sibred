@@ -714,6 +714,43 @@ describe(FamilyPeopleService.name, () => {
       expect(await setupResult.sut.getComments(memberAuth, asset.id)).toEqual([]);
     });
 
+    it('lets everyone like any photo, viewers too, and everyone sees who liked it', async () => {
+      const setupResult = setup();
+      const { admin, member, memberAuth, viewerAuth, adminAuth } = await newFamily(setupResult);
+      const { asset } = await setupResult.ctx.newAsset({ ownerId: admin.id });
+
+      expect(await setupResult.sut.getLikes(memberAuth, asset.id)).toEqual({ count: 0, likedByMe: false, likes: [] });
+
+      // the owner can like their own photo
+      await setupResult.sut.like(adminAuth, asset.id);
+      const afterMember = await setupResult.sut.like(memberAuth, asset.id);
+      expect(afterMember).toMatchObject({ count: 2, likedByMe: true });
+      // liking twice changes nothing
+      expect(await setupResult.sut.like(memberAuth, asset.id)).toMatchObject({ count: 2 });
+
+      const asViewer = await setupResult.sut.like(viewerAuth, asset.id);
+      expect(asViewer.count).toBe(3);
+      expect(asViewer.likedByMe).toBe(true);
+      expect(asViewer.likes.map((like) => like.userId)).toEqual(expect.arrayContaining([admin.id, member.id]));
+      expect(asViewer.likes.find((like) => like.userId === member.id)?.userName).toBe(member.name);
+
+      const unliked = await setupResult.sut.unlike(viewerAuth, asset.id);
+      expect(unliked).toMatchObject({ count: 2, likedByMe: false });
+      // unliking what you never liked changes nothing
+      expect(await setupResult.sut.unlike(viewerAuth, asset.id)).toMatchObject({ count: 2 });
+      expect(await setupResult.sut.getLikes(memberAuth, asset.id)).toMatchObject({ count: 2, likedByMe: true });
+    });
+
+    it('refuses likes on photos outside the family', async () => {
+      const setupResult = setup();
+      const { memberAuth } = await newFamily(setupResult);
+      const { user: outsider } = await setupResult.ctx.newUser();
+      const { asset } = await setupResult.ctx.newAsset({ ownerId: outsider.id });
+
+      await expect(setupResult.sut.like(memberAuth, asset.id)).rejects.toThrow('not found in the family');
+      await expect(setupResult.sut.getLikes(memberAuth, asset.id)).rejects.toThrow('not found in the family');
+    });
+
     it('refuses photos outside the family', async () => {
       const setupResult = setup();
       const { memberAuth } = await newFamily(setupResult);

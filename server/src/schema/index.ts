@@ -1,6 +1,7 @@
 import { Database, Extensions, Generated, Int8 } from '@immich/sql-tools';
 import { FamilyAppLoginCodeTable } from 'src/family/schema/family-app-login-code.table.js';
 import { FamilyAssetFavoriteTable } from 'src/family/schema/family-asset-favorite.table.js';
+import { FamilyAssetLikeTable } from 'src/family/schema/family-asset-like.table.js';
 import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
 import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
 import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
@@ -155,6 +156,7 @@ export class ImmichDatabase {
     FamilyAppLoginCodeTable,
     FamilyPartnerGrantTable,
     FamilyAssetFavoriteTable,
+    FamilyAssetLikeTable,
     FamilyAlbumGrantTable,
     FaceSearchTable,
     GeodataPlacesTable,
@@ -321,6 +323,7 @@ export interface DB {
   family_app_login_code: FamilyAppLoginCodeTable;
   family_partner_grant: FamilyPartnerGrantTable;
   family_asset_favorite: FamilyAssetFavoriteTable;
+  family_asset_like: FamilyAssetLikeTable;
   family_album_grant: FamilyAlbumGrantTable;
 
   session: SessionTable;

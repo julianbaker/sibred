@@ -7,6 +7,7 @@ import {
   FamilyAssetPersonResponseDto,
   FamilyCommentCreateDto,
   FamilyCommentResponseDto,
+  FamilyLikesResponseDto,
   FamilyPersonCoverDto,
   FamilyPersonCreateDto,
   FamilyPersonResponseDto,
@@ -179,6 +180,31 @@ export class FamilyPeopleController {
     @Body() dto: FamilyCommentCreateDto,
   ): Promise<FamilyCommentResponseDto> {
     return this.service.createComment(auth, id, dto);
+  }
+
+  @Get('assets/:id/likes')
+  @Authenticated()
+  @Endpoint({ summary: 'Likes on a photo', description: 'How many people liked the photo, and who.', history: added() })
+  getFamilyLikes(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyLikesResponseDto> {
+    return this.service.getLikes(auth, id);
+  }
+
+  @Put('assets/:id/like')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Like a photo',
+    description: 'Like a family photo; liking it again changes nothing.',
+    history: added(),
+  })
+  likeFamilyAsset(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyLikesResponseDto> {
+    return this.service.like(auth, id);
+  }
+
+  @Delete('assets/:id/like')
+  @Authenticated()
+  @Endpoint({ summary: 'Unlike a photo', description: 'Take back your like.', history: added() })
+  unlikeFamilyAsset(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyLikesResponseDto> {
+    return this.service.unlike(auth, id);
   }
 
   @Delete('comments/:id')

@@ -1719,6 +1719,33 @@ export class FamilyRepository {
     await this.db.deleteFrom('family_comment').where('id', '=', id).execute();
   }
 
+  // likes
+
+  /** Who liked a photo, newest first. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getLikes(assetId: string) {
+    return this.db
+      .selectFrom('family_asset_like')
+      .innerJoin('user', 'user.id', 'family_asset_like.userId')
+      .select(['family_asset_like.userId', 'user.name as userName', 'family_asset_like.createdAt'])
+      .where('family_asset_like.assetId', '=', assetId)
+      .orderBy('family_asset_like.createdAt', 'desc')
+      .orderBy('family_asset_like.userId', 'desc')
+      .execute();
+  }
+
+  async addLike(userId: string, assetId: string): Promise<void> {
+    await this.db.insertInto('family_asset_like').values({ userId, assetId }).onConflict((oc) => oc.doNothing()).execute();
+  }
+
+  async removeLike(userId: string, assetId: string): Promise<void> {
+    await this.db
+      .deleteFrom('family_asset_like')
+      .where('userId', '=', userId)
+      .where('assetId', '=', assetId)
+      .execute();
+  }
+
   /** Counts for checking a migration: everything the family should now share. */
   @GenerateSql({ params: [DummyValue.UUID] })
   async getReport(familyId: string): Promise<FamilyReport> {
