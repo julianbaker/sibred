@@ -134,7 +134,7 @@
   };
 
   const handleFavorite = async () => {
-    if (!album || !album.isActivityEnabled) {
+    if (familyState.inFamily || !album || !album.isActivityEnabled) {
       return;
     }
 
@@ -382,7 +382,8 @@
     }
   });
   $effect(() => {
-    if (album && isShared && asset.id) {
+    // family fork: Immich's album likes and comments aren't used in a family, so they aren't asked for (B231)
+    if (!familyState.inFamily && album && isShared && asset.id) {
       handlePromiseError(activityManager.init(album.id, asset.id));
     }
   });

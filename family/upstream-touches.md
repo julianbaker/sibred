@@ -138,3 +138,4 @@ Every upstream file the fork changes, and why. Check these first when merging an
 | `web/src/lib/components/shared-components/side-bar/UserSidebar.svelte`, `web/src/lib/route.ts` (`Route.familyActivity()`) | in a family the menu has Activity after People | the mobile app's Activity tab (P147 part 2, P160) |
 | `web/src/routes/(user)/+layout.ts` | a link to a photo that is gone (400/404) opens its page without the viewer | not Immich's error page with a stack trace for a deleted family photo (B231) |
 | `web/src/lib/managers/AssetCacheManager.svelte.ts` | the asset, OCR and face caches clear on sign-out | the next account on a shared tab sees nothing cached for the last (B230) |
+| `web/src/lib/components/asset-viewer/AssetViewer.svelte` | in a family, Immich's album activity is not asked for, and its like shortcut does nothing | family likes and comments replace it (B231) |
