@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Icon, Modal, ModalBody } from '@immich/ui';
   import { mdiInformationOutline } from '@mdi/js';
@@ -35,7 +36,7 @@
         { key: ['Ctrl', '⇧', 'k'], action: $t('open_the_search_filters') },
       ],
       actions: [
-        { key: ['f'], action: $t('favorite_or_unfavorite_photo') },
+        { key: ['f'], action: bookmarks.on ? 'Bookmark or remove bookmark' : $t('favorite_or_unfavorite_photo') },
         { key: ['i'], action: $t('show_or_hide_info') },
         { key: ['s'], action: $t('stack_selected_photos') },
         { key: ['l'], action: $t('add_to_album') },

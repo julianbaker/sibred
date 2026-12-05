@@ -74,6 +74,8 @@
   const inTree = (id: string | null) => !!id && treePeople.some((person) => person.id === id);
   const treeFocus = $derived(inTree(focusId) ? focusId : inTree(meId) ? meId : null);
   const named = $derived(treePeople.filter((person) => person.name).sort(bySurname));
+  // a pet can't be you (B232)
+  const whoChoices = $derived(named.filter((person) => !isPet(person)));
 
   const focusOn = (id: string) => {
     focusId = id;
@@ -184,7 +186,8 @@
     </div>
   {:else if view === 'tree'}
     <!-- the bar on top on a computer; in a phone browser it's fixed at the bottom, so the tree leaves room for it -->
-    <div class="flex h-full flex-col gap-3 pb-20 md:pb-0">
+    <!-- pt-2 as in Grid and List, so the bar stays put when the view changes (B232) -->
+    <div class="flex h-full flex-col gap-3 pt-2 pb-20 md:pb-0">
       <PeopleBar {people} bind:query bind:input={searchInput} onPick={pickInBar} />
       {#if named.length === 0}
         <div class="max-w-3xl">
@@ -201,7 +204,7 @@
             <Text color="muted">Find yourself to see your family around you, or choose anyone to explore theirs.</Text>
           </div>
           <ul class="-mx-2 grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-y-2">
-            {#each named as person (person.id)}
+            {#each whoChoices as person (person.id)}
               <li>
                 <button
                   type="button"
@@ -295,7 +298,7 @@
       {/if}
 
       {#if familyState.canContribute}
-        <div>
+        <div class="flex">
           <Button href={Route.family()} shape="round" variant="outline">
             {familyState.isAdmin ? 'Invite Someone' : 'Request an Invite'}
           </Button>

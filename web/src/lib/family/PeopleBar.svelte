@@ -14,6 +14,7 @@
     type PeopleView,
   } from '#lib/family/people-order.ts';
   import { Route } from '#lib/route.ts';
+  import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
   import { FamilyPersonKind, type FamilyPersonResponseDto } from '@immich/sdk';
   import { IconButton, MenuItemType, menuManager, type MenuItems } from '@immich/ui';
   import { mdiCheck, mdiClose, mdiFilterVariant, mdiMagnify } from '@mdi/js';
@@ -52,7 +53,9 @@
       .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
       .slice(0, 8);
   });
-  const showList = $derived(open && matches.length > 0);
+  // suggestions only in the tree, where a pick moves it; Grid and List narrow the page itself as you type, so a list
+  // over it would hide what it narrows to (B232)
+  const showList = $derived(view === 'tree' && open && query.trim() !== '');
 
   $effect(() => {
     if (active >= matches.length) {
@@ -84,9 +87,10 @@
         break;
       }
       case 'Enter': {
-        if (showList) {
+        const person = showList ? matches.at(active) : undefined;
+        if (person) {
           event.preventDefault();
-          choose(matches[active]);
+          choose(person);
         }
         break;
       }
@@ -127,7 +131,7 @@
   const filtered = $derived(
     view === 'tree'
       ? !$peopleView.treePets
-      : $peoplePrefs.shown !== 'all' || $peoplePrefs.sort !== 'closest' || $peoplePrefs.withoutPhotos || !!query.trim(),
+      : $peoplePrefs.shown !== 'all' || $peoplePrefs.sort !== 'closest' || $peoplePrefs.withoutPhotos,
   );
 
   const openFilters = async (event: MouseEvent) => {
@@ -163,16 +167,25 @@
               onAction: () => ($peoplePrefs.withoutPhotos = !$peoplePrefs.withoutPhotos),
             },
           ];
+    // the pages of faces not shown here, linked from the menu as the design has them (B232)
+    const pages: MenuItems = [
+      { title: 'Unidentified', icon: NO_CHECK, onAction: () => void goto(Route.familyUnidentified()) },
+      { title: 'Hidden', icon: NO_CHECK, onAction: () => void goto(Route.familyHidden()) },
+    ];
     await menuManager.show({
       target: event.currentTarget as HTMLElement,
       position: 'top-left',
-      items: [...viewItems, MenuItemType.Divider, ...rest],
+      items: [...viewItems, MenuItemType.Divider, ...rest, MenuItemType.Divider, ...pages],
     });
   };
 </script>
 
+<!-- under the sidebar when it's open over the page on a phone (B232) -->
 <div
-  class="fixed inset-x-0 bottom-0 z-20 border-t bg-light p-3 md:static md:z-auto md:border-0 md:bg-transparent md:p-0"
+  class={[
+    'fixed inset-x-0 bottom-0 z-20 border-t bg-light p-3 md:static md:z-auto md:border-0 md:bg-transparent md:p-0',
+    sidebarStore.isOpen && 'max-md:invisible',
+  ]}
 >
   <div class="relative flex max-w-xl items-center gap-2">
     <IconButton
@@ -204,7 +217,7 @@
         aria-expanded={showList}
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={showList ? `${listId}-${active}` : undefined}
+        aria-activedescendant={showList && matches.length > 0 ? `${listId}-${active}` : undefined}
         class="w-full rounded-full border border-gray-300 bg-white py-2 ps-10 pe-10 text-sm outline-none focus:border-primary dark:border-gray-600 dark:bg-gray-800 [&::-webkit-search-cancel-button]:hidden"
       />
       {#if query}
@@ -225,8 +238,18 @@
           id={listId}
           role="listbox"
           aria-label="People"
-          class="absolute inset-x-0 bottom-full z-30 mb-2 flex flex-col overflow-hidden rounded-xl border bg-white shadow-lg md:top-full md:bottom-auto md:mt-2 md:mb-0 dark:border-gray-700 dark:bg-gray-800"
+          class="absolute inset-x-0 bottom-full z-30 mb-2 flex max-h-[min(24rem,50dvh)] flex-col overflow-y-auto rounded-xl border bg-white shadow-lg md:top-full md:bottom-auto md:mt-2 md:mb-0 dark:border-gray-700 dark:bg-gray-800"
         >
+          {#if matches.length === 0}
+            <li
+              role="option"
+              aria-selected="false"
+              aria-disabled="true"
+              class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400"
+            >
+              No Results
+            </li>
+          {/if}
           {#each matches as person, index (person.id)}
             <li
               id="{listId}-{index}"
@@ -238,7 +261,13 @@
               onpointerdown={(event) => (event.preventDefault(), choose(person))}
               onpointerenter={() => (active = index)}
             >
-              <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} class="size-8" />
+              <FamilyFace
+                id={person.id}
+                name={person.name}
+                hasPhotos={person.faceCount > 0}
+                class="size-8"
+                textClass="text-sm"
+              />
               <span class="flex min-w-0 flex-col">
                 <span class="truncate font-semibold">{person.name}</span>
                 {#if person.relationToMe}

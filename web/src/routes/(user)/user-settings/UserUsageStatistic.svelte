@@ -2,6 +2,7 @@
   import { getHeatmapRange } from '#lib';
   import CalendarHeatmap from '#lib/components/CalendarHeatmap.svelte';
   import Skeleton from '#lib/elements/Skeleton.svelte';
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { getAlbumStatisticsQuery } from '#lib/queries/album.query.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import {
@@ -80,7 +81,7 @@
     </TableHeader>
     <TableBody>
       {@render row($t('timeline'), timelineStats)}
-      {@render row($t('favorites'), favoriteStats)}
+      {@render row(bookmarks.on ? bookmarks.page : $t('favorites'), favoriteStats)}
       {@render row($t('archive'), archiveStats)}
       {@render row($t('trash'), trashStats)}
     </TableBody>

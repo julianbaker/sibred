@@ -7,14 +7,17 @@ import { Route } from '#lib/route.ts';
 import { copyToClipboard } from '#lib/utils.ts';
 import { ThemePreference, defaultProvider, screencastManager, themeManager, type ActionItem } from '@immich/ui';
 import {
+  mdiAccountGroupOutline,
   mdiAccountMultipleOutline,
   mdiAccountOutline,
   mdiArchiveArrowDownOutline,
   mdiBookshelf,
+  mdiCardsOutline,
   mdiCog,
   mdiContentDuplicate,
   mdiCrosshairsGps,
   mdiFolderOutline,
+  mdiForumOutline,
   mdiHeartOutline,
   mdiImageAlbum,
   mdiImageMultipleOutline,
@@ -39,6 +42,7 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 
 export const getPagesProvider = ($t: MessageFormatter) => {
+  const workflows = () => goto(Route.workflows());
   const adminPages: ActionItem[] = [
     {
       title: $t('admin.user_management'),
@@ -186,7 +190,46 @@ export const getPagesProvider = ($t: MessageFormatter) => {
       onAction: () => goto(Route.userSettings()),
       $if: () => authManager.authenticated,
     },
-  ].map((route) => ({ $if: () => authManager.authenticated, ...route }));
+  ].map((route) => ({
+    ...route,
+    // family fork: in a family the palette lists the sidebar's pages (familyPages) instead (B232)
+    $if: () => authManager.authenticated && !familyState.inFamily && (route.$if?.() ?? true),
+  }));
+
+  // family fork: the family sidebar's pages, in its order and with its names (P147, B232); retired pages left out
+  const familyPages: ActionItem[] = [
+    { title: 'Library', icon: mdiImageMultipleOutline, onAction: () => goto(Route.photos()) },
+    { title: $t('people'), icon: mdiAccountOutline, onAction: () => goto(Route.familyPeople()) },
+    { title: 'Activity', icon: mdiForumOutline, onAction: () => goto(Route.familyActivity()) },
+    { title: 'Family', icon: mdiAccountGroupOutline, onAction: () => goto(Route.family()) },
+    {
+      title: $t('map'),
+      icon: mdiMapOutline,
+      onAction: () => goto(Route.map()),
+      $if: () => readPreloadedQuery(getUserConfigQuery()).map.enabled,
+    },
+    { title: bookmarks.page, icon: bookmarks.icon, onAction: () => goto(Route.favorites()) },
+    { title: $t('albums'), icon: mdiImageAlbum, onAction: () => goto(Route.albums()) },
+    { title: $t('memories'), icon: mdiCardsOutline, onAction: () => goto(Route.memories()) },
+    { title: $t('tags'), icon: mdiTagMultipleOutline, onAction: () => goto(Route.tags()) },
+    {
+      title: $t('utilities'),
+      icon: mdiToolboxOutline,
+      onAction: () => goto(Route.utilities()),
+      $if: () => authManager.user.isAdmin,
+    },
+    { title: $t('archive'), icon: mdiArchiveArrowDownOutline, onAction: () => goto(Route.archive()) },
+    {
+      title: $t('trash'),
+      icon: mdiTrashCanOutline,
+      onAction: () => goto(Route.trash()),
+      $if: () => readPreloadedQuery(getUserConfigQuery()).trash.enabled,
+    },
+    { title: $t('admin.user_settings'), icon: mdiCog, onAction: () => goto(Route.userSettings()) },
+  ].map((route) => ({
+    ...route,
+    $if: () => authManager.authenticated && familyState.inFamily && (route.$if?.() ?? true),
+  }));
 
   const utilityPages: ActionItem[] = [
     {
@@ -207,11 +250,20 @@ export const getPagesProvider = ($t: MessageFormatter) => {
     {
       title: $t('workflows'),
       icon: mdiStateMachine,
-      onAction: () => goto(Route.workflows()),
+      onAction: workflows,
     },
-  ].map((route) => ({ ...route, $if: () => authManager.authenticated }));
+  ].map((route) => ({
+    ...route,
+    // family fork: Utilities are for whoever runs the server, and Workflows are retired, in a family (B232)
+    $if: () =>
+      authManager.authenticated &&
+      (!familyState.inFamily || (authManager.user.isAdmin && route.onAction !== workflows)),
+  }));
 
-  return defaultProvider({ name: $t('page'), actions: [...userPages, ...utilityPages, ...adminPages] });
+  return defaultProvider({
+    name: $t('page'),
+    actions: [...familyPages, ...userPages, ...utilityPages, ...adminPages],
+  });
 };
 
 const getMyImmichLink = () => {

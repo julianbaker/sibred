@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { mapSettings, type MapSettings } from '#lib/stores/preferences.store.ts';
   import { Button, DatePicker, Field, FormModal, Select, Stack, Switch } from '@immich/ui';
   import { DateTime, Duration } from 'luxon';
@@ -24,7 +25,7 @@
     <Field label={$t('allow_dark_mode')}>
       <Switch bind:checked={settings.allowDarkMode} />
     </Field>
-    <Field label={$t('only_favorites')}>
+    <Field label={bookmarks.on ? 'Only Bookmarks' : $t('only_favorites')}>
       <Switch bind:checked={settings.onlyFavorites} />
     </Field>
     <Field label={$t('include_archived')}>

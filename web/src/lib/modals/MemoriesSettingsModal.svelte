@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { userPreferencesManager, type MemoriesPreferences } from '#lib/managers/user-preferences-manager.svelte.ts';
   import { Field, FormModal, Stack, Switch } from '@immich/ui';
   import { t } from 'svelte-i18n';
@@ -20,7 +21,7 @@
     <Field label={$t('memories_show_upcoming')}>
       <Switch bind:checked={settings.showUpcoming} />
     </Field>
-    <Field label={$t('only_favorites')}>
+    <Field label={bookmarks.on ? 'Only Bookmarks' : $t('only_favorites')}>
       <Switch bind:checked={settings.onlyFavorites} />
     </Field>
   </Stack>

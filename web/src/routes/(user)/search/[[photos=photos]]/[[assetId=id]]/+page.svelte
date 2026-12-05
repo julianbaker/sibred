@@ -14,6 +14,7 @@
   import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { QueryParameter } from '#lib/constants.ts';
+  import { bookmarks } from '#lib/family/bookmarks.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { searchManager } from '#lib/managers/search-manager.svelte.ts';
@@ -178,7 +179,7 @@
       takenAfter: $t('start_date'),
       takenBefore: $t('end_date'),
       visibility: $t('in_archive'),
-      isFavorite: $t('favorite'),
+      isFavorite: bookmarks.on ? bookmarks.add : $t('favorite'),
       isNotInAlbum: $t('not_in_any_album'),
       type: $t('media_type'),
       // family fork: "Context" is Immich's word for a search by what's in the picture

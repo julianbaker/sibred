@@ -20,14 +20,20 @@
       .join(' · ');
 </script>
 
-<ul class="flex flex-col divide-y rounded-xl border dark:divide-gray-700 dark:border-gray-700">
+<ul class="flex flex-col divide-y overflow-hidden rounded-xl border dark:divide-gray-700 dark:border-gray-700">
   {#each people as person (person.id)}
     <li>
       <a
         href={Route.familyPerson({ id: person.id })}
         class="flex items-center gap-3 px-3 py-2 transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
       >
-        <FamilyFace id={person.id} name={person.name} hasPhotos={person.faceCount > 0} class="size-12 shrink-0" />
+        <FamilyFace
+          id={person.id}
+          name={person.name}
+          hasPhotos={person.faceCount > 0}
+          class="size-12 shrink-0"
+          textClass="text-lg"
+        />
         <span class="flex min-w-0 flex-col">
           <span class="truncate font-semibold {person.name ? '' : 'text-primary'}">{label(person)}</span>
           {#if detail(person)}
