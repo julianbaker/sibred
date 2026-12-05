@@ -6,7 +6,7 @@
   import { assetSocial } from '#lib/family/asset-social.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
-  import { Button, Icon, IconButton } from '@immich/ui';
+  import { Button, Icon } from '@immich/ui';
   import { mdiCommentOutline, mdiHeart, mdiHeartOutline } from '@mdi/js';
   import { tick } from 'svelte';
 
@@ -38,7 +38,8 @@
       await tick();
       const section = document.querySelector('#family-comments');
       if (section) {
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        // to the newest comment and the field under it (B231)
+        section.scrollIntoView({ behavior: 'smooth', block: 'end' });
         return;
       }
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -46,48 +47,35 @@
   };
 </script>
 
-<!-- the same size as the bar's other buttons; with a count, the count follows the icon -->
+<!--
+  the same size as the bar's other buttons; with a count, the count follows the icon. One button either way, so it
+  keeps keyboard focus when its count goes from 0 to 1 (B227)
+-->
 {#snippet counted(icon: string, value: number, label: string, title: string, onclick: () => void, pressed?: boolean)}
-  {#if value > 0}
-    <Button
-      variant="ghost"
-      shape="round"
-      color="secondary"
-      class="h-10 gap-1 ps-2 pe-3"
-      aria-label={label}
-      aria-pressed={pressed}
-      {title}
-      {onclick}
-    >
-      <Icon {icon} size="24" aria-hidden />
+  <Button
+    variant="ghost"
+    shape="round"
+    color="secondary"
+    class={['h-10 gap-1', value > 0 ? 'ps-2 pe-3' : 'w-10 px-0']}
+    aria-label={value > 0 ? `${label}, ${value.toLocaleString()}` : label}
+    aria-pressed={pressed}
+    {title}
+    {onclick}
+  >
+    <Icon {icon} size="24" aria-hidden />
+    {#if value > 0}
       {value.toLocaleString()}
-    </Button>
-  {:else}
-    <IconButton
-      {icon}
-      variant="ghost"
-      shape="round"
-      color="secondary"
-      aria-label={label}
-      aria-pressed={pressed}
-      {title}
-      {onclick}
-    />
-  {/if}
+    {/if}
+  </Button>
 {/snippet}
 
+<!-- the heart's name stays Like; aria-pressed says whether it's on (B227) -->
 {@render counted(
   likes?.likedByMe ? mdiHeart : mdiHeartOutline,
   likes?.count ?? 0,
-  likes?.likedByMe ? 'Unlike' : 'Like',
+  'Like',
   likes?.likedByMe ? 'Unlike' : 'Like',
   () => void toggleLike(),
   likes?.likedByMe ?? false,
 )}
-{@render counted(
-  mdiCommentOutline,
-  commentCount,
-  commentCount === 1 ? '1 comment' : `${commentCount} comments`,
-  'Comments',
-  () => void openComments(),
-)}
+{@render counted(mdiCommentOutline, commentCount, 'Comments', 'Comments', () => void openComments())}
