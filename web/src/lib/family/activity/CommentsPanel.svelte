@@ -39,7 +39,7 @@
 <aside
   transition:fly={phone.current ? { duration: 200, y: 400, opacity: 1 } : { duration: 150, x: 40 }}
   aria-label="Comments"
-  class="fixed z-50 flex flex-col bg-light max-md:inset-x-0 max-md:bottom-0 max-md:h-[75dvh] max-md:rounded-t-3xl max-md:shadow-2xl max-md:dark:bg-gray-900 md:top-(--navbar-height) md:right-0 md:bottom-0 md:w-96 md:border-l md:border-subtle md:bg-subtle"
+  class="fixed z-50 flex flex-col bg-light max-md:inset-x-0 max-md:bottom-0 max-md:h-[75dvh] max-md:rounded-t-3xl max-md:shadow-2xl md:top-(--navbar-height) md:right-0 md:bottom-0 md:w-96 md:border-l md:border-subtle md:bg-subtle max-md:dark:bg-gray-900"
 >
   {#if phone.current}
     <div class="flex justify-center pt-2" aria-hidden="true">
