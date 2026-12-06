@@ -1,6 +1,6 @@
 // family fork: Activity, the mobile app's Feed (P152, renamed P160) in the web app (P147 part 2). The logic here is
 // the app's (src/lib/feed.ts, src/components/feed-post.tsx), so a post looks the same in both.
-import type { AssetFaceResponseDto, FamilyFeedItemDto } from '@immich/sdk';
+import type { AssetFaceResponseDto, FamilyCommentResponseDto, FamilyFeedItemDto } from '@immich/sdk';
 
 export const PAGE_SIZE = 20;
 /** Photos per mosaic page. */
@@ -33,8 +33,69 @@ export const feedTime = (iso: string, now = new Date()) => {
   });
 };
 
-/** "added 12 photos", "added a photo". The feed sends only ids, so videos count as photos, as in Photos' own counts. */
-export const addedLabel = (count: number) => (count === 1 ? 'added a photo' : `added ${count} photos`);
+const counted = (count: number, noun: string) => (count === 1 ? `a ${noun}` : `${count.toLocaleString()} ${noun}s`);
+
+/** "added 12 photos", "added a video", "added 3 photos and a video" (P163): `count` is photos and videos together. */
+export const addedLabel = (count: number, videos = 0) => {
+  const photos = count - videos;
+  if (videos <= 0) {
+    return `added ${counted(count, 'photo')}`;
+  }
+  return photos > 0
+    ? `added ${counted(photos, 'photo')} and ${counted(videos, 'video')}`
+    : `added ${counted(videos, 'video')}`;
+};
+
+/** A video's length as Immich's grid shows it: 0:42, 05:42, 1:05:42. */
+export const videoLength = (milliseconds: number) => {
+  const total = Math.floor(milliseconds / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`;
+  }
+  return total < 60 ? `0:${seconds}` : `${String(minutes).padStart(2, '0')}:${seconds}`;
+};
+
+export type Commenter = { userId: string | null; userName: string | null };
+
+/**
+A comment post's header after the first name (P162, owner 2026-12-05): "commented", "and Mom commented", "and 2 others
+commented". `commenters` are the post's writers, latest first; the first is the one named.
+*/
+export const commentedBy = (commenters: Commenter[]): { second?: string; others?: number } => {
+  if (commenters.length === 2) {
+    return { second: commenters[1].userName ?? 'Someone' };
+  }
+  return commenters.length > 2 ? { others: commenters.length - 1 } : {};
+};
+
+/**
+A comment post as it stands with the photo's comments loaded (P162): the comments of its day still there, so a deleted
+latest comment hands the post to the one before it, and a post whose comments are all gone goes (B231). The day is
+the post's first comment to its latest, as the server grouped them. Undefined while the photo's comments aren't loaded.
+*/
+export const commentPost = (item: FamilyFeedItemDto, loaded: FamilyCommentResponseDto[] | undefined) => {
+  if (!loaded || !item.startedAt) {
+    return;
+  }
+  const from = Date.parse(item.startedAt);
+  const to = Date.parse(item.createdAt);
+  const comments = loaded
+    .filter((comment) => {
+      const at = Date.parse(comment.createdAt);
+      return at >= from && at <= to;
+    })
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const commenters: Commenter[] = [];
+  for (const { userId, userName } of comments) {
+    if (commenters.every((commenter) => commenter.userId !== userId)) {
+      commenters.push({ userId, userName });
+    }
+  }
+  return { latest: comments.at(0), commenters };
+};
 
 /** Splits a post's photos into pages of up to six. */
 export const toPages = (ids: string[]) => {

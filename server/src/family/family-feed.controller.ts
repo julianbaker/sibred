@@ -22,7 +22,7 @@ export class FamilyFeedController {
   @Endpoint({
     summary: 'Get the family feed',
     description:
-      'Everyone’s recent activity, yours included, newest first: uploads grouped by person (today by upload session, earlier days by day) and comments on photos you can see. Every member, viewers too.',
+      'Everyone’s recent activity, yours included, newest first: uploads grouped by person (today by upload session, earlier days by day) and comments on photos you can see, one post per photo per day. Every member, viewers too.',
     history: new HistoryBuilder().added('v3.4.2'),
   })
   getFamilyFeed(@Auth() auth: AuthDto, @Query() dto: FamilyFeedQueryDto): Promise<FamilyFeedResponseDto> {

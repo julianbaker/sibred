@@ -3,7 +3,7 @@ import { Insertable, Kysely, RawBuilder, Updateable, sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { AlbumUserRole, AssetFileType, AssetVisibility, SourceType } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetType, AssetVisibility, SourceType } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
@@ -38,7 +38,10 @@ export type FeedPhotoGroupRow = {
   userId: string;
   userName: string;
   assetIds: string[];
+  /** Per photo of `assetIds`: a video's length in milliseconds, or null for a photo. */
+  durations: Array<number | null>;
   count: number;
+  videoCount: number;
   startedAt: Date;
   createdAt: Date;
   cursorAt: string;
@@ -51,6 +54,9 @@ export type FeedCommentRow = {
   assetId: string;
   text: string;
   createdAt: Date;
+  startedAt: Date;
+  commentCount: number;
+  commenters: Array<{ userId: string | null; userName: string | null }>;
   cursorAt: string;
 };
 
@@ -1585,7 +1591,7 @@ export class FamilyRepository {
     const { rows } = await sql<FeedPhotoGroupRow>`
       with "visible" as (
         select
-          a."id", a."ownerId", a."createdAt",
+          a."id", a."ownerId", a."createdAt", a."type", a."duration",
           (a."createdAt" at time zone ${timeZone})::date as "day",
           (a."createdAt" at time zone ${timeZone})::date >= (${now}::timestamptz at time zone ${timeZone})::date as "today"
         from "asset" a
@@ -1600,7 +1606,9 @@ export class FamilyRepository {
       ),
       "grouped" as (
         select "ownerId", min("createdAt") as "startedAt", max("createdAt") as "createdAt", count(*)::int as "count",
-          (array_agg("id" order by "createdAt" desc, "id" desc))[1:${FEED_ITEM_ASSET_CAP}] as "assetIds"
+          (count(*) filter (where "type" = ${AssetType.Video}))::int as "videoCount",
+          (array_agg("id" order by "createdAt" desc, "id" desc))[1:${FEED_ITEM_ASSET_CAP}] as "assetIds",
+          (array_agg(case when "type" = ${AssetType.Video} then coalesce("duration", 0) end order by "createdAt" desc, "id" desc))[1:${FEED_ITEM_ASSET_CAP}] as "durations"
         from (
           select mk.*,
             case when "today" then 's' || (sum("breaks") over (partition by "ownerId", "today" order by "createdAt", "id"))::text
@@ -1612,7 +1620,8 @@ export class FamilyRepository {
       "items" as (
         select
           g."ownerId"::text || '_' || (floor(extract(epoch from g."startedAt") * 1000))::bigint::text as "id",
-          g."ownerId" as "userId", u."name" as "userName", g."assetIds", g."count", g."startedAt", g."createdAt",
+          g."ownerId" as "userId", u."name" as "userName", g."assetIds", g."durations", g."count", g."videoCount",
+          g."startedAt", g."createdAt",
           to_char(g."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP}) as "cursorAt"
         from "grouped" g
         inner join "user" u on u."id" = g."ownerId"
@@ -1631,14 +1640,17 @@ export class FamilyRepository {
   uploads' times are compared at that precision.
   */
   @GenerateSql({ params: [DummyValue.UUID, { userId: DummyValue.UUID, from: DummyValue.DATE, to: DummyValue.DATE }] })
-  async getFeedGroupPhotos(familyId: string, options: { userId: string; from: Date; to: Date }): Promise<string[]> {
+  async getFeedGroupPhotos(
+    familyId: string,
+    options: { userId: string; from: Date; to: Date },
+  ): Promise<{ assetIds: string[]; durations: Array<number | null> }> {
     const { userId, from, to } = options;
     const rows = await this.db
       .selectFrom('asset')
       .innerJoin('family_member', (join) =>
         join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
       )
-      .select('asset.id')
+      .select(['asset.id', 'asset.type', 'asset.duration'])
       .where('asset.ownerId', '=', userId)
       .where('asset.deletedAt', 'is', null)
       .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
@@ -1647,43 +1659,63 @@ export class FamilyRepository {
       .orderBy('asset.createdAt', 'desc')
       .orderBy('asset.id', 'desc')
       .execute();
-    return rows.map((row) => row.id);
+    return {
+      assetIds: rows.map((row) => row.id),
+      durations: rows.map((row) => (row.type === AssetType.Video ? (row.duration ?? 0) : null)),
+    };
   }
 
-  /** Comments on the family's shared photos (FAMILY_VISIBILITIES), newest first, from `before` on. */
-  @GenerateSql({ params: [DummyValue.UUID, { limit: 21, before: undefined }] })
-  async getFeedComments(familyId: string, options: { limit: number; before?: FeedCursor }): Promise<FeedCommentRow[]> {
-    const { limit, before } = options;
-    let query = this.db
-      .selectFrom('family_comment')
-      .innerJoin('asset', 'asset.id', 'family_comment.assetId')
-      .innerJoin('family_member', (join) =>
-        join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
+  /**
+  Comments on the family's shared photos (FAMILY_VISIBILITIES) as posts, newest first: one per photo per local day
+  in `timeZone` (owner 2026-12-05, P162), named by its latest comment (its id, text and writer), with how many
+  comments it holds and who wrote them, latest first. Posts are built over all matching comments, then cut at the
+  cursor, so paging never splits one.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, { timeZone: 'UTC', limit: 21, before: undefined }] })
+  async getFeedComments(
+    familyId: string,
+    options: { timeZone: string; limit: number; before?: FeedCursor },
+  ): Promise<FeedCommentRow[]> {
+    const { timeZone, limit, before } = options;
+    const after = before
+      ? sql`where ("createdAt", "id"::text collate "C") < (${before.at}::timestamptz, ${before.id}::text collate "C")`
+      : sql``;
+    const { rows } = await sql<FeedCommentRow>`
+      with "visible" as (
+        select c."id", c."userId", u."name" as "userName", c."assetId", c."text", c."createdAt",
+          (c."createdAt" at time zone ${timeZone})::date as "day"
+        from "family_comment" c
+        inner join "asset" a on a."id" = c."assetId"
+        inner join "family_member" m on m."userId" = a."ownerId" and m."familyId" = ${familyId}
+        left join "user" u on u."id" = c."userId"
+        where c."familyId" = ${familyId} and a."deletedAt" is null and a."visibility" in (${sql.join(FAMILY_VISIBILITIES)})
+      ),
+      "grouped" as (
+        select "assetId", "day", min("createdAt") as "startedAt", count(*)::int as "commentCount",
+          (array_agg("id" order by "createdAt" desc, "id"::text collate "C" desc))[1] as "latestId"
+        from "visible"
+        group by "assetId", "day"
+      ),
+      "items" as (
+        select l."id", l."userId", l."userName", l."assetId", l."text", l."createdAt", g."startedAt", g."commentCount",
+          (
+            select json_agg(json_build_object('userId', w."userId", 'userName', w."userName") order by w."last" desc)
+            from (
+              select v."userId", max(v."userName") as "userName", max(v."createdAt") as "last"
+              from "visible" v
+              where v."assetId" = g."assetId" and v."day" = g."day"
+              group by v."userId"
+            ) w
+          ) as "commenters",
+          to_char(l."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP}) as "cursorAt"
+        from "grouped" g
+        inner join "visible" l on l."id" = g."latestId"
       )
-      .leftJoin('user', 'user.id', 'family_comment.userId')
-      .select([
-        'family_comment.id',
-        'family_comment.userId',
-        'family_comment.assetId',
-        'family_comment.text',
-        'family_comment.createdAt',
-        'user.name as userName',
-        sql<string>`to_char("family_comment"."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP})`.as('cursorAt'),
-      ])
-      .where('family_comment.familyId', '=', familyId)
-      .where('asset.deletedAt', 'is', null)
-      .where('asset.visibility', 'in', FAMILY_VISIBILITIES);
-    if (before) {
-      query = query.where(
-        sql<boolean>`("family_comment"."createdAt", "family_comment"."id"::text collate "C") < (${before.at}::timestamptz, ${before.id}::text collate "C")`,
-      );
-    }
-    const rows = await query
-      .orderBy('family_comment.createdAt', 'desc')
-      .orderBy(sql`"family_comment"."id"::text collate "C"`, 'desc')
-      .limit(limit)
-      .execute();
-    return rows as unknown as FeedCommentRow[];
+      select * from "items" ${after}
+      order by "createdAt" desc, "id"::text collate "C" desc
+      limit ${limit}
+    `.execute(this.db);
+    return rows;
   }
 
   // comments

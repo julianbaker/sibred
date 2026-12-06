@@ -1,7 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import request from 'supertest';
-import { AssetVisibility } from 'src/enum.js';
+import { AssetType, AssetVisibility } from 'src/enum.js';
 import { FamilyFeedController } from 'src/family/family-feed.controller.js';
 import { FamilyFeedService } from 'src/family/family-feed.service.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -264,6 +264,9 @@ describe('GET /family/feed', () => {
         text: 'Nice one',
         assetId: today,
         createdAt: '2026-12-03T11:00:00.000Z',
+        startedAt: '2026-12-03T11:00:00.000Z',
+        commentCount: 1,
+        commenters: [{ userId: f.ann.id, userName: 'Ann' }],
       });
     });
 
@@ -271,9 +274,11 @@ describe('GET /family/feed', () => {
       const f = await newFamily();
       const familyId = await familyIdOf(f.ann.id);
       const photo = await upload(f.ann.id, '2026-11-20T10:00:00Z');
-      // many comments at the very same instant, and uploads in groups of every kind
+      // comments at the very same instant on photos of their own (a photo's comments of a day are one post), and
+      // uploads in groups of every kind
       for (let i = 0; i < 7; i++) {
-        await comment(familyId, photo, f.bob.id, `tie ${i}`, '2026-12-01T10:00:00Z');
+        const own = await upload(f.ann.id, `2026-11-19T1${i}:00:00Z`);
+        await comment(familyId, own, f.bob.id, `tie ${i}`, '2026-12-01T10:00:00Z');
       }
       for (let day = 1; day <= 6; day++) {
         await upload(f.ann.id, `2026-11-${20 + day}T10:00:00Z`);
@@ -285,7 +290,7 @@ describe('GET /family/feed', () => {
       }
 
       const all = await itemsOf(f.viewer, { size: 50 });
-      expect(all.length).toBe(1 + 7 + 6 * 3 + 4);
+      expect(all.length).toBe(1 + 1 + 7 + 6 * 3 + 4);
       for (const size of [1, 2, 3, 5, 7]) {
         const paged = await getAllPages(f.viewer, size);
         expect(paged.map((item) => item.id)).toEqual(all.map((item: any) => item.id));
@@ -303,6 +308,69 @@ describe('GET /family/feed', () => {
       const second = await feedBody(f.ann, { size: 1, before: first.nextCursor });
       expect(second.items.map((item: any) => [item.userId, item.count])).toEqual([[f.ann.id, 2]]);
       expect(second.nextCursor).toBeNull();
+    });
+
+    it('makes one post of a photo’s comments of a day, named by the latest, with who wrote them', async () => {
+      const f = await newFamily();
+      const familyId = await familyIdOf(f.ann.id);
+      const photo = await upload(f.ann.id, '2026-11-20T10:00:00Z');
+      const other = await upload(f.ann.id, '2026-11-20T10:05:00Z');
+      // in Los Angeles: Dec 1 (two writers, three comments), Dec 2 (one), and the other photo on Dec 1
+      await comment(familyId, photo, f.bob.id, 'First', '2026-12-01T18:00:00Z');
+      await comment(familyId, photo, f.admin.id, 'Second', '2026-12-01T19:00:00Z');
+      const latest = await comment(familyId, photo, f.bob.id, 'Third', '2026-12-01T20:00:00Z');
+      const nextDay = await comment(familyId, photo, f.ann.id, 'Next day', '2026-12-02T09:00:00Z'); // 01:00 Dec 2 there
+      const elsewhere = await comment(familyId, other, f.ann.id, 'Other photo', '2026-12-01T21:00:00Z');
+
+      const laItems = await itemsOf(f.viewer, { timeZone: 'America/Los_Angeles' });
+      const comments = laItems.filter((item: any) => item.type === 'comment');
+      expect(comments.map((item: any) => item.id)).toEqual([nextDay, elsewhere, latest]);
+      expect(comments[2]).toEqual({
+        type: 'comment',
+        id: latest,
+        userId: f.bob.id,
+        userName: 'Bob',
+        text: 'Third',
+        assetId: photo,
+        createdAt: '2026-12-01T20:00:00.000Z',
+        startedAt: '2026-12-01T18:00:00.000Z',
+        commentCount: 3,
+        commenters: [
+          { userId: f.bob.id, userName: 'Bob' },
+          { userId: f.admin.id, userName: f.admin.name },
+        ],
+      });
+
+      // in UTC the 09:00 comment is Dec 2 too, but 18:00-21:00 Dec 1 stay one day: same posts
+      const utcItems = await itemsOf(f.viewer);
+      const utc = utcItems.filter((item: any) => item.type === 'comment');
+      expect(utc.map((item: any) => [item.id, item.commentCount])).toEqual([
+        [nextDay, 1],
+        [elsewhere, 1],
+        [latest, 3],
+      ]);
+      // a comment just after midnight UTC on Dec 2 is still Dec 1 in Los Angeles, and joins that day's post
+      const late = await comment(familyId, photo, f.admin.id, 'Late', '2026-12-02T03:00:00Z');
+      const laAfter = await itemsOf(f.viewer, { timeZone: 'America/Los_Angeles' });
+      const la = laAfter.filter((item: any) => item.assetId === photo);
+      expect(la.map((item: any) => [item.id, item.commentCount, item.text])).toEqual([
+        [nextDay, 1, 'Next day'],
+        [late, 4, 'Late'],
+      ]);
+      expect(la[1].commenters.map((commenter: any) => commenter.userId)).toEqual([f.admin.id, f.bob.id]);
+    });
+
+    it('counts videos and gives each photo of a group its length, null for photos', async () => {
+      const f = await newFamily();
+      const video = await upload(f.ann.id, '2026-12-03T12:02:00Z', { type: AssetType.Video, duration: 42_000 });
+      const photo = await upload(f.ann.id, '2026-12-03T12:01:00Z');
+      const noLength = await upload(f.ann.id, '2026-12-03T12:00:00Z', { type: AssetType.Video, duration: null });
+
+      const [item] = await itemsOf(f.viewer);
+      expect(item.assetIds).toEqual([video, photo, noLength]);
+      expect(item.durations).toEqual([42_000, null, 0]);
+      expect(item.count).toBe(3);
+      expect(item.videoCount).toBe(2);
     });
 
     it('is empty with no activity', async () => {
@@ -417,6 +485,7 @@ describe('GET /family/feed/photos', () => {
     const { status, body } = await getPhotos(f.bob, rangeOf(item));
     expect(status).toBe(200);
     expect(body.assetIds).toEqual(ids.toReversed());
+    expect(body.durations).toEqual(ids.map(() => null));
   });
 
   it('keeps to the item: not the uploader’s other groups, nor anyone else’s photos in its time', async () => {

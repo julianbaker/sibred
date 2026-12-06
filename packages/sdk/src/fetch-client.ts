@@ -1877,25 +1877,38 @@ export type FamilyBrandingResponseDto = {
     /** Text shown in place of a logo on the website; empty when the server has no family features (stock branding) */
     wordmark: string;
 };
+export type FamilyFeedCommenterDto = {
+    /** Null once the commenter’s account is gone */
+    userId: string | null;
+    userName: string | null;
+};
 export type FamilyFeedItemDto = {
-    /** Comment: the photo it is on */
+    /** Comment: the photo the comments are on */
     assetId?: string;
     /** Photos: the group’s photos, newest first (capped; see `count`) */
     assetIds?: string[];
-    /** Photos: how many photos the group has in all */
+    /** Comment: how many comments the post holds (that day’s) */
+    commentCount?: number;
+    /** Comment: who wrote the post’s comments, each once, latest first */
+    commenters?: FamilyFeedCommenterDto[];
+    /** Photos: how many photos and videos the group has in all */
     count?: number;
-    /** When the item happened: the latest upload in a group, or the comment */
+    /** When the item happened: the latest upload in a group, or the latest comment */
     createdAt: string;
-    /** Stable item id: the comment id, or the uploader and the start of the group */
+    /** Per photo of `assetIds`, in the same order: a video’s length in milliseconds, or null for a photo */
+    durations?: (number | null)[];
+    /** Item id: the uploader and the start of a photos group (stable), or a comment post’s latest comment id */
     id: string;
-    /** Photos: the first upload in the group */
+    /** Photos: the first upload in the group. Comment: the post’s first comment */
     startedAt?: string;
-    /** Comment: the text */
+    /** Comment: the latest comment’s text */
     text?: string;
     "type": FamilyFeedItemType;
-    /** Who uploaded or commented (null once a commenter’s account is gone) */
+    /** Who uploaded, or wrote the latest comment (null once a commenter’s account is gone) */
     userId: string | null;
     userName: string | null;
+    /** Photos: how many of `count` are videos */
+    videoCount?: number;
 };
 export type FamilyFeedResponseDto = {
     /** Newest first */
@@ -1906,6 +1919,8 @@ export type FamilyFeedResponseDto = {
 export type FamilyFeedPhotosResponseDto = {
     /** Every photo of the item, newest first */
     assetIds: string[];
+    /** Per photo of `assetIds`, in the same order: a video’s length in milliseconds, or null for a photo */
+    durations: (number | null)[];
 };
 export type FamilyHistoryResponseDto = {
     action: string;

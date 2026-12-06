@@ -3,13 +3,26 @@
   // six in a bento of mixed sizes, different on every page, scrolled sideways (a swipe on a phone), with page dots
   // under them and, on a computer, previous and next arrows on hover. No "+N".
   import FeedTile from '#lib/family/activity/FeedTile.svelte';
-  import { PER_PAGE, mosaic, pageDots, toPages } from '#lib/family/activity/feed.ts';
+  import { PER_PAGE, mosaic, pageDots, toPages, videoLength } from '#lib/family/activity/feed.ts';
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
   import { IconButton } from '@immich/ui';
   import { mdiChevronLeft, mdiChevronRight } from '@mdi/js';
 
-  type Props = { ids: string[]; seed: string; onOpen: (id: string) => void };
-  let { ids, seed, onOpen }: Props = $props();
+  type Props = {
+    ids: string[];
+    /** Per photo of `ids`: a video's length in milliseconds, or null for a photo (P163). */
+    durations?: Array<number | null>;
+    seed: string;
+    onOpen: (id: string) => void;
+  };
+  let { ids, durations = [], seed, onOpen }: Props = $props();
+
+  const labelOf = (index: number) => {
+    const duration = durations[index];
+    return duration === null || duration === undefined
+      ? `Photo ${index + 1} of ${ids.length}`
+      : `Video ${index + 1} of ${ids.length}, ${videoLength(duration)}`;
+  };
 
   const pages = $derived(toPages(ids));
   let page = $state(0);
@@ -88,7 +101,8 @@
               id={onPage[index]}
               {tile}
               near={onScreen && Math.abs(pageIndex - page) <= 1}
-              label="Photo {pageIndex * PER_PAGE + index + 1} of {ids.length}"
+              label={labelOf(pageIndex * PER_PAGE + index)}
+              duration={durations[pageIndex * PER_PAGE + index]}
               {onOpen}
             />
           {/each}

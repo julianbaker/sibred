@@ -104,7 +104,11 @@ with
   ),
   grants as (
     insert into
-      "family_partner_grant" ("sharedById", "sharedWithId", "previousInTimeline")
+      "family_partner_grant" (
+        "sharedById",
+        "sharedWithId",
+        "previousInTimeline"
+      )
     select
       "sharedById",
       "sharedWithId",
@@ -131,7 +135,7 @@ set
   "inTimeline" = true
 where
   "partner"."inTimeline" = false
-rollback
+commit
 
 -- FamilyRepository.removePartnerMesh
 with
@@ -239,6 +243,15 @@ with
       before
     where
       not "existed"
+      -- a role the family changes: any difference when refreshing; otherwise only cutting a Viewer back
+      or (
+        "prev" != "role"
+        and "prev" != $6
+        and (
+          false
+          or "role" = $7
+        )
+      )
     on conflict ("albumId", "userId") do nothing
   )
 insert into
@@ -249,8 +262,18 @@ select
   "role"
 from
   desired
-on conflict ("albumId", "userId") do nothing
-rollback
+  -- viewers are viewers in albums, whatever an owner or an earlier role gave them
+on conflict ("albumId", "userId") do update
+set
+  "role" = excluded."role"
+where
+  "album_user"."role" != excluded."role"
+  and "album_user"."role" != $8
+  and (
+    false
+    or excluded."role" = $9
+  )
+commit
 
 -- FamilyRepository.getUsersOutsideFamilyOf
 select
@@ -262,14 +285,6 @@ from
   inner join "family" on "family"."id" = "family_member"."familyId"
 where
   "family_member"."userId" = $1
-
-select
-  "userId"
-from
-  "family_member"
-where
-  "familyId" = $1
-  and "userId" = any ($2)
 
 -- FamilyRepository.albumHasUsersOutsideFamily
 select
@@ -289,6 +304,17 @@ where
   )
 limit
   $3
+
+-- FamilyRepository.getViewersInOwnerFamily
+select
+  "member"."userId"
+from
+  "family_member" as "owner"
+  inner join "family_member" as "member" on "member"."familyId" = "owner"."familyId"
+where
+  "owner"."userId" = $1
+  and "member"."role" = $2
+  and "member"."userId" = any ($3::uuid[])
 
 -- FamilyRepository.removeAlbumUsers
 with
@@ -351,7 +377,6 @@ where
       and a."ownerId" = $5
     )
   )
-
 delete from "album_user" au using "album_user" owner_row
 where
   owner_row."albumId" = au."albumId"
@@ -369,7 +394,6 @@ where
       x."albumId" = au."albumId"
       and xa."ownerId" = any ($5::uuid[])
   )
-
 delete from "family_album_grant" g
 where
   g."userId" = $1
@@ -454,13 +478,6 @@ on conflict do nothing
 returning
   "assetId"
 
--- FamilyRepository.setFavorites
-update "asset"
-set
-  "updatedAt" = now()
-where
-  "id" = any ($1::uuid[])
-
 -- FamilyRepository.getFamilyAssetIds
 select
   "asset"."id"
@@ -512,7 +529,7 @@ where
     or "entityId" is null
     or exists (
       select
-        1
+        1 as "one"
       from
         "asset"
         inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
@@ -650,7 +667,7 @@ returning
 -- FamilyRepository.releaseInvite
 update "family_invite"
 set
-  "uses" = greatest ("uses" - $1, $2)
+  "uses" = greatest("uses" - $1, $2)
 where
   "id" = $3
 
@@ -913,6 +930,8 @@ with
       a."id",
       a."ownerId",
       a."createdAt",
+      a."type",
+      a."duration",
       (a."createdAt" at time zone $1)::date as "day",
       (a."createdAt" at time zone $2)::date >= ($3::timestamptz at time zone $4)::date as "today"
     from
@@ -950,13 +969,29 @@ with
       max("createdAt") as "createdAt",
       count(*)::int as "count",
       (
+        count(*) filter (
+          where
+            "type" = $8
+        )
+      )::int as "videoCount",
+      (
         array_agg(
           "id"
           order by
             "createdAt" desc,
             "id" desc
         )
-      )[1:$8] as "assetIds"
+      ) [1:$9] as "assetIds",
+      (
+        array_agg(
+          case
+            when "type" = $10 then coalesce("duration", 0)
+          end
+          order by
+            "createdAt" desc,
+            "id" desc
+        )
+      ) [1:$11] as "durations"
     from
       (
         select
@@ -983,14 +1018,27 @@ with
   ),
   "items" as (
     select
-      g."ownerId"::text || '_' || (floor(extract(epoch from g."startedAt") * 1000))::bigint::text as "id",
+      g."ownerId"::text || '_' || (
+        floor(
+          extract(
+            epoch
+            from
+              g."startedAt"
+          ) * 1000
+        )
+      )::bigint::text as "id",
       g."ownerId" as "userId",
       u."name" as "userName",
       g."assetIds",
+      g."durations",
       g."count",
+      g."videoCount",
       g."startedAt",
       g."createdAt",
-      to_char(g."createdAt" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"
+      to_char(
+        g."createdAt" at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+      ) as "cursorAt"
     from
       "grouped" g
       inner join "user" u on u."id" = g."ownerId"
@@ -1003,11 +1051,13 @@ order by
   "createdAt" desc,
   "id" collate "C" desc
 limit
-  $9
+  $12
 
 -- FamilyRepository.getFeedGroupPhotos
 select
-  "asset"."id"
+  "asset"."id",
+  "asset"."type",
+  "asset"."duration"
 from
   "asset"
   inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
@@ -1015,37 +1065,104 @@ from
 where
   "asset"."ownerId" = $2
   and "asset"."deletedAt" is null
-  and "asset"."visibility" in ('timeline', 'archive')
-  and date_trunc('milliseconds', "asset"."createdAt") >= $3
-  and date_trunc('milliseconds', "asset"."createdAt") <= $4
+  and "asset"."visibility" in ($3, $4)
+  and date_trunc('milliseconds', "asset"."createdAt") >= $5
+  and date_trunc('milliseconds', "asset"."createdAt") <= $6
 order by
   "asset"."createdAt" desc,
   "asset"."id" desc
 
 -- FamilyRepository.getFeedComments
+with
+  "visible" as (
+    select
+      c."id",
+      c."userId",
+      u."name" as "userName",
+      c."assetId",
+      c."text",
+      c."createdAt",
+      (c."createdAt" at time zone $1)::date as "day"
+    from
+      "family_comment" c
+      inner join "asset" a on a."id" = c."assetId"
+      inner join "family_member" m on m."userId" = a."ownerId"
+      and m."familyId" = $2
+      left join "user" u on u."id" = c."userId"
+    where
+      c."familyId" = $3
+      and a."deletedAt" is null
+      and a."visibility" in ($4, $5)
+  ),
+  "grouped" as (
+    select
+      "assetId",
+      "day",
+      min("createdAt") as "startedAt",
+      count(*)::int as "commentCount",
+      (
+        array_agg(
+          "id"
+          order by
+            "createdAt" desc,
+            "id"::text collate "C" desc
+        )
+      ) [1] as "latestId"
+    from
+      "visible"
+    group by
+      "assetId",
+      "day"
+  ),
+  "items" as (
+    select
+      l."id",
+      l."userId",
+      l."userName",
+      l."assetId",
+      l."text",
+      l."createdAt",
+      g."startedAt",
+      g."commentCount",
+      (
+        select
+          json_agg(
+            json_build_object('userId', w."userId", 'userName', w."userName")
+            order by
+              w."last" desc
+          )
+        from
+          (
+            select
+              v."userId",
+              max(v."userName") as "userName",
+              max(v."createdAt") as "last"
+            from
+              "visible" v
+            where
+              v."assetId" = g."assetId"
+              and v."day" = g."day"
+            group by
+              v."userId"
+          ) w
+      ) as "commenters",
+      to_char(
+        l."createdAt" at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+      ) as "cursorAt"
+    from
+      "grouped" g
+      inner join "visible" l on l."id" = g."latestId"
+  )
 select
-  "family_comment"."id",
-  "family_comment"."userId",
-  "family_comment"."assetId",
-  "family_comment"."text",
-  "family_comment"."createdAt",
-  "user"."name" as "userName",
-  to_char("family_comment"."createdAt" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorAt"
+  *
 from
-  "family_comment"
-  inner join "asset" on "asset"."id" = "family_comment"."assetId"
-  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
-  and "family_member"."familyId" = $1
-  left join "user" on "user"."id" = "family_comment"."userId"
-where
-  "family_comment"."familyId" = $2
-  and "asset"."deletedAt" is null
-  and "asset"."visibility" in ($3, $4)
+  "items"
 order by
-  "family_comment"."createdAt" desc,
-  "family_comment"."id"::text collate "C" desc
+  "createdAt" desc,
+  "id"::text collate "C" desc
 limit
-  $5
+  $6
 
 -- FamilyRepository.getComments
 select

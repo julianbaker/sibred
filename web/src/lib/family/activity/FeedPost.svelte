@@ -11,10 +11,11 @@
   //
   // A photos post's photos open the viewer on that post's photos, all of them. A comment post's photo opens the
   // viewer; its Comments button opens the comments beside Activity, without the viewer. No like or comment counts
-  // on photos posts (owner 2026-12-04).
+  // on photos posts (owner 2026-12-04). A comment post is a photo's comments of one day, named by the latest, with
+  // the photo's full count on its button (P162, owner 2026-12-05); a video is counted as one (P163).
   import FeedPhotos from '#lib/family/activity/FeedPhotos.svelte';
   import PosterAvatar from '#lib/family/activity/PosterAvatar.svelte';
-  import { addedLabel, feedTime } from '#lib/family/activity/feed.ts';
+  import { addedLabel, commentPost, commentedBy, feedTime } from '#lib/family/activity/feed.ts';
   import { assetSocial } from '#lib/family/asset-social.svelte.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import {
@@ -37,20 +38,20 @@
   };
   let { item, person, onOpen, onComments }: Props = $props();
 
-  const name = $derived(item.userName ?? 'Someone');
   const isComment = $derived(item.type === FamilyFeedItemType.Comment && !!item.assetId);
 
   // a post over the feed's 50 asks for the rest, so its pages and the viewer reach every photo
-  let everyPhoto = $state<string[]>();
+  let everyPhoto = $state<{ assetIds: string[]; durations: Array<number | null> }>();
   $effect(() => {
     const { userId, startedAt, createdAt, count = 0, assetIds = [] } = item;
     if (item.type === FamilyFeedItemType.Photos && userId && startedAt && count > assetIds.length) {
       void getFamilyFeedPhotos({ userId, $from: startedAt, to: createdAt })
-        .then((response) => (everyPhoto = response.assetIds))
+        .then((response) => (everyPhoto = response))
         .catch(() => {});
     }
   });
-  const ids = $derived(everyPhoto ?? item.assetIds ?? []);
+  const ids = $derived(everyPhoto?.assetIds ?? item.assetIds ?? []);
+  const durations = $derived(everyPhoto?.durations ?? item.durations ?? []);
   // a photo with no thumbnail stays a plain gray box rather than a broken image
   let photoFailed = $state(false);
 
@@ -61,21 +62,32 @@
     }
   });
   const commentCount = $derived(item.assetId ? (assetSocial.comments[item.assetId]?.length ?? 0) : 0);
-  // a comment deleted since Activity loaded takes its post with it (B231)
-  const deleted = $derived.by(() => {
-    const comments = isComment && item.assetId ? assetSocial.comments[item.assetId] : undefined;
-    return !!comments && comments.every((comment) => comment.id !== item.id);
-  });
+  // the post as it stands with the photo's comments loaded: a deleted latest comment hands it to the one before,
+  // and a post whose comments are all deleted goes (B231)
+  const post = $derived(isComment && item.assetId ? commentPost(item, assetSocial.comments[item.assetId]) : undefined);
+  const deleted = $derived(!!post && !post.latest);
+  const userId = $derived(post?.latest ? post.latest.userId : item.userId);
+  const name = $derived((post?.latest ? post.latest.userName : item.userName) ?? 'Someone');
+  const text = $derived(post?.latest ? post.latest.text : item.text);
+  const by = $derived(commentedBy(post?.commenters ?? item.commenters ?? []));
 </script>
 
 {#if (isComment && !deleted) || (!isComment && ids.length > 0)}
   <article class="flex flex-col gap-2.5 py-3">
     <header class="flex items-center gap-2.5">
-      <PosterAvatar userId={item.userId} {name} {person} />
+      <PosterAvatar {userId} {name} person={userId === item.userId ? person : undefined} />
       <div class="flex min-w-0 grow flex-col">
         <p class="text-[15px]/5">
           <span class="font-semibold">{name}</span>
-          {isComment ? 'commented' : addedLabel(item.count ?? ids.length)}
+          {#if !isComment}
+            {addedLabel(item.count ?? ids.length, item.videoCount ?? 0)}
+          {:else if by.second}
+            and <span class="font-semibold">{by.second}</span> commented
+          {:else if by.others}
+            and {by.others.toLocaleString()} others commented
+          {:else}
+            commented
+          {/if}
         </p>
         <time datetime={item.createdAt} class="text-[13px] leading-[18px] text-gray-500 dark:text-gray-400">
           {feedTime(item.createdAt)}
@@ -99,8 +111,8 @@
 
     {#if isComment && item.assetId}
       {const assetId = $derived(item.assetId)}
-      {#if item.text}
-        <p class="text-[17px] leading-[22px] wrap-break-word whitespace-pre-wrap">{item.text}</p>
+      {#if text}
+        <p class="text-[17px] leading-[22px] wrap-break-word whitespace-pre-wrap">{text}</p>
       {/if}
       <button
         type="button"
@@ -119,7 +131,7 @@
         />
       </button>
     {:else}
-      <FeedPhotos {ids} seed={item.id} onOpen={(id) => onOpen(id, () => ids)} />
+      <FeedPhotos {ids} {durations} seed={item.id} onOpen={(id) => onOpen(id, () => ids)} />
     {/if}
   </article>
 {/if}

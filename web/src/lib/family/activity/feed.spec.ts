@@ -2,14 +2,17 @@ import {
   PER_PAGE,
   TEMPLATES,
   addedLabel,
+  commentPost,
+  commentedBy,
   facePosition,
   feedTime,
   mergeRefresh,
   mosaic,
   pageDots,
   toPages,
+  videoLength,
 } from '#lib/family/activity/feed.ts';
-import type { AssetFaceResponseDto } from '@immich/sdk';
+import { FamilyFeedItemType, type AssetFaceResponseDto, type FamilyCommentResponseDto } from '@immich/sdk';
 
 describe('Activity feed', () => {
   it('fills the 6 × 6 grid exactly once in every layout', () => {
@@ -53,6 +56,64 @@ describe('Activity feed', () => {
   it('words what was added', () => {
     expect(addedLabel(1)).toBe('added a photo');
     expect(addedLabel(12)).toBe('added 12 photos');
+    expect(addedLabel(1, 1)).toBe('added a video');
+    expect(addedLabel(2, 2)).toBe('added 2 videos');
+    expect(addedLabel(4, 1)).toBe('added 3 photos and a video');
+    expect(addedLabel(3, 2)).toBe('added a photo and 2 videos');
+    expect(addedLabel(1200, 0)).toBe('added 1,200 photos');
+  });
+
+  it('gives a video its length as the grid does', () => {
+    expect(videoLength(0)).toBe('0:00');
+    expect(videoLength(42_400)).toBe('0:42');
+    expect(videoLength(342_000)).toBe('05:42');
+    expect(videoLength(3_942_000)).toBe('1:05:42');
+  });
+
+  it('names who commented: one, two, or the first and how many others', () => {
+    const ann = { userId: 'a', userName: 'Ann' };
+    const bob = { userId: 'b', userName: 'Bob' };
+    const cat = { userId: 'c', userName: 'Cat' };
+    expect(commentedBy([ann])).toEqual({});
+    expect(commentedBy([ann, bob])).toEqual({ second: 'Bob' });
+    expect(commentedBy([ann, bob, cat])).toEqual({ others: 2 });
+    expect(commentedBy([ann, { userId: null, userName: null }])).toEqual({ second: 'Someone' });
+  });
+
+  it('keeps a comment post to its day’s comments, the latest first, and lets it go when they are gone', () => {
+    const item = {
+      type: FamilyFeedItemType.Comment,
+      id: 'c3',
+      userId: 'b',
+      userName: 'Bob',
+      assetId: 'p',
+      startedAt: '2026-12-01T18:00:00.000Z',
+      createdAt: '2026-12-01T20:00:00.000Z',
+    };
+    const comment = (id: string, userId: string, createdAt: string): FamilyCommentResponseDto => ({
+      id,
+      userId,
+      userName: userId.toUpperCase(),
+      assetId: 'p',
+      text: id,
+      createdAt,
+      canDelete: false,
+    });
+    const day = [
+      comment('c1', 'b', '2026-12-01T18:00:00.000Z'),
+      comment('c2', 'a', '2026-12-01T19:00:00.000Z'),
+      comment('c3', 'b', '2026-12-01T20:00:00.000Z'),
+    ];
+    const other = [comment('c0', 'c', '2026-11-30T10:00:00.000Z'), comment('c4', 'c', '2026-12-02T10:00:00.000Z')];
+
+    expect(commentPost(item, undefined)).toBeUndefined();
+    const post = commentPost(item, [...other, ...day]);
+    expect(post?.latest?.id).toBe('c3');
+    expect(post?.commenters.map((commenter) => commenter.userId)).toEqual(['b', 'a']);
+    // the latest deleted: the one before it takes the post
+    expect(commentPost(item, [...other, day[0], day[1]])?.latest?.id).toBe('c2');
+    // all of the day's gone: nothing left, whatever other days hold
+    expect(commentPost(item, other)?.latest).toBeUndefined();
   });
 
   it('says Yesterday for yesterday', () => {

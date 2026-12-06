@@ -29,7 +29,7 @@ const decodeCursor = (value: string): FeedCursor => {
 };
 
 /**
-The family feed: photo groups and comments merged newest first. Both are paged by the same key
+The family feed: photo groups and comment posts (a photo's comments of one day) merged newest first. Both are paged by the same key
 (time, id): each source returns its next `size + 1` items older than the cursor, the merge keeps the
 newest `size`, and the cursor is the last kept item. A photo group is one row of its source (grouping
 happens before paging), so a group is never split across pages or repeated.
@@ -43,7 +43,7 @@ export class FamilyFeedService extends BaseService {
 
     const [groups, comments] = await Promise.all([
       this.familyRepository.getFeedPhotoGroups(familyId, { timeZone: dto.timeZone, now: new Date(), limit, before }),
-      this.familyRepository.getFeedComments(familyId, { limit, before }),
+      this.familyRepository.getFeedComments(familyId, { timeZone: dto.timeZone, limit, before }),
     ]);
 
     const rows = [
@@ -64,7 +64,7 @@ export class FamilyFeedService extends BaseService {
     if (dto.from > dto.to) {
       throw new BadRequestException('from must not be after to');
     }
-    return { assetIds: await this.familyRepository.getFeedGroupPhotos(familyId, dto) };
+    return this.familyRepository.getFeedGroupPhotos(familyId, dto);
   }
 }
 
@@ -75,7 +75,9 @@ const toPhotos = (row: FeedPhotoGroupRow): FamilyFeedItemDto => ({
   userName: row.userName,
   createdAt: row.createdAt,
   assetIds: row.assetIds,
+  durations: row.durations,
   count: row.count,
+  videoCount: row.videoCount,
   startedAt: row.startedAt,
 });
 
@@ -87,4 +89,7 @@ const toComment = (row: FeedCommentRow): FamilyFeedItemDto => ({
   createdAt: row.createdAt,
   text: row.text,
   assetId: row.assetId,
+  startedAt: row.startedAt,
+  commentCount: row.commentCount,
+  commenters: row.commenters,
 });

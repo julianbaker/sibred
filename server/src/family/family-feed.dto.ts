@@ -38,19 +38,48 @@ const FamilyFeedItemTypeSchema = z
   .describe('Feed item type')
   .meta({ id: 'FamilyFeedItemType' });
 
+const FamilyFeedCommenterSchema = z
+  .object({
+    userId: z.uuid().nullable().describe('Null once the commenter’s account is gone'),
+    userName: z.string().nullable(),
+  })
+  .meta({ id: 'FamilyFeedCommenterDto' });
+
+const durations = z
+  .array(z.number().int().nullable())
+  .describe('Per photo of `assetIds`, in the same order: a video’s length in milliseconds, or null for a photo');
+
 // Ids come from family tables (uuid v7), so any uuid version is accepted
 const FamilyFeedItemSchema = z
   .object({
     type: FamilyFeedItemTypeSchema,
-    id: z.string().describe('Stable item id: the comment id, or the uploader and the start of the group'),
-    userId: z.uuid().nullable().describe('Who uploaded or commented (null once a commenter’s account is gone)'),
+    id: z
+      .string()
+      .describe(
+        'Item id: the uploader and the start of a photos group (stable), or a comment post’s latest comment id',
+      ),
+    userId: z
+      .uuid()
+      .nullable()
+      .describe('Who uploaded, or wrote the latest comment (null once a commenter’s account is gone)'),
     userName: z.string().nullable(),
-    createdAt: isoDatetimeToDate.describe('When the item happened: the latest upload in a group, or the comment'),
+    createdAt: isoDatetimeToDate.describe(
+      'When the item happened: the latest upload in a group, or the latest comment',
+    ),
     assetIds: z.array(z.uuid()).optional().describe('Photos: the group’s photos, newest first (capped; see `count`)'),
-    count: z.number().int().optional().describe('Photos: how many photos the group has in all'),
-    startedAt: isoDatetimeToDate.optional().describe('Photos: the first upload in the group'),
-    text: z.string().optional().describe('Comment: the text'),
-    assetId: z.uuid().optional().describe('Comment: the photo it is on'),
+    durations: durations.optional(),
+    count: z.number().int().optional().describe('Photos: how many photos and videos the group has in all'),
+    videoCount: z.number().int().optional().describe('Photos: how many of `count` are videos'),
+    startedAt: isoDatetimeToDate
+      .optional()
+      .describe('Photos: the first upload in the group. Comment: the post’s first comment'),
+    text: z.string().optional().describe('Comment: the latest comment’s text'),
+    assetId: z.uuid().optional().describe('Comment: the photo the comments are on'),
+    commentCount: z.number().int().optional().describe('Comment: how many comments the post holds (that day’s)'),
+    commenters: z
+      .array(FamilyFeedCommenterSchema)
+      .optional()
+      .describe('Comment: who wrote the post’s comments, each once, latest first'),
   })
   .meta({ id: 'FamilyFeedItemDto' });
 
@@ -72,6 +101,7 @@ const FamilyFeedPhotosQuerySchema = z
 const FamilyFeedPhotosResponseSchema = z
   .object({
     assetIds: z.array(z.uuid()).describe('Every photo of the item, newest first'),
+    durations,
   })
   .meta({ id: 'FamilyFeedPhotosResponseDto' });
 
