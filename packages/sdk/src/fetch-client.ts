@@ -2131,6 +2131,10 @@ export type FamilyRelationCreateDto = {
     relatedPersonId: string;
     "type": FamilyRelationType;
 };
+export type TrashResponseDto = {
+    /** Number of items in trash */
+    count: number;
+};
 export type QueueStatisticsDto = {
     /** Number of active jobs */
     active: number;
@@ -3632,10 +3636,6 @@ export type TimeBucketsResponseDto = {
     count: number;
     /** Time bucket identifier in YYYY-MM-DD format representing the start of the time period */
     timeBucket: string;
-};
-export type TrashResponseDto = {
-    /** Number of items in trash */
-    count: number;
 };
 export type UserUpdateMeDto = {
     avatarColor?: (UserAvatarColor) | null;
@@ -6522,6 +6522,21 @@ export function deleteFamilyRelation({ id }: {
         ...opts,
         method: "DELETE"
     }));
+}
+/**
+ * Delete trashed assets
+ */
+export function deleteFamilyTrashAssets({ bulkIdsDto }: {
+    bulkIdsDto: BulkIdsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TrashResponseDto;
+    }>("/family/trash/delete", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: bulkIdsDto
+    })));
 }
 /**
  * Retrieve queue counts and status

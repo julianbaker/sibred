@@ -3,7 +3,7 @@ import { Insertable, Kysely, RawBuilder, Updateable, sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { AlbumUserRole, AssetFileType, AssetType, AssetVisibility, SourceType } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetStatus, AssetType, AssetVisibility, SourceType } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
@@ -65,6 +65,25 @@ const FEED_TIMESTAMP = sql.raw(`'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`);
 @Injectable()
 export class FamilyRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
+
+  /**
+  Deletes for good the given photos of the caller's trash, as `TrashRepository.empty` does for all of it: only rows
+  the caller owns that are still trashed, so a photo recovered meanwhile (or never trashed) is left alone.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async emptyTrashAssets(userId: string, ids: string[]): Promise<number> {
+    if (ids.length === 0) {
+      return 0;
+    }
+    const { numUpdatedRows } = await this.db
+      .updateTable('asset')
+      .where('ownerId', '=', userId)
+      .where('status', '=', AssetStatus.Trashed)
+      .where('id', '=', anyUuid(ids))
+      .set({ status: AssetStatus.Deleted })
+      .executeTakeFirst();
+    return Number(numUpdatedRows);
+  }
 
   @GenerateSql({ params: [DummyValue.UUID] })
   getMembership(userId: string): Promise<FamilyMembership | undefined> {
@@ -1371,7 +1390,9 @@ export class FamilyRepository {
       people: Awaited<ReturnType<FamilyRepository['getFamilyPeople']>>,
       relations: Awaited<ReturnType<FamilyRepository['getRelations']>>,
       mergedIds: string[],
-    ) => { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] } | undefined,
+    ) =>
+      | { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] }
+      | undefined,
   ): Promise<string[]> {
     if (sourceIds.length === 0) {
       return [];
@@ -1764,15 +1785,15 @@ export class FamilyRepository {
   }
 
   async addLike(userId: string, assetId: string): Promise<void> {
-    await this.db.insertInto('family_asset_like').values({ userId, assetId }).onConflict((oc) => oc.doNothing()).execute();
+    await this.db
+      .insertInto('family_asset_like')
+      .values({ userId, assetId })
+      .onConflict((oc) => oc.doNothing())
+      .execute();
   }
 
   async removeLike(userId: string, assetId: string): Promise<void> {
-    await this.db
-      .deleteFrom('family_asset_like')
-      .where('userId', '=', userId)
-      .where('assetId', '=', assetId)
-      .execute();
+    await this.db.deleteFrom('family_asset_like').where('userId', '=', userId).where('assetId', '=', assetId).execute();
   }
 
   /** Counts for checking a migration: everything the family should now share. */

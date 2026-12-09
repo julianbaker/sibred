@@ -9153,6 +9153,57 @@
         ]
       }
     },
+    "/family/trash/delete": {
+      "post": {
+        "description": "Permanently delete the given assets from your trash. Only your own assets that are still in the trash are deleted; any other id is left alone. Returns how many were deleted. Not for viewers.",
+        "operationId": "deleteFamilyTrashAssets",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkIdsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete trashed assets",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ],
+        "x-immich-permission": "asset.delete"
+      }
+    },
     "/jobs": {
       "get": {
         "deprecated": true,

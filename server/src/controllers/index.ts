@@ -47,6 +47,7 @@ import { ViewController } from 'src/controllers/view.controller.js';
 import { WorkflowController } from 'src/controllers/workflow.controller.js';
 import { FamilyAssetHistoryController } from 'src/family/family-asset-history.controller.js';
 import { FamilyFeedController } from 'src/family/family-feed.controller.js';
+import { FamilyTrashController } from 'src/family/family-trash.controller.js';
 import { FamilyInviteController } from 'src/family/family-invite.controller.js';
 import { FamilyPeopleController } from 'src/family/family-people.controller.js';
 import { FamilyWellKnownController } from 'src/family/family-well-known.controller.js';
@@ -104,6 +105,7 @@ export const controllers = [
   FamilyAssetHistoryController,
   FamilyController,
   FamilyFeedController,
+  FamilyTrashController,
   FamilyInviteController,
   FamilyWellKnownController,
   FamilyPeopleController,
