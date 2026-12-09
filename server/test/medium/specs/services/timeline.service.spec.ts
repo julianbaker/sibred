@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { Kysely } from 'kysely';
-import { AssetOrderBy, AssetVisibility, SharedLinkType } from 'src/enum.js';
+import { AssetOrderBy, AssetStatus, AssetVisibility, SharedLinkType } from 'src/enum.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -138,18 +138,35 @@ describe(TimelineService.name, () => {
       const { sut, ctx } = setup();
       const { user } = await ctx.newUser();
       const deletedAt = new Date('2026-12-01T10:00:00.000Z');
-      const { asset: trashedAsset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-02-12'), deletedAt });
+      const { asset: trashedAsset } = await ctx.newAsset({
+        ownerId: user.id,
+        localDateTime: new Date('1970-02-12'),
+        status: AssetStatus.Trashed,
+        deletedAt,
+      });
       await ctx.newExif({ assetId: trashedAsset.id, make: 'Canon' });
+      // an external-library file that went missing: also given a deletedAt, but never in the trash
+      const { asset: offlineAsset } = await ctx.newAsset({
+        ownerId: user.id,
+        localDateTime: new Date('1970-02-14'),
+        isOffline: true,
+        deletedAt,
+      });
+      await ctx.newExif({ assetId: offlineAsset.id, make: 'Canon' });
       const { asset: liveAsset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-02-13') });
       await ctx.newExif({ assetId: liveAsset.id, make: 'Canon' });
       const auth = factory.auth({ user: { id: user.id } });
 
       const trashed = JSON.parse(await sut.getTimeBucket(auth, { timeBucket: '1970-02-01', isTrashed: true }));
-      expect(trashed.deletedAt).toHaveLength(1);
-      expect(new Date(trashed.deletedAt[0]).toISOString()).toBe(deletedAt.toISOString());
+      expect(trashed.id).toHaveLength(2);
+      const index = trashed.id.indexOf(trashedAsset.id);
+      expect(new Date(trashed.deletedAt[index]).toISOString()).toBe(deletedAt.toISOString());
+      expect(trashed.inTrash[index]).toBe(true);
+      expect(trashed.inTrash[trashed.id.indexOf(offlineAsset.id)]).toBe(false);
 
       const live = JSON.parse(await sut.getTimeBucket(auth, { timeBucket: '1970-02-01' }));
       expect(live.deletedAt).toBeUndefined();
+      expect(live.inTrash).toBeUndefined();
     });
 
     it('should handle a bucket without any assets', async () => {

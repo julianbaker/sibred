@@ -36503,6 +36503,13 @@
             },
             "type": "array"
           },
+          "inTrash": {
+            "description": "Array of whether each asset is in its owner's trash; false for an offline external-library asset (only when requesting trashed assets)",
+            "items": {
+              "type": "boolean"
+            },
+            "type": "array"
+          },
           "isFavorite": {
             "description": "Array indicating whether each asset is favorited",
             "items": {

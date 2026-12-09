@@ -836,6 +836,8 @@ export class AssetRepository {
             sql`asset."deletedAt" is not null`.as('isTrashed'),
             // family fork: when it was trashed, for the days a trashed photo has left (the app's Trash)
             'asset.deletedAt',
+            // family fork: really in the trash; an offline external-library photo also has a deletedAt (the app's Trash)
+            sql<boolean>`asset."status" = ${AssetStatus.Trashed}`.as('inTrash'),
             'asset.livePhotoVideoId',
             sql`extract(epoch from (asset."localDateTime" AT TIME ZONE 'UTC' - asset."fileCreatedAt" at time zone 'UTC'))::real / 3600`.as(
               'localOffsetHours',
@@ -973,7 +975,10 @@ export class AssetRepository {
           )
           // family fork: the trash's dates, only when the trash is asked for
           .$if(!!options.isTrashed, (qb) =>
-            qb.select((eb) => eb.fn.coalesce(eb.fn('array_agg', ['deletedAt']), sql.lit('{}')).as('deletedAt')),
+            qb.select((eb) => [
+              eb.fn.coalesce(eb.fn('array_agg', ['deletedAt']), sql.lit('{}')).as('deletedAt'),
+              eb.fn.coalesce(eb.fn('array_agg', ['inTrash']), sql.lit('{}')).as('inTrash'),
+            ]),
           )
           .$if(!!options.withCoordinates, (qb) =>
             qb.select((eb) => [

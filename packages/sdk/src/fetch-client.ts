@@ -3604,6 +3604,8 @@ export type TimeBucketAssetResponseDto = {
     fileCreatedAt: string[];
     /** Array of asset IDs in the time bucket */
     id: string[];
+    /** Array of whether each asset is in its owner's trash; false for an offline external-library asset (only when requesting trashed assets) */
+    inTrash?: boolean[];
     /** Array indicating whether each asset is favorited */
     isFavorite: boolean[];
     /** Array indicating whether each asset is an image (false for videos) */

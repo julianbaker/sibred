@@ -119,6 +119,13 @@ const TimeBucketAssetResponseSchema = z
       .array(z.string().nullable())
       .optional()
       .describe('Array of UTC timestamps when each asset was moved to the trash (only when requesting trashed assets)'),
+    // family fork: an offline external-library asset also comes with isTrashed=true, but can't be restored or deleted
+    inTrash: z
+      .array(z.boolean())
+      .optional()
+      .describe(
+        "Array of whether each asset is in its owner's trash; false for an offline external-library asset (only when requesting trashed assets)",
+      ),
     latitude: z
       .array(z.number().meta({ format: 'double' }).nullable())
       .optional()
