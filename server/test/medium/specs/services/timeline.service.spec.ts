@@ -133,6 +133,25 @@ describe(TimelineService.name, () => {
       expect(response).toEqual(expect.objectContaining({ isTrashed: [true] }));
     });
 
+    // family fork: the trash's dates, for the days a trashed photo has left
+    it('should send when each trashed asset was trashed, and only for the trash', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const deletedAt = new Date('2026-12-01T10:00:00.000Z');
+      const { asset: trashedAsset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-02-12'), deletedAt });
+      await ctx.newExif({ assetId: trashedAsset.id, make: 'Canon' });
+      const { asset: liveAsset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-02-13') });
+      await ctx.newExif({ assetId: liveAsset.id, make: 'Canon' });
+      const auth = factory.auth({ user: { id: user.id } });
+
+      const trashed = JSON.parse(await sut.getTimeBucket(auth, { timeBucket: '1970-02-01', isTrashed: true }));
+      expect(trashed.deletedAt).toHaveLength(1);
+      expect(new Date(trashed.deletedAt[0]).toISOString()).toBe(deletedAt.toISOString());
+
+      const live = JSON.parse(await sut.getTimeBucket(auth, { timeBucket: '1970-02-01' }));
+      expect(live.deletedAt).toBeUndefined();
+    });
+
     it('should handle a bucket without any assets', async () => {
       const { sut } = setup();
       const rawResponse = await sut.getTimeBucket(factory.auth(), { timeBucket: '1970-02-01' });

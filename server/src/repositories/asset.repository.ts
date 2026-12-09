@@ -834,6 +834,8 @@ export class AssetRepository {
               : sql<boolean>`asset."isFavorite" and asset."ownerId" = ${auth.user.id}`.as('isFavorite'),
             sql`asset.type = 'IMAGE'`.as('isImage'),
             sql`asset."deletedAt" is not null`.as('isTrashed'),
+            // family fork: when it was trashed, for the days a trashed photo has left (the app's Trash)
+            'asset.deletedAt',
             'asset.livePhotoVideoId',
             sql`extract(epoch from (asset."localDateTime" AT TIME ZONE 'UTC' - asset."fileCreatedAt" at time zone 'UTC'))::real / 3600`.as(
               'localOffsetHours',
@@ -968,6 +970,10 @@ export class AssetRepository {
               eb.fn.coalesce(eb.fn('array_agg', ['city']), sql.lit('{}')).as('city'),
               eb.fn.coalesce(eb.fn('array_agg', ['country']), sql.lit('{}')).as('country'),
             ]),
+          )
+          // family fork: the trash's dates, only when the trash is asked for
+          .$if(!!options.isTrashed, (qb) =>
+            qb.select((eb) => eb.fn.coalesce(eb.fn('array_agg', ['deletedAt']), sql.lit('{}')).as('deletedAt')),
           )
           .$if(!!options.withCoordinates, (qb) =>
             qb.select((eb) => [

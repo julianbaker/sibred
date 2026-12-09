@@ -36420,6 +36420,14 @@
             },
             "type": "array"
           },
+          "deletedAt": {
+            "description": "Array of UTC timestamps when each asset was moved to the trash (only when requesting trashed assets)",
+            "items": {
+              "nullable": true,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "duration": {
             "description": "Array of video/gif durations in milliseconds (null for static images)",
             "items": {

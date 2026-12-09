@@ -114,6 +114,11 @@ const TimeBucketAssetResponseSchema = z
       .describe('Array of live photo video asset IDs (null for non-live photos)'),
     city: z.array(z.string().nullable()).optional().describe('Array of city names extracted from EXIF GPS data'),
     country: z.array(z.string().nullable()).optional().describe('Array of country names extracted from EXIF GPS data'),
+    // family fork: sent with isTrashed=true, so a client can show the days a trashed photo has left
+    deletedAt: z
+      .array(z.string().nullable())
+      .optional()
+      .describe('Array of UTC timestamps when each asset was moved to the trash (only when requesting trashed assets)'),
     latitude: z
       .array(z.number().meta({ format: 'double' }).nullable())
       .optional()
