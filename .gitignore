@@ -12,15 +12,7 @@ docker/library
 uploads
 coverage
 
-mobile/generated
-mobile/gradle.properties
-mobile/*.jks
-mobile/libisar.dylib
-mobile/ios/build
-
 packages/**/build
-mobile/android/fastlane/report.xml
-mobile/ios/fastlane/report.xml
 
 vite.config.js.timestamp-*
 .pnpm-store
@@ -28,7 +20,6 @@ vite.config.js.timestamp-*
 .devcontainer/.env*
 *.tsbuildinfo
 *.tsbuildInfo
-misc/release/notes.md
 
 # family fork: local build logs
 .family-build/

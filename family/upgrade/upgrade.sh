@@ -8,6 +8,7 @@
 # old release-branch hotfixes that the new release dropped. Those merge in silently, even into files
 # the fork touched. This script rebuilds every file from the refs instead:
 #
+#   - files under a path in family/REMOVED_UPSTREAM (the Flutter app, docs site, ...): removed, even new ones
 #   - files only the fork has (its own folders, Family migrations): the fork's version
 #   - files the fork changed (the diff between family/UPSTREAM_BASE and `family`): the release's version
 #     with the fork's own changes applied on top (three-way); failures are left for you
@@ -29,11 +30,16 @@ echo "Merging $TARGET into a copy of $FORK (fork changes measured from $BASE)"
 git checkout -q -b "upgrade/$TARGET" "$FORK"
 git merge --no-ff --no-commit "$TARGET" >/dev/null 2>&1 || true
 
-GENERATED="open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts mobile/openapi"
+GENERATED="open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts"
+REMOVED=$(grep -v '^#' family/REMOVED_UPSTREAM)
 ORDER=server/src/schema/migrations/ORDER
 manual=""
 
 exists_in() { git cat-file -e "$1:$2" 2>/dev/null; }
+is_removed() {
+  for path in $REMOVED; do case "$1" in "$path"|"$path"/*) return 0 ;; esac; done
+  return 1
+}
 is_generated() {
   case "$1" in server/src/queries/*.sql) return 0 ;; esac
   for path in $GENERATED; do case "$1" in "$path"|"$path"/*) return 0 ;; esac; done
@@ -45,7 +51,9 @@ take() { # take <ref> <file>
 
 files=$( { git diff --name-only "$TARGET"; git diff --name-only --diff-filter=U; git diff --name-only "$BASE" "$FORK" --; } | sort -u )
 for file in $files; do
-  if [ "$file" = "$ORDER" ]; then
+  if is_removed "$file"; then
+    git rm -q -f --ignore-unmatch -- "$file"
+  elif [ "$file" = "$ORDER" ]; then
     { git show "$TARGET:$ORDER"; git show "$FORK:$ORDER"; } | sort -u -t- -k1,1n > "$ORDER"
     git add "$ORDER"
   elif ! exists_in "$BASE" "$file" && exists_in "$FORK" "$file" && ! exists_in "$TARGET" "$file"; then

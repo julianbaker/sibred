@@ -71,11 +71,6 @@
                 "runOn": "folderOpen"
               },
               "problemMatcher": []
-            },
-            {
-              "label": "Build Immich CLI",
-              "type": "shell",
-              "command": "pnpm --filter @immich/cli build:dev"
             }
           ]
         }

@@ -22,6 +22,9 @@ It prints the few files to resolve by hand. In the rehearsal: `AGENTS.md` (both 
 fork's rules on top and the upstream rules below) and two files where a fork import or comment sits next
 to an upstream change (keep both). Then `git add` them.
 
+Files under a path in `family/REMOVED_UPSTREAM` are dropped, including new ones. A release can still add
+new GitHub workflows: delete any that build things sibred doesn't ship, and add them to that list.
+
 Check nothing stray is left: every upstream file that differs from the release must be listed in
 `family/upstream-touches.md`.
 

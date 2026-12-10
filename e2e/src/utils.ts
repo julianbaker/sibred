@@ -91,18 +91,16 @@ export const testAssetDirInternal = '/test-assets';
 export const tempDir = tmpdir();
 export const asBearerAuth = (accessToken: string) => ({ Authorization: `Bearer ${accessToken}` });
 export const asKeyAuth = (key: string) => ({ 'x-api-key': key });
-export const immichCli = (args: string[]) =>
-  executeCommand('pnpm', ['exec', 'immich', '-d', `/${tempDir}/immich/`, ...args], { cwd: '../packages/cli' }).promise;
 export const dockerExec = (args: string[]) =>
-  executeCommand('docker', ['exec', '-i', 'immich-e2e-server', '/bin/bash', '-c', args.join(' ')]);
+  executeDocker(['exec', '-i', 'immich-e2e-server', '/bin/bash', '-c', args.join(' ')]);
 export const immichAdmin = (args: string[]) => dockerExec([`immich-admin ${args.join(' ')}`]);
 export const specialCharStrings = ["'", '"', ',', '{', '}', '*'];
 export const TEN_TIMES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-const executeCommand = (command: string, args: string[], options?: { cwd?: string }) => {
+const executeDocker = (args: string[]) => {
   let _resolve: (value: CommandResponse) => void;
   const promise = new Promise<CommandResponse>((resolve) => (_resolve = resolve));
-  const child = spawn(command, args, { stdio: 'pipe', cwd: options?.cwd });
+  const child = spawn('docker', args, { stdio: 'pipe' });
 
   let stdout = '';
   let stderr = '';
@@ -570,34 +568,34 @@ export const utils = {
   },
 
   putFile(source: string, dest: string) {
-    return executeCommand('docker', ['cp', source, `immich-e2e-server:${dest}`]).promise;
+    return executeDocker(['cp', source, `immich-e2e-server:${dest}`]).promise;
   },
 
   async putTextFile(contents: string, dest: string) {
     const dir = await mkdtemp(join(tmpdir(), 'test-'));
     const fn = join(dir, 'file');
     await pipeline(Readable.from(contents), createWriteStream(fn));
-    return executeCommand('docker', ['cp', fn, `immich-e2e-server:${dest}`]).promise;
+    return executeDocker(['cp', fn, `immich-e2e-server:${dest}`]).promise;
   },
 
   async move(source: string, dest: string) {
-    return executeCommand('docker', ['exec', 'immich-e2e-server', 'mv', source, dest]).promise;
+    return executeDocker(['exec', 'immich-e2e-server', 'mv', source, dest]).promise;
   },
 
   async copyFolder(source: string, dest: string) {
-    return executeCommand('docker', ['exec', 'immich-e2e-server', 'cp', '-r', source, dest]).promise;
+    return executeDocker(['exec', 'immich-e2e-server', 'cp', '-r', source, dest]).promise;
   },
 
   async deleteFile(path: string) {
-    return executeCommand('docker', ['exec', 'immich-e2e-server', 'rm', path]).promise;
+    return executeDocker(['exec', 'immich-e2e-server', 'rm', path]).promise;
   },
 
   async deleteFolder(path: string) {
-    return executeCommand('docker', ['exec', 'immich-e2e-server', 'rm', '-r', path]).promise;
+    return executeDocker(['exec', 'immich-e2e-server', 'rm', '-r', path]).promise;
   },
 
   async truncateFolder(path: string) {
-    return executeCommand('docker', [
+    return executeDocker([
       'exec',
       'immich-e2e-server',
       'find',
@@ -614,7 +612,7 @@ export const utils = {
   },
 
   async mkFolder(path: string) {
-    return executeCommand('docker', ['exec', 'immich-e2e-server', 'mkdir', '-p', path]).promise;
+    return executeDocker(['exec', 'immich-e2e-server', 'mkdir', '-p', path]).promise;
   },
 
   createBackup: async (accessToken: string) => {
@@ -648,8 +646,7 @@ export const utils = {
     const writeStream = createWriteStream(fn);
     await pipeline(sql, gzip, writeStream);
 
-    await executeCommand('docker', ['cp', fn, `immich-e2e-server:/data/backups/development-${generate}.sql.gz`])
-      .promise;
+    await executeDocker(['cp', fn, `immich-e2e-server:/data/backups/development-${generate}.sql.gz`]).promise;
   },
 
   resetAdminConfig: async (accessToken: string) => {
@@ -679,12 +676,6 @@ export const utils = {
       clearTimeout(timeout);
       resolve();
     });
-  },
-
-  cliLogin: async (accessToken: string) => {
-    const { secret } = await utils.createApiKey(accessToken, [Permission.All]);
-    await immichCli(['login', app, secret]);
-    return secret;
   },
 
   scan: async (accessToken: string, id: string) => {
