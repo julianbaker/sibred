@@ -1809,6 +1809,36 @@ export type FamilyUpdateDto = {
     /** Text shown in place of a logo on the website; empty or null for the default */
     wordmark?: string | null;
 };
+export type FamilyAlbumSummaryDto = {
+    albumId: string;
+    canAdd: boolean;
+    isOwner: boolean;
+    ownerId: string;
+    published: boolean;
+    publishedAt: string | null;
+};
+export type FamilyAlbumResponseDto = {
+    albumId: string;
+    /** You can add photos: you own the album, or you are an editor of a published one */
+    canAdd: boolean;
+    /** You can remove any photo: you own the album */
+    canRemoveAny: boolean;
+    /** Who can edit (not the owner); empty while the album is private */
+    editorIds: string[];
+    /** Only the owner renames, publishes, makes private, picks editors and deletes */
+    isOwner: boolean;
+    ownerId: string;
+    /** Shared with the whole family; false means only the owner has it */
+    published: boolean;
+    publishedAt: string | null;
+    publishedBy: string | null;
+    /** Photos you may remove although you do not own the album: the ones you added, still in it */
+    removableAssetIds: string[];
+};
+export type FamilyAlbumEditorsDto = {
+    /** The family members who can edit the album: add photos, remove the ones they added, comment */
+    userIds?: string[];
+};
 export type FamilyCommentResponseDto = {
     assetId: string;
     canDelete: boolean;
@@ -1883,6 +1913,10 @@ export type FamilyFeedCommenterDto = {
     userName: string | null;
 };
 export type FamilyFeedItemDto = {
+    /** Album: the published album (also the item’s `id`) */
+    albumId?: string;
+    /** Album: its name */
+    albumName?: string;
     /** Comment: the photo the comments are on */
     assetId?: string;
     /** Photos: the group’s photos, newest first (capped; see `count`) */
@@ -1891,20 +1925,22 @@ export type FamilyFeedItemDto = {
     commentCount?: number;
     /** Comment: who wrote the post’s comments, each once, latest first */
     commenters?: FamilyFeedCommenterDto[];
-    /** Photos: how many photos and videos the group has in all */
+    /** Photos: how many photos and videos the group has in all. Album: how many photos and videos it has */
     count?: number;
-    /** When the item happened: the latest upload in a group, or the latest comment */
+    /** Album: a photo to show as the cover */
+    coverAssetId?: string;
+    /** When the item happened: the latest upload in a group, the latest comment, or when the album was published */
     createdAt: string;
     /** Per photo of `assetIds`, in the same order: a video’s length in milliseconds, or null for a photo */
     durations?: (number | null)[];
-    /** Item id: the uploader and the start of a photos group (stable), or a comment post’s latest comment id */
+    /** Item id: the uploader and the start of a photos group (stable), a comment post’s latest comment id, or an album’s id */
     id: string;
     /** Photos: the first upload in the group. Comment: the post’s first comment */
     startedAt?: string;
     /** Comment: the latest comment’s text */
     text?: string;
     "type": FamilyFeedItemType;
-    /** Who uploaded, or wrote the latest comment (null once a commenter’s account is gone) */
+    /** Who uploaded, wrote the latest comment, or published the album (null once a commenter’s account is gone) */
     userId: string | null;
     userName: string | null;
     /** Photos: how many of `count` are videos */
@@ -6038,6 +6074,76 @@ export function updateFamily({ familyUpdateDto }: {
     })));
 }
 /**
+ * List the family state of your albums
+ */
+export function getFamilyAlbums(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumSummaryDto[];
+    }>("/family/albums", {
+        ...opts
+    }));
+}
+/**
+ * Get the family state of an album
+ */
+export function getFamilyAlbum({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}`, {
+        ...opts
+    }));
+}
+/**
+ * Choose who can edit an album
+ */
+export function setFamilyAlbumEditors({ id, familyAlbumEditorsDto }: {
+    id: string;
+    familyAlbumEditorsDto: FamilyAlbumEditorsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}/editors`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: familyAlbumEditorsDto
+    })));
+}
+/**
+ * Make an album private
+ */
+export function makeFamilyAlbumPrivate({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}/private`, {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Publish an album to the family
+ */
+export function publishFamilyAlbum({ id, familyAlbumEditorsDto }: {
+    id: string;
+    familyAlbumEditorsDto: FamilyAlbumEditorsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}/publish`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: familyAlbumEditorsDto
+    })));
+}
+/**
  * Comments on a photo
  */
 export function getFamilyComments({ id }: {
@@ -9469,7 +9575,8 @@ export enum FamilyAssetHistoryField {
 }
 export enum FamilyFeedItemType {
     Photos = "photos",
-    Comment = "comment"
+    Comment = "comment",
+    Album = "album"
 }
 export enum FamilyInviteRequestStatus {
     Pending = "pending",
