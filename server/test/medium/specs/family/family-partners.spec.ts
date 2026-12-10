@@ -1,4 +1,4 @@
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { SharingDirection } from 'src/enum.js';
 import { getUploadRecipients } from 'src/family/family-partner.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -14,6 +14,7 @@ import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
+import { up as grantBackfillUp } from 'src/schema/migrations/1795670000000-FamilyPartnerGrantBackfill.js';
 import { MapService } from 'src/services/map.service.js';
 import { PartnerService } from 'src/services/partner.service.js';
 import { newMediumService } from 'test/medium.factory.js';
@@ -127,5 +128,33 @@ describe('family partner sharing', () => {
     const [, userIds] = map.ctx.getMock(MapRepository).getMapMarkers.mock.calls[0];
     expect(new Set(userIds)).toEqual(new Set([member.user.id, admin.id]));
     expect(userIds).not.toContain(friend.id);
+  });
+
+  it('records rows the family wrote before grants existed, so removing the member ends that sharing', async () => {
+    const setupResult = setup();
+    const { admin, member, friend } = await newFamilyAndFriend(setupResult);
+    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } });
+    // sharing the admin and the member had set up themselves before the family
+    await defaultDatabase
+      .updateTable('partner')
+      .set({ createdAt: sql`now() - interval '30 days'` })
+      .where('sharedById', '=', member.user.id)
+      .where('sharedWithId', '=', admin.id)
+      .execute();
+    // as on a server whose family predates the grant table: nothing recorded
+    await defaultDatabase.deleteFrom('family_partner_grant').execute();
+
+    await grantBackfillUp(defaultDatabase as Kysely<any>);
+    await setupResult.family.removeMember(adminAuth, member.user.id);
+
+    const rows = await defaultDatabase.selectFrom('partner').select(['sharedById', 'sharedWithId']).execute();
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { sharedById: member.user.id, sharedWithId: admin.id },
+        { sharedById: friend.id, sharedWithId: member.user.id },
+      ]),
+    );
+    expect(rows).not.toContainEqual({ sharedById: admin.id, sharedWithId: member.user.id });
+    expect(rows).toHaveLength(2);
   });
 });
