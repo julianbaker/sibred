@@ -554,12 +554,13 @@ describe('albums in a family', () => {
           id: albumId,
           albumId,
           albumName: 'Trip',
-          coverAssetId: one,
           count: 2,
           userId: f.ann.id,
           userName: 'Ann',
         }),
       ]);
+      // the album's thumbnail: stock Immich picks one of the photos it was created with, in no set order
+      expect([one, two]).toContain(items[0].coverAssetId);
       expect(items[0].createdAt).toBeInstanceOf(Date);
     });
 
@@ -693,6 +694,26 @@ describe('albums in a family', () => {
         .where('albumId', '=', albumId)
         .executeTakeFirstOrThrow();
       expect(row.publishedAt).toBeNull();
+      expect([...(await roles(albumId)).keys()]).toEqual([f.bob.id]);
+    });
+  });
+
+  describe('taking back the family’s sharing (family-release-sharing)', () => {
+    it('makes published albums private again, with only their owner on them', async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const albumId = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
+      await s.familyAlbums.publish(f.bobAuth, albumId, { userIds: [] });
+
+      await s.sut.releaseSharingFromCli();
+
+      const row = await defaultDatabase
+        .selectFrom('family_album')
+        .selectAll()
+        .where('albumId', '=', albumId)
+        .executeTakeFirstOrThrow();
+      expect(row.publishedAt).toBeNull();
+      expect(row.publishedBy).toBeNull();
       expect([...(await roles(albumId)).keys()]).toEqual([f.bob.id]);
     });
   });

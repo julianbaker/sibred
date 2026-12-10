@@ -958,6 +958,8 @@ export class FamilyRepository {
           where g."previousRole" is null and au."albumId" = g."albumId" and au."userId" = g."userId"
             and au."role" != ${AlbumUserRole.Owner}
         ),
+        -- published albums go back to private: with the family's sharing taken back, nobody else is on them
+        unpublished as (update "family_album" set "publishedAt" = null, "publishedBy" = null where "publishedAt" is not null),
         cleared as (delete from "family_album_grant" returning 1)
         select count(*)::text as count from cleared
       `.execute(trx);

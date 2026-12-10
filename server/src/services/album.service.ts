@@ -405,7 +405,11 @@ export class AlbumService extends BaseService {
     await this.albumUserRepository.update({ albumId: id, userId }, { role });
   }
 
-  /** Family fork: remembers who added photos to an album (kept only while the family features are on). */
+  /**
+  Family fork: remembers who added photos to an album (kept only while the family features are on). Recorded
+  after the insert; when two people add the same photo at the same moment the first to record it is its adder,
+  which is true of both of them.
+  */
   private async recordFamilyAlbumAssets(albumId: string, assetIds: string[], userId: string) {
     if (isFamilyEnabled()) {
       await this.familyRepository.recordAlbumAssets(albumId, assetIds, userId);
