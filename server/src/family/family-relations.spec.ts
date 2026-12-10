@@ -354,7 +354,12 @@ describe('pets', () => {
     expect(graph.relationship('son', 'bo')).toEqual({ key: 'pet', label: "father's pet" });
     // plurals are words, not a bare s: two owners who are both your children
     const kids = new FamilyGraph(
-      [{ id: 'mum', gender: 'female' }, { id: 'a', gender: null }, { id: 'b', gender: null }, { id: 'cat', gender: null, pet: true }],
+      [
+        { id: 'mum', gender: 'female' },
+        { id: 'a', gender: null },
+        { id: 'b', gender: null },
+        { id: 'cat', gender: null, pet: true },
+      ],
       [rel('mum', 'a'), rel('mum', 'b'), rel('a', 'cat'), rel('b', 'cat')],
     );
     expect(kids.relationship('mum', 'cat')).toEqual({ key: 'pet', label: "children's pet" });
@@ -385,7 +390,11 @@ describe('pets', () => {
   });
 
   it('never links people together through a pet', () => {
-    const lonely = new FamilyGraph(petPeople, [rel('me', 'bo'), rel('gran', 'bo'), rel('bo', 'son', RelationType.Sibling)]);
+    const lonely = new FamilyGraph(petPeople, [
+      rel('me', 'bo'),
+      rel('gran', 'bo'),
+      rel('bo', 'son', RelationType.Sibling),
+    ]);
     expect(lonely.relationship('me', 'gran')).toBeNull();
     expect(lonely.relationship('me', 'son')).toBeNull();
   });
@@ -454,24 +463,29 @@ describe('half-siblings', () => {
   });
 
   it('lets a known common parent support the relationship', () => {
-    const shared = new FamilyGraph(halfPeople, [
-      parent('dad', 'alex'),
-      parent('dad', 'bea'),
-      half('alex', 'bea'),
-    ]);
+    const shared = new FamilyGraph(halfPeople, [parent('dad', 'alex'), parent('dad', 'bea'), half('alex', 'bea')]);
     expect(shared.relationship('alex', 'bea')?.key).toBe('half-sibling');
   });
 });
 
 describe('merging people', () => {
-  const ids = ['gran', 'mum', 'me', 'dad', 'other', 'rex', 'ann'].map((id) => ({ id, gender: null as Gender, pet: id === 'rex' }));
+  const ids = ['gran', 'mum', 'me', 'dad', 'other', 'rex', 'ann'].map((id) => ({
+    id,
+    gender: null as Gender,
+    pet: id === 'rex',
+  }));
   const stored = [parent('gran', 'mum'), parent('mum', 'me'), parent('dad', 'me'), parent('ann', 'rex')];
 
   it('re-points relations at the target and drops self relations', () => {
     const { added, error } = planMergedRelations(ids, stored, 'dad', ['other']);
     expect(error).toBeNull();
     expect(added).toEqual([]);
-    const r = planMergedRelations(ids, [...stored, parent('other', 'me'), rel('other', RelationType.Spouse, 'mum')], 'dad', ['other']);
+    const r = planMergedRelations(
+      ids,
+      [...stored, parent('other', 'me'), rel('other', RelationType.Spouse, 'mum')],
+      'dad',
+      ['other'],
+    );
     expect(r.error).toBeNull();
     // the parent edge already exists for the target; the spouse edge is re-pointed (smaller id first)
     expect(r.added.map((x) => [x.personId, x.relatedPersonId, x.type])).toEqual([['dad', 'mum', 'spouse']]);
@@ -497,7 +511,195 @@ describe('relationsBlockingPet', () => {
   const ppl = ['ann', 'bob', 'kid', 'x'].map((id) => ({ id, gender: null as Gender }));
   it('lists relations a pet cannot have and keeps companions', () => {
     const relations = [parent('bob', 'ann'), parent('ann', 'kid'), rel('ann', RelationType.Spouse, 'x')];
-    expect(relationsBlockingPet(ppl, relations, 'ann').map((r) => r.type).toSorted()).toEqual(['parent', 'spouse']);
+    expect(
+      relationsBlockingPet(ppl, relations, 'ann')
+        .map((r) => r.type)
+        .toSorted(),
+    ).toEqual(['parent', 'spouse']);
     expect(relationsBlockingPet(ppl, [parent('bob', 'ann')], 'ann')).toEqual([]);
+  });
+});
+
+// Julian (J) is married to Katherine (Wi). Wi's sister S is married to T. T's son Zane is from T's
+// earlier marriage to Mo, now former.
+const make = (extra: StoredRelation[] = [], formerSpouseT = RelationQualifier.Former as RelationQualifier | null) => {
+  const ids: Array<[string, Gender]> = [
+    ['J', 'male'],
+    ['Wi', 'female'],
+    ['S', 'female'],
+    ['T', 'male'],
+    ['Mo', 'female'],
+    ['Zane', 'male'],
+  ];
+  return new FamilyGraph(
+    ids.map(([id, gender]) => ({ id, gender })),
+    [
+      rel('J', RelationType.Spouse, 'Wi'),
+      rel('Wi', RelationType.Sibling, 'S'),
+      rel('S', RelationType.Spouse, 'T'),
+      rel('T', RelationType.Spouse, 'Mo', formerSpouseT),
+      parent('T', 'Zane'),
+      parent('Mo', 'Zane'),
+      ...extra,
+    ],
+  );
+};
+const seen = (g: FamilyGraph, from: string, to: string) => g.relationship(from, to)?.label ?? null;
+
+describe('blended families (the Zane chain)', () => {
+  const zane = make();
+
+  it('makes the step-nephew symmetric: Zane sees his step-aunt and step-uncle', () => {
+    expect(seen(zane, 'J', 'Zane')).toBe('step-nephew');
+    expect(seen(zane, 'Wi', 'Zane')).toBe('step-nephew');
+    expect(seen(zane, 'Zane', 'Wi')).toBe('step-aunt');
+    expect(seen(zane, 'Zane', 'J')).toBe('step-uncle');
+    expect(zane.relationship('Zane', 'J')?.key).toBe('aunt-uncle');
+    expect(seen(zane, 'S', 'Zane')).toBe('stepson');
+    expect(seen(zane, 'Zane', 'S')).toBe('stepmother');
+    expect(seen(zane, 'Zane', 'T')).toBe('father');
+  });
+
+  it('uses the neutral words when genders are unknown', () => {
+    const neutral = new FamilyGraph(
+      ['J', 'Wi', 'S', 'T', 'Zane'].map((id) => ({ id, gender: null })),
+      [
+        rel('J', RelationType.Spouse, 'Wi'),
+        rel('Wi', RelationType.Sibling, 'S'),
+        rel('S', RelationType.Spouse, 'T'),
+        parent('T', 'Zane'),
+      ],
+    );
+    expect(seen(neutral, 'Zane', 'J')).toBe('step-aunt or uncle');
+    expect(seen(neutral, 'J', 'T')).toBe('sibling-in-law');
+  });
+
+  it('makes a sibling’s stepchild a step-niece or nephew, and back (a brother’s wife’s son)', () => {
+    const g = new FamilyGraph(
+      [
+        ['me', 'female'],
+        ['brother', 'male'],
+        ['his wife', 'female'],
+        ['her son', 'male'],
+      ].map(([id, gender]) => ({ id: id!, gender: gender as Gender })),
+      [
+        rel('me', RelationType.Sibling, 'brother'),
+        rel('brother', RelationType.Spouse, 'his wife'),
+        parent('his wife', 'her son'),
+      ],
+    );
+    expect(seen(g, 'me', 'her son')).toBe('step-nephew');
+    expect(seen(g, 'her son', 'me')).toBe('step-aunt');
+    expect(seen(g, 'her son', 'brother')).toBe('stepfather');
+  });
+
+  it('makes a spouse’s sibling’s spouse a brother-in-law or sister-in-law, both ways', () => {
+    expect(seen(zane, 'J', 'T')).toBe('brother-in-law');
+    expect(seen(zane, 'T', 'J')).toBe('brother-in-law');
+    expect(seen(zane, 'Wi', 'T')).toBe('brother-in-law');
+    expect(seen(zane, 'S', 'J')).toBe('brother-in-law');
+    // a former spouse is not an in-law
+    expect(seen(zane, 'J', 'Mo')).toBeNull();
+    expect(seen(make([], null), 'J', 'Mo')).toBeNull();
+  });
+
+  it('counts an explicit step link with no marriage record', () => {
+    const g = new FamilyGraph(
+      ['J', 'sister', 'kid', 'dad', 'oldMan', 'hope'].map((id) => ({ id, gender: null })),
+      [
+        rel('J', RelationType.Sibling, 'sister'),
+        parent('sister', 'kid', RelationQualifier.Step),
+        parent('dad', 'J'),
+        // oldMan is a step-parent of dad, with no marriage recorded; hope is his own child
+        parent('oldMan', 'dad', RelationQualifier.Step),
+        parent('oldMan', 'hope'),
+      ],
+    );
+    expect(seen(g, 'J', 'kid')).toBe('step-niece or nephew');
+    expect(seen(g, 'kid', 'J')).toBe('step-aunt or uncle');
+    expect(seen(g, 'J', 'oldMan')).toBe('step-grandparent');
+    expect(seen(g, 'dad', 'oldMan')).toBe('step-parent');
+    expect(seen(g, 'dad', 'hope')).toBe('step-sibling');
+    expect(seen(g, 'J', 'hope')).toBe('step-aunt or uncle');
+    expect(seen(g, 'hope', 'J')).toBe('step-niece or nephew');
+  });
+
+  describe('when the step-parent’s marriage ends', () => {
+    // S and T divorce; S and T never had children together
+    const split = new FamilyGraph(
+      ['J', 'Wi', 'S', 'T', 'Zane', 'Mo'].map((id) => ({
+        id,
+        gender: ['J', 'T', 'Zane'].includes(id) ? 'male' : 'female',
+      })),
+      [
+        rel('J', RelationType.Spouse, 'Wi'),
+        rel('Wi', RelationType.Sibling, 'S'),
+        rel('S', RelationType.Spouse, 'T', RelationQualifier.Former),
+        rel('T', RelationType.Spouse, 'Mo', RelationQualifier.Former),
+        parent('T', 'Zane'),
+        parent('Mo', 'Zane'),
+      ],
+    );
+
+    it('keeps the step link, but not a current spouse', () => {
+      expect(seen(split, 'Zane', 'S')).toBe('stepmother');
+      expect(seen(split, 'S', 'Zane')).toBe('stepson');
+      expect(seen(split, 'J', 'Zane')).toBe('step-nephew');
+      expect(seen(split, 'Zane', 'J')).toBe('step-uncle');
+      expect(seen(split, 'S', 'T')).toBe('former husband');
+      // T is no longer J's brother-in-law
+      expect(seen(split, 'J', 'T')).toBeNull();
+    });
+
+    it('does not make a parent’s ex a step-parent of a child they share a child with', () => {
+      // T's new marriage to S gave him H; H is not Mo's stepchild (Mo is T's ex, mother of Zane)
+      const g = new FamilyGraph(
+        ['T', 'Mo', 'S', 'Zane', 'H'].map((id) => ({ id, gender: null })),
+        [
+          rel('T', RelationType.Spouse, 'Mo', RelationQualifier.Former),
+          rel('T', RelationType.Spouse, 'S'),
+          parent('T', 'Zane'),
+          parent('Mo', 'Zane'),
+          parent('T', 'H'),
+          parent('S', 'H'),
+        ],
+      );
+      expect(g.relationship('H', 'Mo')).toBeNull();
+      expect(seen(g, 'Zane', 'S')).toBe('step-parent');
+    });
+
+    it('lets an explicit step link stand when the ex shares a child', () => {
+      const g = new FamilyGraph(
+        ['T', 'S', 'Zane', 'H'].map((id) => ({ id, gender: null })),
+        [
+          rel('T', RelationType.Spouse, 'S', RelationQualifier.Former),
+          parent('T', 'Zane'),
+          parent('T', 'H'),
+          parent('S', 'H'),
+          parent('S', 'Zane', RelationQualifier.Step),
+        ],
+      );
+      expect(seen(g, 'Zane', 'S')).toBe('step-parent');
+    });
+  });
+
+  describe('half-siblings with one recorded parent', () => {
+    const kids = ['dad', 'mum', 'a', 'b'].map((id) => ({ id, gender: null as Gender }));
+    const shared = [parent('dad', 'a'), parent('mum', 'a'), parent('dad', 'b')];
+
+    it('shows plain siblings while the other parent is unknown (no guessing)', () => {
+      expect(new FamilyGraph(kids, shared).relationship('a', 'b')?.key).toBe('sibling');
+    });
+
+    it('lets a manual half link override that', () => {
+      const g = new FamilyGraph(kids, [...shared, half('a', 'b')]);
+      expect(g.relationship('a', 'b')?.key).toBe('half-sibling');
+      expect(g.relationship('b', 'a')?.key).toBe('half-sibling');
+    });
+
+    it('shows half-siblings when both have a different second parent', () => {
+      const g = new FamilyGraph([...kids, { id: 'aunt', gender: null }], [...shared, parent('aunt', 'b')]);
+      expect(g.relationship('a', 'b')?.key).toBe('half-sibling');
+    });
   });
 });
