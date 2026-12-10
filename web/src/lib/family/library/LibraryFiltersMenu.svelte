@@ -89,6 +89,7 @@
   <IconButton
     icon={mdiFilterVariant}
     aria-label="Filters"
+    title={open ? '' : undefined}
     aria-haspopup="menu"
     aria-expanded={open}
     shape="round"
