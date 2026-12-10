@@ -165,6 +165,7 @@
       }
 
       const bbox = { west, south, east, north };
+      chosenBox = bbox;
       onClusterSelect(ids, bbox);
       return;
     }
@@ -360,17 +361,36 @@
       east: showAll ? 180 : east,
       north: showAll ? 90 : bounds.getNorth(),
     };
+    chosenBox = bbox;
     onClusterSelect(visibleIds, bbox);
   };
 
-  // family fork: a resize (the photos panel opening beside the map) isn't the user moving the map, so it doesn't pick
-  // the area again: the narrower view would leave out the photos just chosen. MapLibre fires `movestart`, `resize`,
-  // then `moveend` for a resize.
+  // family fork (the Library's map, `markersFixed`): a resize (the photos panel opening beside the map) isn't the user
+  // moving the map, so it doesn't pick the area again; the map is fitted to the area chosen instead, so the photos
+  // listed are the ones in view. MapLibre fires `movestart`, `resize`, then `moveend` for a resize. Stock maps keep
+  // stock behavior.
   let resized = false;
+  let refitting = false;
+  let chosenBox: SelectionBBox | undefined;
 
   const handleMoveEnd = () => {
+    if (refitting) {
+      refitting = false;
+      return;
+    }
     if (resized) {
       resized = false;
+      if (viewportGridActive && chosenBox && map) {
+        refitting = true;
+        const { west, south, east, north } = chosenBox;
+        map.fitBounds(
+          [
+            [west, south],
+            [east, north],
+          ],
+          { padding: 50, maxZoom: 15, animate: false },
+        );
+      }
       return;
     }
     if (viewportGridActive && !assetViewerManager.isViewing) {
@@ -404,7 +424,7 @@
       event.on('click', handleMapClick);
       // a new move starts afresh (a resize during a move fires no moveend of its own)
       event.on('movestart', () => (resized = false));
-      event.on('resize', () => (resized = true));
+      event.on('resize', () => (resized = markersFixed));
       event.on('moveend', handleMoveEnd);
       if (!simplified) {
         event.addControl(new GlobeControl(), 'top-left');

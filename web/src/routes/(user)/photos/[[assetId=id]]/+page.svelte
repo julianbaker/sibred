@@ -21,6 +21,7 @@
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import LibraryBar from '#lib/family/library/LibraryBar.svelte';
   import LibraryMap from '#lib/family/library/LibraryMap.svelte';
+  import LibraryMessage from '#lib/family/library/LibraryMessage.svelte';
   import LibraryPeriods from '#lib/family/library/LibraryPeriods.svelte';
   import { library, type LibraryView } from '#lib/family/library/library-state.svelte.ts';
   import type { Period } from '#lib/family/library/periods.ts';
@@ -97,7 +98,8 @@
     untrack(() => void library.refresh(smart, forMap));
   });
 
-  // photos chosen in one view aren't acted on from another: the grid they were chosen in is gone
+  // photos chosen in one view aren't acted on from another: the grid they were chosen in is gone; nor from an earlier
+  // answer, which a slow search replaces while they're chosen
   $effect(() => {
     if (!inFamily) {
       return;
@@ -106,6 +108,7 @@
     void showsResults;
     void library.view;
     void searchKey;
+    void library.resultsVersion;
     untrack(() => assetMultiSelectManager.clear());
   });
 
@@ -130,7 +133,9 @@
   });
 
   let searchInput = $state<HTMLInputElement>();
+  // the results scroll inside their own box: its height is what's on screen, and only the thumbnails near it are drawn
   const resultsViewport: Viewport = $state({ width: 0, height: 0 });
+  let resultsScroller = $state<HTMLElement>();
   // the card the Years or Months view should open on, after opening from a Decade or a Year
   let focusKey = $state<string | null>(null);
 
@@ -194,7 +199,12 @@
   };
   const updateInView = (ids: string[], isFavorite: boolean) => {
     manager()?.update(ids, (asset) => (asset.isFavorite = isFavorite));
-    library.updateResults(ids, (asset) => ({ ...asset, isFavorite }));
+    // with Bookmarks on, a photo un-bookmarked no longer belongs in the results
+    if (library.prefs.bookmarks && !isFavorite) {
+      library.removeResults(ids);
+    } else {
+      library.updateResults(ids, (asset) => ({ ...asset, isFavorite }));
+    }
   };
 
   const handleLink: OnLink = ({ still, motion }) => {
@@ -279,22 +289,27 @@
             <LibraryPeriods view={library.view} {focusKey} onOpen={openPeriod} />
           {/key}
         {:else if showsResults}
-          <div class="h-full immich-scrollbar overflow-y-auto">
+          <div
+            class="h-full immich-scrollbar overflow-y-auto"
+            bind:this={resultsScroller}
+            bind:clientHeight={resultsViewport.height}
+          >
             {#if library.results === null}
               <div class="flex justify-center py-16"><LoadingSpinner /></div>
+            {:else if library.failed}
+              <LibraryMessage text="Couldn’t load the filtered photos." onRetry={() => void library.retry()} />
             {:else if library.results.length === 0}
-              <Text color="muted" class="p-2">
-                {library.failed ? "Couldn't search the Library. Try again in a moment." : 'No results.'}
-              </Text>
+              <Text color="muted" class="p-2">No results.</Text>
             {:else}
-              <div bind:clientHeight={resultsViewport.height} bind:clientWidth={resultsViewport.width}>
+              <div bind:clientWidth={resultsViewport.width}>
                 {#if gridShown}
                   <GalleryViewer
                     assets={library.results}
                     assetInteraction={assetMultiSelectManager}
                     showArchiveIcon
                     viewport={resultsViewport}
-                    onReload={() => void library.refresh(smartSearch)}
+                    scrollContainer={resultsScroller}
+                    onReload={() => void library.retry()}
                   />
                 {/if}
               </div>
@@ -365,7 +380,10 @@
         <DeleteAssets
           menuItem
           onAssetDelete={removeFromView}
-          onUndoDelete={(assets) => (manager()?.upsertAssets(assets), inFamily && void library.refresh(smartSearch))}
+          onUndoDelete={(assets) => (
+            manager()?.upsertAssets(assets),
+            inFamily && void library.restored(assets.map((asset) => asset.id))
+          )}
         />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <hr />

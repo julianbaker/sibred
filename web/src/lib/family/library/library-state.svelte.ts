@@ -56,14 +56,19 @@ const readPrefs = (userId: string | undefined): Prefs => {
   }
   try {
     // the choices kept before they were per account become the first account's to sign in here
-    const stored = JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
-    localStorage.removeItem(PREFS_KEY);
-    return {
+    const own = localStorage.getItem(key);
+    const stored = JSON.parse(own ?? localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
+    const prefs: Prefs = {
       sort: stored.sort === 'added' ? 'added' : 'captured',
       order: stored.order === 'asc' ? 'asc' : 'desc',
       kind: stored.kind === 'photos' || stored.kind === 'videos' ? stored.kind : 'all',
       bookmarks: stored.bookmarks === true,
     };
+    if (own === null) {
+      localStorage.setItem(key, JSON.stringify(prefs));
+    }
+    localStorage.removeItem(PREFS_KEY);
+    return prefs;
   } catch {
     return DEFAULT_PREFS;
   }
@@ -86,6 +91,12 @@ class LibraryState {
   failed = $state(false);
   /** Counts the searches that have answered: the grid starts afresh for each, as its thumbnails keep what they showed. */
   resultsVersion = $state(0);
+  /** The query `found` answers: the same search asked again (Undo, Try Again) is the same set of photos. */
+  answered = $state('');
+  /** Counts photos brought back (Undo of a delete): the map asks for its pins again. */
+  restoredVersion = $state(0);
+  /** The photos brought back last. */
+  restoredIds: string[] = [];
   /** A smart search stopped before the end: past a few pages the matches stop being relevant. */
   truncated = $state(false);
 
@@ -99,6 +110,7 @@ class LibraryState {
   #sources?: Promise<void>;
   #generation = 0;
   #sourcesGeneration = 0;
+  #last = { smartSearch: false, forMap: false };
 
   constructor() {
     // another account may sign in on this tab (B230): nothing of the last one stays
@@ -218,6 +230,7 @@ class LibraryState {
   flash an empty grid).
   */
   async refresh(smartSearch: boolean, forMap = false) {
+    this.#last = { smartSearch, forMap };
     this.#abort?.abort();
     this.#abort = undefined;
     const generation = ++this.#generation;
@@ -232,10 +245,16 @@ class LibraryState {
     const abort = new AbortController();
     this.#abort = abort;
     this.loading = true;
+    // a failure stays on show only until the next search: then it's loading
+    if (this.failed) {
+      this.failed = false;
+      this.found = null;
+    }
     try {
       const { assets, truncated } = await runSearch(buildRequest(query), { smartSearch, signal: abort.signal });
       if (generation === this.#generation) {
         this.found = assets;
+        this.answered = JSON.stringify(query);
         this.resultsVersion++;
         this.truncated = truncated;
         this.failed = false;
@@ -252,6 +271,18 @@ class LibraryState {
         this.loading = false;
       }
     }
+  }
+
+  /** The search again, as last asked (Try Again after a failure). */
+  retry() {
+    return this.refresh(this.#last.smartSearch, this.#last.forMap);
+  }
+
+  /** Photos brought back (Undo of a delete): the search and the map's pins are asked for again. */
+  restored(ids: string[]) {
+    this.restoredIds = ids;
+    this.restoredVersion++;
+    return this.retry();
   }
 
   /** The people, places and tags the bar suggests from, loaded once (and again after signing in as someone else). */
@@ -310,6 +341,7 @@ class LibraryState {
     this.searchedText = '';
     this.view = 'all';
     this.found = null;
+    this.answered = '';
     this.loading = false;
     this.failed = false;
     this.truncated = false;

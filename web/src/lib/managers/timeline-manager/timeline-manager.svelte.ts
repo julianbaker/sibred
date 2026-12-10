@@ -28,6 +28,7 @@ import {
 import {
   AssetOrder,
   AssetOrderBy,
+  AssetTypeEnum,
   AssetVisibility,
   getAssetInfo,
   getTimeBuckets,
@@ -667,6 +668,9 @@ export class TimelineManager extends VirtualScrollManager {
       isMismatched(this.#options.isFavorite, asset.isFavorite) ||
       isMismatched(this.#options.isTrashed, asset.isTrashed) ||
       (this.#options.tagId && asset.tags && !asset.tags.includes(this.#options.tagId)) ||
+      // family fork: the Photos / Videos filter holds for photos arriving live (Undo, Unarchive), as for those loaded
+      (this.#options.assetType === AssetTypeEnum.Image && !asset.isImage) ||
+      (this.#options.assetType === AssetTypeEnum.Video && !asset.isVideo) ||
       (this.#options.assetFilter !== undefined && !this.#options.assetFilter.has(asset.id))
     );
   }

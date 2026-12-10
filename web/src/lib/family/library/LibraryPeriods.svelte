@@ -3,6 +3,7 @@
   // count and a photo of it. Decades open Years, Years open Months, a Month opens its photos in All. The counts come
   // from the timeline (or, when something narrows the Library, from what the search found), so the cards match
   // exactly what All would show.
+  import LibraryMessage from '#lib/family/library/LibraryMessage.svelte';
   import { library, type LibraryView } from '#lib/family/library/library-state.svelte.ts';
   import {
     buildPeriods,
@@ -45,6 +46,8 @@
 
   let buckets = $state.raw<MonthEntry[] | null>(null);
   let failed = $state(false);
+  // Try Again asks for the months again
+  let attempt = $state(0);
 
   // no search: the timeline's own months (Photos / Videos filtered there); a search: the months of what it found
   $effect(() => {
@@ -52,6 +55,7 @@
       return;
     }
     const current = options;
+    void attempt;
     const abort = new AbortController();
     untrack(() => (failed = false));
     getTimeBuckets(current, { signal: abort.signal })
@@ -146,8 +150,10 @@
   });
 </script>
 
-{#if failed || (library.searching && library.failed)}
-  <Text color="muted" class="p-4">Couldn't load the Library. Try again in a moment.</Text>
+{#if library.searching && library.failed}
+  <LibraryMessage text="Couldn’t load the filtered photos." onRetry={() => void library.retry()} />
+{:else if failed && !library.searching}
+  <LibraryMessage text="Couldn’t load the library." onRetry={() => attempt++} />
 {:else if !periods}
   <div class="flex justify-center py-16"><LoadingSpinner /></div>
 {:else if periods.length === 0}
@@ -168,13 +174,16 @@
       >
         <span class="relative block aspect-square w-full overflow-hidden rounded-2xl bg-gray-200 dark:bg-gray-700">
           {#if cover}
-            <img
-              src={getAssetMediaUrl({ id: cover, size: AssetMediaSize.Thumbnail })}
-              alt=""
-              loading="lazy"
-              onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
-              class="size-full object-cover transition-transform group-hover:scale-105"
-            />
+            <!-- keyed: a picture hidden after failing isn't reused for another cover -->
+            {#key cover}
+              <img
+                src={getAssetMediaUrl({ id: cover, size: AssetMediaSize.Thumbnail })}
+                alt=""
+                loading="lazy"
+                onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
+                class="size-full object-cover transition-transform group-hover:scale-105"
+              />
+            {/key}
           {/if}
         </span>
         <span class="px-1">

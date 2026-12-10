@@ -58,18 +58,25 @@
         id: asset.id,
         familyAssetHistoryRevertDto: { id: entry.id, field: entry.field },
       });
-      // the photo's details in the viewer, fresh from the server
-      const fresh = await getAssetInfo({ id: asset.id });
-      timeZone = fresh.exifInfo?.timeZone;
-      eventManager.emit('AssetUpdate', fresh);
     } catch (error) {
       const reason = getServerErrorMessage(error);
       toastManager.danger(reason ? `Couldn’t Change ${name} Back. ${reason}` : `Couldn’t Change ${name} Back.`);
-    } finally {
       reverting = null;
       // after a refusal the list is probably out of date (that is usually why it was refused)
       await load();
+      return;
     }
+    // changed back; the photo's details in the viewer, fresh from the server (if that fails, the viewer shows them the
+    // next time the photo opens; the change itself is made)
+    try {
+      const fresh = await getAssetInfo({ id: asset.id });
+      timeZone = fresh.exifInfo?.timeZone;
+      eventManager.emit('AssetUpdate', fresh);
+    } catch {
+      // the list below still shows the change
+    }
+    reverting = null;
+    await load();
   };
 </script>
 

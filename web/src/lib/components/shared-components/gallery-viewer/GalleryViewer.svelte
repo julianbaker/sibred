@@ -46,6 +46,8 @@
     slidingWindowOffset?: number;
     arrowNavigation?: boolean;
     allowDeletion?: boolean;
+    /** family fork: the element that scrolls, when it isn't the page (the Library's results scroll inside it) */
+    scrollContainer?: HTMLElement;
   };
 
   let {
@@ -61,6 +63,7 @@
     pageHeaderOffset = 0,
     arrowNavigation = true,
     allowDeletion = true,
+    scrollContainer,
   }: Props = $props();
 
   const navigationAssets = $derived(viewerAssets ?? assets);
@@ -101,7 +104,17 @@
     assets[index] = asset;
   };
 
-  const updateSlidingWindow = () => (scrollTop = document.scrollingElement?.scrollTop ?? 0);
+  const updateSlidingWindow = () => (scrollTop = (scrollContainer ?? document.scrollingElement)?.scrollTop ?? 0);
+
+  $effect(() => {
+    const container = scrollContainer;
+    if (!container) {
+      return;
+    }
+    updateSlidingWindow();
+    container.addEventListener('scroll', updateSlidingWindow, { passive: true });
+    return () => container.removeEventListener('scroll', updateSlidingWindow);
+  });
 
   const debouncedOnEndReached = debounce(() => onEndReached?.(), 750, { maxWait: 100, leading: true });
 
