@@ -6098,6 +6098,22 @@ export function getFamilyAlbum({ id }: {
     }));
 }
 /**
+ * Add editors to an album
+ */
+export function addFamilyAlbumEditors({ id, familyAlbumEditorsDto }: {
+    id: string;
+    familyAlbumEditorsDto: FamilyAlbumEditorsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}/editors`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: familyAlbumEditorsDto
+    })));
+}
+/**
  * Choose who can edit an album
  */
 export function setFamilyAlbumEditors({ id, familyAlbumEditorsDto }: {
@@ -6112,6 +6128,21 @@ export function setFamilyAlbumEditors({ id, familyAlbumEditorsDto }: {
         method: "PUT",
         body: familyAlbumEditorsDto
     })));
+}
+/**
+ * Remove an editor from an album
+ */
+export function removeFamilyAlbumEditor({ id, userId }: {
+    id: string;
+    userId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyAlbumResponseDto;
+    }>(`/family/albums/${encodeURIComponent(id)}/editors/${encodeURIComponent(userId)}`, {
+        ...opts,
+        method: "DELETE"
+    }));
 }
 /**
  * Make an album private

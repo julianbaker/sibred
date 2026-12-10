@@ -26,7 +26,13 @@ export class ActivityService extends BaseService {
       isLiked: dto.type && dto.type === ReactionType.LIKE,
     });
 
-    return activities.map((activity) => mapActivity(activity));
+    // family fork: likes are anonymous (owner 2026-12-05): in a family album you see only your own like; the
+    // count comes from the statistics
+    const family = await this.accessRepository.family.getFamilyAlbumIds(new Set([dto.albumId]));
+    const visible = family.has(dto.albumId)
+      ? activities.filter((activity) => !activity.isLiked || activity.userId === auth.user.id)
+      : activities;
+    return visible.map((activity) => mapActivity(activity));
   }
 
   async getStatistics(auth: AuthDto, dto: ActivityDto): Promise<ActivityStatisticsResponseDto> {

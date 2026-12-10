@@ -13,6 +13,7 @@ import {
   mapNotification,
 } from 'src/dtos/notification.dto.js';
 import {
+  AlbumUserRole,
   AssetFileType,
   JobName,
   JobStatus,
@@ -397,6 +398,15 @@ export class NotificationService extends BaseService {
 
     const recipient = await this.userRepository.get(recipientId, { withDeleted: false });
     if (!recipient) {
+      return JobStatus.Skipped;
+    }
+
+    // family fork: the job waits minutes; an album made private (or a member removed) meanwhile is no longer theirs
+    const ids = new Set([id]);
+    const owned = await this.accessRepository.album.checkOwnerAccess(recipientId, ids);
+    const shared = await this.accessRepository.album.checkSharedAlbumAccess(recipientId, ids, AlbumUserRole.Viewer);
+    const stillOnAlbum = owned.has(id) || shared.has(id);
+    if (!stillOnAlbum) {
       return JobStatus.Skipped;
     }
 

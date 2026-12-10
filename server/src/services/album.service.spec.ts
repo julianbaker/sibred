@@ -252,7 +252,7 @@ describe(AlbumService.name, () => {
           albumName: 'test',
           albumUsers: [{ userId: memberId, role: AlbumUserRole.Viewer }],
         }),
-      ).rejects.toThrow('shared by publishing them');
+      ).rejects.toThrow('shared by setting their visibility to Family');
       expect(mocks.album.create).not.toHaveBeenCalled();
     });
 
@@ -578,7 +578,7 @@ describe(AlbumService.name, () => {
 
       await expect(
         sut.addUsers(AuthFactory.create(owner), album.id, { albumUsers: [{ userId: newUuid() }] }),
-      ).rejects.toThrow('shared by publishing them');
+      ).rejects.toThrow('shared by setting their visibility to Family');
       expect(mocks.albumUser.create).not.toHaveBeenCalled();
     });
 

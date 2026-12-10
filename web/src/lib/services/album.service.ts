@@ -95,7 +95,8 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
   const Edit: ActionItem = {
     title: $t('edit_album'),
     icon: mdiRenameOutline,
-    $if: () => isEditor,
+    // family fork: in a family only the owner renames an album (editors add and remove photos)
+    $if: () => isOwned || (isEditor && !familyState.inFamily),
     onAction: () => modalManager.show(AlbumEditModal, { album }),
   };
 

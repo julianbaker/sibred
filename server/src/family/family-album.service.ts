@@ -54,7 +54,26 @@ export class FamilyAlbumService extends BaseService {
     const { familyId } = await this.requireOwner(auth, albumId, CONTRIBUTOR_ROLES);
     const editorIds = await this.validEditors(auth, familyId, dto.userIds);
     if (!(await this.familyRepository.setAlbumEditors(familyId, albumId, editorIds))) {
-      throw new BadRequestException('Publish the album first: only a published album has editors');
+      throw new BadRequestException('Only a Family album has editors');
+    }
+    return this.map(auth, albumId);
+  }
+
+  /** Adds editors to a published album, leaving the others as they are. */
+  async addEditors(auth: AuthDto, albumId: string, dto: FamilyAlbumEditorsDto): Promise<FamilyAlbumResponseDto> {
+    const { familyId } = await this.requireOwner(auth, albumId, CONTRIBUTOR_ROLES);
+    const added = await this.validEditors(auth, familyId, dto.userIds);
+    if (!(await this.familyRepository.setAlbumEditors(familyId, albumId, (current) => [...new Set([...current, ...added])]))) {
+      throw new BadRequestException('Only a Family album has editors');
+    }
+    return this.map(auth, albumId);
+  }
+
+  /** Takes one editor off a published album (they stay a viewer), leaving the others as they are. */
+  async removeEditor(auth: AuthDto, albumId: string, userId: string): Promise<FamilyAlbumResponseDto> {
+    const { familyId } = await this.requireOwner(auth, albumId, CONTRIBUTOR_ROLES);
+    if (!(await this.familyRepository.setAlbumEditors(familyId, albumId, (current) => current.filter((id) => id !== userId)))) {
+      throw new BadRequestException('Only a Family album has editors');
     }
     return this.map(auth, albumId);
   }

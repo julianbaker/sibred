@@ -101,7 +101,7 @@ export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId:
     return;
   }
   if (await family.getMembership(ownerId)) {
-    throw new BadRequestException('Albums in a family are shared by publishing them to the family');
+    throw new BadRequestException('Albums in a family are shared by setting their visibility to Family');
   }
   const outsiders = await family.getUsersOutsideFamilyOf(ownerId, userIds);
   if (outsiders.length > 0) {

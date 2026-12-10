@@ -7452,6 +7452,66 @@
       }
     },
     "/family/albums/{id}/editors": {
+      "post": {
+        "description": "Owner only, on a published album. The members in `userIds` can edit it too; the other editors stay.",
+        "operationId": "addFamilyAlbumEditors",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FamilyAlbumEditorsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAlbumResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Add editors to an album",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ],
+        "x-immich-permission": "albumUser.update"
+      },
       "put": {
         "description": "Owner only, on a published album. Exactly the members in `userIds` can edit it (add photos, remove the ones they added, comment); every other member is a viewer.",
         "operationId": "setFamilyAlbumEditors",
@@ -7510,7 +7570,69 @@
             "state": "Added"
           }
         ],
-        "x-immich-permission": "album.update"
+        "x-immich-permission": "albumUser.update"
+      }
+    },
+    "/family/albums/{id}/editors/{userId}": {
+      "delete": {
+        "description": "Owner only, on a published album. The member can still see the album; the other editors stay.",
+        "operationId": "removeFamilyAlbumEditor",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyAlbumResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Remove an editor from an album",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ],
+        "x-immich-permission": "albumUser.update"
       }
     },
     "/family/albums/{id}/private": {
@@ -7562,7 +7684,7 @@
             "state": "Added"
           }
         ],
-        "x-immich-permission": "album.update"
+        "x-immich-permission": "album.share"
       }
     },
     "/family/albums/{id}/publish": {
@@ -7624,7 +7746,7 @@
             "state": "Added"
           }
         ],
-        "x-immich-permission": "album.update"
+        "x-immich-permission": "album.share"
       }
     },
     "/family/assets/{id}/comments": {
