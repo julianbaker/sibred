@@ -17,6 +17,7 @@ import {
   type SearchTarget,
   type TagInfo,
 } from '#lib/family/library/search.ts';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
   AssetTypeEnum,
@@ -45,9 +46,18 @@ const PREFS_KEY = 'family-library-prefs';
 /** The typed words wait for a pause, so each keystroke isn't a search of its own. */
 const TYPING_PAUSE_MS = 400;
 
-const readPrefs = (): Prefs => {
+/** Each account's own choices (B250): another member signing in on this browser doesn't open a filtered Library. */
+const prefsKey = (userId: string | undefined) => (userId ? `${PREFS_KEY}:${userId}` : null);
+
+const readPrefs = (userId: string | undefined): Prefs => {
+  const key = prefsKey(userId);
+  if (!key) {
+    return DEFAULT_PREFS;
+  }
   try {
-    const stored = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
+    // the choices kept before they were per account become the first account's to sign in here
+    const stored = JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
+    localStorage.removeItem(PREFS_KEY);
     return {
       sort: stored.sort === 'added' ? 'added' : 'captured',
       order: stored.order === 'asc' ? 'asc' : 'desc',
@@ -67,7 +77,8 @@ class LibraryState {
   /** `text`, after the pause: what the search uses. */
   searchedText = $state('');
   view = $state<LibraryView>('all');
-  prefs = $state<Prefs>(readPrefs());
+  prefs = $state<Prefs>(DEFAULT_PREFS);
+  #userId?: string;
 
   /** What a narrowing search found; null while it hasn't answered, or when nothing narrows. */
   found = $state.raw<AssetResponseDto[] | null>(null);
@@ -91,7 +102,10 @@ class LibraryState {
 
   constructor() {
     // another account may sign in on this tab (B230): nothing of the last one stays
-    eventManager.on({ AuthLogout: () => this.reset() });
+    eventManager.on({ AuthLogout: () => this.reset(), AuthUserLoaded: (user) => this.#signedIn(user.id) });
+    if (authManager.authenticated) {
+      this.#signedIn(authManager.user.id);
+    }
   }
 
   readonly narrowed = $derived(isNarrowed({ terms: this.terms, text: this.searchedText, kind: this.prefs.kind }));
@@ -124,10 +138,19 @@ class LibraryState {
   /** The ids a narrowing search found, for the map. */
   readonly resultIds = $derived(this.results ? new Set(this.results.map((asset) => asset.id)) : null);
 
+  #signedIn(userId: string) {
+    this.#userId = userId;
+    this.prefs = readPrefs(userId);
+  }
+
   setPrefs(change: Partial<Prefs>) {
     this.prefs = { ...this.prefs, ...change };
+    const key = prefsKey(this.#userId);
+    if (!key) {
+      return;
+    }
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
+      localStorage.setItem(key, JSON.stringify(this.prefs));
     } catch {
       // a private window: the choice lasts until the page is left
     }
@@ -293,6 +316,8 @@ class LibraryState {
     this.tags = [];
     this.#sources = undefined;
     this.#sourcesGeneration++;
+    this.#userId = undefined;
+    this.prefs = DEFAULT_PREFS;
   }
 }
 
