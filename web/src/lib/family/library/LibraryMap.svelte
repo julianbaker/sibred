@@ -16,7 +16,7 @@
   import { AssetVisibility, getMapMarkers, type MapMarkerResponseDto } from '@immich/sdk';
   import { CloseButton, LoadingSpinner, Text } from '@immich/ui';
   import { ceil, floor } from 'lodash-es';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   let all = $state.raw<MapMarkerResponseDto[] | null>(null);
   let failed = $state(false);
@@ -46,6 +46,15 @@
     const ids = library.resultIds;
     return ids ? all.filter((marker) => ids.has(marker.id)) : null;
   });
+
+  // the map refits only to a new set of photos: a new search's answer, or the markers loaded again; not when the same
+  // photos are put in another order or one leaves (the pan and zoom stay)
+  let loads = $state(0);
+  $effect(() => {
+    void all;
+    untrack(() => loads++);
+  });
+  const markersKey = $derived(library.narrowed ? `found ${library.resultsVersion} ${loads}` : `all ${loads}`);
 
   let areaIds = $state.raw(new Set<string>());
   let areaBox = $state.raw<SelectionBBox>();
@@ -106,7 +115,7 @@
         {/await}
       {:then { default: Map }}
         <!-- a new set of photos refits the map to them -->
-        {#key markers}
+        {#key markersKey}
           <Map
             mapMarkers={markers}
             markersFixed

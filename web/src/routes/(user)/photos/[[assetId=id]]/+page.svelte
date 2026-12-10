@@ -76,14 +76,30 @@
   const showsResults = $derived(inFamily && library.view === 'all' && library.searching);
   const configQuery = createPreloadedQuery(getUserConfigQuery);
   const smartSearch = $derived(configQuery.data.machineLearning.clip.enabled);
+  // asked again only when what it would find changes: not for a new sort or order (the results are reordered), nor for
+  // another view, except the map with Photos / Videos alone (the map can't filter by kind itself)
+  const searchKey = $derived(JSON.stringify(library.query));
+  const mapNeedsSearch = $derived(library.view === 'map' && !library.searching && library.narrowed);
   $effect(() => {
     if (!inFamily) {
       return;
     }
-    void library.query;
+    void searchKey;
     const smart = smartSearch;
-    const forMap = library.view === 'map';
+    const forMap = mapNeedsSearch;
     untrack(() => void library.refresh(smart, forMap));
+  });
+
+  // photos chosen in one view aren't acted on from another: the grid they were chosen in is gone
+  $effect(() => {
+    if (!inFamily) {
+      return;
+    }
+    void showsTimeline;
+    void showsResults;
+    void library.view;
+    void searchKey;
+    untrack(() => assetMultiSelectManager.clear());
   });
 
   // the timeline shows itself after a navigation; coming back to it from another view is not one, so it is asked to

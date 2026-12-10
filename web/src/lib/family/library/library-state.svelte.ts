@@ -87,6 +87,7 @@ class LibraryState {
   #abort?: AbortController;
   #sources?: Promise<void>;
   #generation = 0;
+  #sourcesGeneration = 0;
 
   constructor() {
     // another account may sign in on this tab (B230): nothing of the last one stays
@@ -230,20 +231,28 @@ class LibraryState {
 
   /** The people, places and tags the bar suggests from, loaded once (and again after signing in as someone else). */
   loadSources() {
-    this.#sources ??= this.#loadSources().catch(() => {
-      this.#sources = undefined;
-    });
+    this.#sources ??= this.#loadSources();
     return this.#sources;
   }
 
   async #loadSources() {
-    const [people, cities, countries, tags] = await Promise.all([
-      getFamilyPeople().catch(() => []),
-      getAssetsByCity().catch(() => []),
-      getSearchSuggestions({ $type: SearchSuggestionType.Country }).catch(() => []),
-      getAllTags().catch(() => []),
+    const generation = this.#sourcesGeneration;
+    const [people, cities, countries, tags] = await Promise.allSettled([
+      getFamilyPeople(),
+      getAssetsByCity(),
+      getSearchSuggestions({ $type: SearchSuggestionType.Country }),
+      getAllTags(),
     ]);
-    this.people = people
+    // signed out (or in as someone else) meanwhile: these were the last account's
+    if (generation !== this.#sourcesGeneration) {
+      return;
+    }
+    // whatever failed is asked for again the next time the bar is used
+    if ([people, cities, countries, tags].some((result) => result.status === 'rejected')) {
+      this.#sources = undefined;
+    }
+    const value = <T>(result: PromiseSettledResult<T[]>): T[] => (result.status === 'fulfilled' ? result.value : []);
+    this.people = value(people)
       .filter((person) => person.name && !person.isHidden)
       .map((person) => ({
         id: person.id,
@@ -252,7 +261,7 @@ class LibraryState {
         isPet: person.kind === FamilyPersonKind.Pet,
       }));
     this.places = [
-      ...cities
+      ...value(cities)
         .filter((asset) => asset.exifInfo?.city)
         .map((asset) => ({
           name: asset.exifInfo!.city!,
@@ -260,9 +269,11 @@ class LibraryState {
           assetId: asset.id,
           country: asset.exifInfo?.country ?? undefined,
         })),
-      ...countries.filter(Boolean).map((name) => ({ name, kind: 'country' as const })),
+      ...value(countries)
+        .filter(Boolean)
+        .map((name) => ({ name, kind: 'country' as const })),
     ];
-    this.tags = tags.map((tag) => ({ id: tag.id, value: tag.value }));
+    this.tags = value(tags).map((tag) => ({ id: tag.id, value: tag.value }));
   }
 
   reset() {
@@ -281,6 +292,7 @@ class LibraryState {
     this.places = [];
     this.tags = [];
     this.#sources = undefined;
+    this.#sourcesGeneration++;
   }
 }
 

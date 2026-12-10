@@ -73,6 +73,10 @@
   };
 
   const onKeydown = (event: KeyboardEvent) => {
+    // keys that finish a word in an input method (Japanese, Chinese) belong to it, not the bar
+    if (event.isComposing) {
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown': {
         event.preventDefault();

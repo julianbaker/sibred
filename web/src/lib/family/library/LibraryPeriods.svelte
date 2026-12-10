@@ -74,37 +74,67 @@
   const asked = new SvelteSet<string>();
   const coverOf = (period: Period) => period.assetId ?? covers[period.coverMonth];
 
+  // the cards on screen now, so a change of options can ask again for theirs; and which options a reply was for, so a
+  // late reply for the old ones doesn't land after the reset
+  const onScreen = new SvelteSet<() => void>();
+  let generation = 0;
+
   const wantCover = (node: HTMLElement, first: Period) => {
     let period = first;
+    let visible = false;
     const ask = () => {
       if (period.assetId || asked.has(period.coverMonth)) {
         return;
       }
-      asked.add(period.coverMonth);
-      getTimeBucket({ ...options, timeBucket: `${period.coverMonth}-01` })
+      const month = period.coverMonth;
+      const askedFor = generation;
+      asked.add(month);
+      getTimeBucket({ ...options, timeBucket: `${month}-01` })
         .then((bucket) => {
-          if (bucket.id[0]) {
-            covers[period.coverMonth] = bucket.id[0];
+          if (askedFor === generation && bucket.id[0]) {
+            covers[month] = bucket.id[0];
           }
         })
-        .catch(() => asked.delete(period.coverMonth));
+        .catch(() => askedFor === generation && asked.delete(month));
     };
     const observer = new IntersectionObserver(
-      (seen) => seen.some((entry) => entry.isIntersecting) && (ask(), observer.disconnect()),
-      {
-        rootMargin: '300px',
+      (seen) => {
+        visible = seen.at(-1)?.isIntersecting ?? visible;
+        if (visible) {
+          onScreen.add(ask);
+          ask();
+        } else {
+          onScreen.delete(ask);
+        }
       },
+      { rootMargin: '300px' },
     );
     observer.observe(node);
-    return { update: (next: Period) => (period = next), destroy: () => observer.disconnect() };
+    return {
+      update: (next: Period) => {
+        period = next;
+        if (visible) {
+          ask();
+        }
+      },
+      destroy: () => {
+        observer.disconnect();
+        onScreen.delete(ask);
+      },
+    };
   };
 
-  // a different order or Bookmarks may change which photo a month's first is
+  // a different order, kind or Bookmarks may change which photo a month's first is: start again, and ask for the cards
+  // on screen now (their observers have already seen them)
   $effect(() => {
     void options;
     untrack(() => {
+      generation++;
       covers = {};
       asked.clear();
+      for (const ask of onScreen) {
+        ask();
+      }
     });
   });
 
