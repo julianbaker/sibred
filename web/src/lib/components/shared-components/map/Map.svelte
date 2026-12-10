@@ -363,7 +363,16 @@
     onClusterSelect(visibleIds, bbox);
   };
 
+  // family fork: a resize (the photos panel opening beside the map) isn't the user moving the map, so it doesn't pick
+  // the area again: the narrower view would leave out the photos just chosen. MapLibre fires `movestart`, `resize`,
+  // then `moveend` for a resize.
+  let resized = false;
+
   const handleMoveEnd = () => {
+    if (resized) {
+      resized = false;
+      return;
+    }
     if (viewportGridActive && !assetViewerManager.isViewing) {
       handleViewportSelect();
     }
@@ -393,6 +402,9 @@
     onload={(event: Map) => {
       event.setMaxZoom(18);
       event.on('click', handleMapClick);
+      // a new move starts afresh (a resize during a move fires no moveend of its own)
+      event.on('movestart', () => (resized = false));
+      event.on('resize', () => (resized = true));
       event.on('moveend', handleMoveEnd);
       if (!simplified) {
         event.addControl(new GlobeControl(), 'top-left');

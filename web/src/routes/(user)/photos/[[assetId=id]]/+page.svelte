@@ -76,6 +76,13 @@
   const showsResults = $derived(inFamily && library.view === 'all' && library.searching);
   const configQuery = createPreloadedQuery(getUserConfigQuery);
   const smartSearch = $derived(configQuery.data.machineLearning.clip.enabled);
+  // the admin's "Enable map features" setting: with it off there is no Map view (the stock Map page does the same)
+  const mapEnabled = $derived(configQuery.data.map.enabled);
+  $effect(() => {
+    if (!mapEnabled && library.view === 'map') {
+      untrack(() => (library.view = 'all'));
+    }
+  });
   // asked again only when what it would find changes: not for a new sort or order (the results are reordered), nor for
   // another view, except the map with Photos / Videos alone (the map can't filter by kind itself)
   const searchKey = $derived(JSON.stringify(library.query));
@@ -315,7 +322,7 @@
     <ActionButton action={Actions.CreateSharedLink} />
     {#if showsTimeline && timelineManager}
       <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
-    {:else}
+    {:else if showsResults}
       <IconButton
         shape="round"
         color="secondary"

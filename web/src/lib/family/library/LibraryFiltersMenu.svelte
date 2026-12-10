@@ -7,10 +7,15 @@
   import LibraryPickerModal from '#lib/family/library/LibraryPickerModal.svelte';
   import { LIBRARY_VIEWS, library } from '#lib/family/library/library-state.svelte.ts';
   import type { LibraryKind, LibraryOrder, LibrarySort } from '#lib/family/library/search.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { IconButton, Switch, modalManager } from '@immich/ui';
   import { mdiCheck, mdiChevronRight, mdiFilterVariant } from '@mdi/js';
 
   let open = $state(false);
+  // no Map view when the admin has turned map features off
+  const configQuery = createPreloadedQuery(getUserConfigQuery);
+  const views = $derived(LIBRARY_VIEWS.filter((view) => view.value !== 'map' || configQuery.data.map.enabled));
 
   const SORTS: Array<{ value: LibrarySort; label: string }> = [
     { value: 'captured', label: 'Date Captured' },
@@ -104,7 +109,7 @@
       class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(44rem,calc(100dvh-13rem))] w-64 overflow-y-auto rounded-xl border bg-white py-1 shadow-lg md:top-full md:bottom-auto md:mt-2 md:mb-0 dark:border-gray-700 dark:bg-gray-800"
     >
       {@render section('View')}
-      {#each LIBRARY_VIEWS as view (view.value)}
+      {#each views as view (view.value)}
         {@render option(view.label, library.view === view.value, () => ((library.view = view.value), (open = false)))}
       {/each}
 

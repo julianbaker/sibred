@@ -242,8 +242,10 @@ class LibraryState {
       }
     } catch {
       if (generation === this.#generation && !abort.signal.aborted) {
+        // nothing of an earlier search stays on show as if it were this one's (the grid, cards and map say it failed)
         this.failed = true;
-        this.found ??= [];
+        this.found = [];
+        this.resultsVersion++;
       }
     } finally {
       if (generation === this.#generation) {

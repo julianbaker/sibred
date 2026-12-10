@@ -146,7 +146,7 @@
   });
 </script>
 
-{#if failed}
+{#if failed || (library.searching && library.failed)}
   <Text color="muted" class="p-4">Couldn't load the Library. Try again in a moment.</Text>
 {:else if !periods}
   <div class="flex justify-center py-16"><LoadingSpinner /></div>
@@ -172,6 +172,7 @@
               src={getAssetMediaUrl({ id: cover, size: AssetMediaSize.Thumbnail })}
               alt=""
               loading="lazy"
+              onerror={(event) => ((event.currentTarget as HTMLImageElement).hidden = true)}
               class="size-full object-cover transition-transform group-hover:scale-105"
             />
           {/if}
