@@ -64,15 +64,16 @@
     withPartners: true,
     ...(inFamily && {
       isFavorite: library.prefs.bookmarks || undefined,
+      assetType: library.assetType,
       order: library.prefs.order === 'asc' ? AssetOrder.Asc : AssetOrder.Desc,
       orderBy: library.prefs.sort === 'added' ? AssetOrderBy.CreatedAt : AssetOrderBy.TakenAt,
     }),
   });
 
-  // family fork: what shows. Search and the Photos / Videos filter come from the server's search, shown in place of
-  // the timeline; everything else is the timeline itself.
-  const showsTimeline = $derived(!inFamily || (library.view === 'all' && !library.narrowed));
-  const showsResults = $derived(inFamily && library.view === 'all' && library.narrowed);
+  // family fork: what shows. Tags and words come from the server's search, shown in place of the timeline; everything
+  // else, Photos / Videos included, is the timeline itself.
+  const showsTimeline = $derived(!inFamily || (library.view === 'all' && !library.searching));
+  const showsResults = $derived(inFamily && library.view === 'all' && library.searching);
   const configQuery = createPreloadedQuery(getUserConfigQuery);
   const smartSearch = $derived(configQuery.data.machineLearning.clip.enabled);
   $effect(() => {
@@ -81,7 +82,8 @@
     }
     void library.query;
     const smart = smartSearch;
-    untrack(() => void library.refresh(smart));
+    const forMap = library.view === 'map';
+    untrack(() => void library.refresh(smart, forMap));
   });
 
   // the timeline shows itself after a navigation; coming back to it from another view is not one, so it is asked to
@@ -113,13 +115,13 @@
     if (view === 'all') {
       // a month: its photos, scrolled to the month's first
       focusKey = null;
-      if (!library.narrowed && period.assetId === undefined) {
+      if (!library.searching && period.assetId === undefined) {
         void goToMonth(period);
       } else if (period.assetId) {
         const id = period.assetId;
         assetViewerManager.gridScrollTarget = { at: id };
         library.view = 'all';
-        if (library.narrowed) {
+        if (library.searching) {
           setTimeout(() => document.querySelector(`[data-asset="${CSS.escape(id)}"]`)?.scrollIntoView(), 300);
         }
       }

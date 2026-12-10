@@ -5,6 +5,7 @@ import {
   addTerm,
   buildRequest,
   isNarrowed,
+  isSearching,
   orderAssets,
   removeTerm,
   runSearch,
@@ -18,6 +19,7 @@ import {
 } from '#lib/family/library/search.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
+  AssetTypeEnum,
   FamilyPersonKind,
   SearchSuggestionType,
   getAllTags,
@@ -92,6 +94,12 @@ class LibraryState {
   }
 
   readonly narrowed = $derived(isNarrowed({ terms: this.terms, text: this.searchedText, kind: this.prefs.kind }));
+  /** Tags or words narrow it: the photos come from a search. Photos / Videos alone keep the timeline, filtered. */
+  readonly searching = $derived(isSearching({ terms: this.terms, text: this.searchedText }));
+  /** The timeline's own Photos / Videos filter. */
+  readonly assetType = $derived(
+    this.prefs.kind === 'photos' ? AssetTypeEnum.Image : this.prefs.kind === 'videos' ? AssetTypeEnum.Video : undefined,
+  );
   /** Anything at all changes what's shown (the tinted Filters button and the bar's Clear). */
   readonly filtering = $derived(
     this.terms.length > 0 ||
@@ -181,16 +189,16 @@ class LibraryState {
   }
 
   /**
-  Runs the search for the current query, if anything narrows the Library; the page calls it whenever `query` or the
-  order changes. The photos shown stay until the new ones arrive, then change once (a tag added or removed doesn't
+  Runs the search for the current query when tags or words narrow the Library, or, on the map (which can't filter by
+  kind itself), when Photos / Videos does; the page calls it whenever `query` or the view changes. The photos shown stay until the new ones arrive, then change once (a tag added or removed doesn't
   flash an empty grid).
   */
-  async refresh(smartSearch: boolean) {
+  async refresh(smartSearch: boolean, forMap = false) {
     this.#abort?.abort();
     this.#abort = undefined;
     const generation = ++this.#generation;
     const query = this.query;
-    if (!isNarrowed(query)) {
+    if (!(isSearching(query) || (forMap && isNarrowed(query)))) {
       this.found = null;
       this.loading = false;
       this.failed = false;

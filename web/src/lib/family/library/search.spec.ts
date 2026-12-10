@@ -4,6 +4,7 @@ import {
   combineRanges,
   inRange,
   isNarrowed,
+  isSearching,
   matchScore,
   orderAssets,
   parseDate,
@@ -180,6 +181,15 @@ describe('isNarrowed', () => {
     expect(isNarrowed({ terms: [], text: ' beach', kind: 'all' })).toBe(true);
     expect(isNarrowed({ terms: [], text: '  ', kind: 'all' })).toBe(false);
     expect(isNarrowed({ terms: [], text: '', kind: 'photos' })).toBe(true);
+  });
+});
+
+describe('isSearching', () => {
+  it('is true for a tag or words only: Photos / Videos alone keeps the timeline', () => {
+    expect(isSearching({ terms: [], text: '' })).toBe(false);
+    expect(isSearching({ terms: [person('a')], text: '' })).toBe(true);
+    expect(isSearching({ terms: [], text: 'beach' })).toBe(true);
+    expect(isSearching({ terms: [], text: '  ' })).toBe(false);
   });
 });
 

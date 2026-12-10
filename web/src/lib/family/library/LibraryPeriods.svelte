@@ -38,6 +38,7 @@
     withStacked: true,
     withPartners: true,
     isFavorite: library.prefs.bookmarks || undefined,
+    assetType: library.assetType,
     order: library.prefs.order === 'asc' ? AssetOrder.Asc : AssetOrder.Desc,
     orderBy: library.prefs.sort === 'added' ? AssetOrderBy.CreatedAt : AssetOrderBy.TakenAt,
   });
@@ -45,9 +46,9 @@
   let buckets = $state.raw<MonthEntry[] | null>(null);
   let failed = $state(false);
 
-  // not narrowed: the timeline's own months; narrowed: the months of what the search found
+  // no search: the timeline's own months (Photos / Videos filtered there); a search: the months of what it found
   $effect(() => {
-    if (library.narrowed) {
+    if (library.searching) {
       return;
     }
     const current = options;
@@ -64,7 +65,7 @@
   });
 
   const entries = $derived<MonthEntry[] | null>(
-    library.narrowed ? (library.results ? monthsFromAssets(library.results) : null) : buckets,
+    library.searching ? (library.results ? monthsFromAssets(library.results) : null) : buckets,
   );
   const periods = $derived(entries ? buildPeriods(entries, view, library.prefs.order) : null);
 

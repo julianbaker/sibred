@@ -137,5 +137,5 @@ export const placeLabels = (
 };
 
 /** Where a face's name goes when it is brought up on its own: centred under the face. */
-export const spotFor = (face: LabelFace, size: { width: number }): Rect =>
+export const spotFor = (face: LabelFace, size: { width: number; height: number }): Rect =>
   candidates(face, labelSize(face.name), size)[0];

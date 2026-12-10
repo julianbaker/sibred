@@ -210,7 +210,11 @@ export type LibraryQuery = {
   bookmarks: boolean;
 };
 
-/** Does anything narrow the Library, so that it must come from a search rather than the timeline? */
+/** Do tags or words narrow the Library, so that it must come from a search rather than the timeline? */
+export const isSearching = ({ terms, text }: Pick<LibraryQuery, 'terms' | 'text'>) =>
+  terms.length > 0 || text.trim() !== '';
+
+/** Does anything narrow the Library, Photos / Videos included (the timeline and its months filter those themselves)? */
 export const isNarrowed = ({ terms, text, kind }: Pick<LibraryQuery, 'terms' | 'text' | 'kind'>) =>
   terms.length > 0 || text.trim() !== '' || kind !== 'all';
 
