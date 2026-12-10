@@ -3,6 +3,7 @@
   // (DetailPanelPeople), from familyAssetPeople, which this loads. The viewer's Comments button scrolls here
   // (#family-comments, P147 part 2).
   import FamilyComments from '#lib/family/FamilyComments.svelte';
+  import FamilyEditHistory from '#lib/family/FamilyEditHistory.svelte';
   import { familyAssetPeople } from '#lib/family/asset-people.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import type { AssetResponseDto } from '@immich/sdk';
@@ -27,6 +28,7 @@
 </script>
 
 {#if familyState.inFamily}
+  <FamilyEditHistory {asset} />
   <section id="family-comments" class="scroll-mt-4 p-4">
     <div class="flex items-center gap-2 pb-2">
       <Icon icon={mdiCommentOutline} size="20" />
