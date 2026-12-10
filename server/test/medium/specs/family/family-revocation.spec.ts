@@ -128,7 +128,7 @@ describe('family revocation', () => {
 
       await expect(
         s.albums.addUsers(memberAuth, album.id, { albumUsers: [{ userId: outsider.id, role: AlbumUserRole.Viewer }] }),
-      ).rejects.toThrow('only be shared with family members');
+      ).rejects.toThrow('shared by publishing them'); // a family album is shared only by publishing it, never person by person
     });
 
     it('refuses creating a family album shared with an outsider', async () => {
@@ -140,7 +140,7 @@ describe('family revocation', () => {
           albumName: 'Trip',
           albumUsers: [{ userId: outsider.id, role: AlbumUserRole.Viewer }],
         }),
-      ).rejects.toThrow('only be shared with family members');
+      ).rejects.toThrow('shared by publishing them'); // a family album is shared only by publishing it, never person by person
       expect(member.id).toBeDefined();
     });
 

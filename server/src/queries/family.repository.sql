@@ -210,19 +210,16 @@ with
     select
       album."id" as "albumId",
       m."userId",
-      (
-        case
-          when m."role" = 'viewer' then $1
-          else $2
-        end
-      )::album_user_role_enum as "role"
+      m."role" = $1 as "isViewer"
     from
       "album"
+      join "family_album" fa on fa."albumId" = album."id"
+      and fa."publishedAt" is not null
       join "album_user" owner_row on owner_row."albumId" = album."id"
-      and owner_row."role" = $3
+      and owner_row."role" = $2
       join "family_member" owner on owner."userId" = owner_row."userId"
-      and owner."familyId" = $4
-      join "family_member" m on m."familyId" = $5
+      and owner."familyId" = $3
+      join "family_member" m on m."familyId" = $4
       and m."userId" != owner_row."userId"
     where
       album."deletedAt" is null
@@ -231,7 +228,7 @@ with
     select
       d."albumId",
       d."userId",
-      d."role",
+      d."isViewer",
       au."role" as "prev",
       au."userId" is not null as "existed"
     from
@@ -250,39 +247,102 @@ with
       end
     from
       before
+      -- a new row, or a Viewer's role cut back
     where
       not "existed"
-      -- a role the family changes: any difference when refreshing; otherwise only cutting a Viewer back
       or (
-        "prev" != "role"
+        "isViewer"
+        and "prev" != $5
         and "prev" != $6
-        and (
-          false
-          or "role" = $7
-        )
       )
     on conflict ("albumId", "userId") do nothing
+  ),
+  added as (
+    insert into
+      "album_user" ("albumId", "userId", "role")
+    select
+      "albumId",
+      "userId",
+      $7::album_user_role_enum
+    from
+      desired
+    on conflict ("albumId", "userId") do nothing
   )
-insert into
-  "album_user" ("albumId", "userId", "role")
+  -- viewers are viewers in albums, whatever an owner or an earlier role gave them
+update "album_user" au
+set
+  "role" = $8
+from
+  "desired" d
+where
+  d."isViewer"
+  and au."albumId" = d."albumId"
+  and au."userId" = d."userId"
+  and au."role" != $9
+  and au."role" != $10
+commit
+
+-- FamilyRepository.getAlbumFamilyState
 select
-  "albumId",
+  "owner_row"."userId" as "ownerId",
+  "owner"."familyId",
+  "family_album"."publishedAt",
+  "family_album"."publishedBy",
+  (
+    select
+      coalesce(array_agg(editor."userId"), '{}') as "ids"
+    from
+      "album_user" as "editor"
+    where
+      "editor"."albumId" = "album"."id"
+      and "editor"."role" = 'editor'
+  ) as "editorIds"
+from
+  "album"
+  inner join "album_user" as "owner_row" on "owner_row"."albumId" = "album"."id"
+  and "owner_row"."role" = 'owner'
+  left join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+  left join "family_album" on "family_album"."albumId" = "album"."id"
+where
+  "album"."id" = $1
+  and "album"."deletedAt" is null
+
+-- FamilyRepository.getAlbumFamilyStates
+select
+  "album"."id" as "albumId",
+  "album_user"."role" as "role",
+  "owner_row"."userId" as "ownerId",
+  "family_album"."publishedAt",
+  "family_album"."publishedBy"
+from
+  "album_user"
+  inner join "album" on "album"."id" = "album_user"."albumId"
+  and "album"."deletedAt" is null
+  inner join "album_user" as "owner_row" on "owner_row"."albumId" = "album"."id"
+  and "owner_row"."role" = 'owner'
+  left join "family_album" on "family_album"."albumId" = "album"."id"
+where
+  "album_user"."userId" = $1
+
+-- FamilyRepository.getMemberRoles
+select
   "userId",
   "role"
 from
-  desired
-  -- viewers are viewers in albums, whatever an owner or an earlier role gave them
-on conflict ("albumId", "userId") do update
-set
-  "role" = excluded."role"
+  "family_member"
 where
-  "album_user"."role" != excluded."role"
-  and "album_user"."role" != $8
-  and (
-    false
-    or excluded."role" = $9
-  )
-commit
+  "familyId" = $1
+  and "userId" = any ($2::uuid[])
+
+-- FamilyRepository.getAlbumAssetsAddedBy
+select
+  "assetId"
+from
+  "family_album_asset"
+where
+  "albumId" = $1
+  and "addedBy" = $2
+  and "assetId" = any ($3::uuid[])
 
 -- FamilyRepository.getUsersOutsideFamilyOf
 select
@@ -1172,6 +1232,69 @@ order by
   "id"::text collate "C" desc
 limit
   $6
+
+-- FamilyRepository.getFeedAlbums
+with
+  "items" as (
+    select
+      a."id",
+      fa."publishedBy" as "userId",
+      u."name" as "userName",
+      a."albumName",
+      c."coverAssetId",
+      c."count",
+      fa."publishedAt" as "createdAt",
+      to_char(
+        fa."publishedAt" at time zone 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+      ) as "cursorAt"
+    from
+      "family_album" fa
+      inner join "album" a on a."id" = fa."albumId"
+      and a."deletedAt" is null
+      inner join "family_member" m on m."userId" = fa."publishedBy"
+      and m."familyId" = $1
+      inner join "user" u on u."id" = fa."publishedBy"
+      cross join lateral (
+        select
+          count(*)::int as "count",
+          coalesce(
+            (
+              array_agg(v."id") filter (
+                where
+                  v."id" = a."albumThumbnailAssetId"
+              )
+            )[1],
+            (
+              array_agg(
+                v."id"
+                order by
+                  v."createdAt" desc,
+                  v."id" desc
+              )
+            )[1]
+          ) as "coverAssetId"
+        from
+          "album_asset" aa
+          inner join "asset" v on v."id" = aa."assetId"
+        where
+          aa."albumId" = a."id"
+          and v."deletedAt" is null
+          and v."visibility" in ($2, $3)
+      ) c
+    where
+      fa."publishedAt" is not null
+      and c."count" > 0
+  )
+select
+  *
+from
+  "items"
+order by
+  "createdAt" desc,
+  "id"::text collate "C" desc
+limit
+  $4
 
 -- FamilyRepository.getComments
 select

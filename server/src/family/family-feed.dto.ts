@@ -34,7 +34,7 @@ const FamilyFeedQuerySchema = z
   .meta({ id: 'FamilyFeedQueryDto' });
 
 const FamilyFeedItemTypeSchema = z
-  .enum(['photos', 'comment'])
+  .enum(['photos', 'comment', 'album'])
   .describe('Feed item type')
   .meta({ id: 'FamilyFeedItemType' });
 
@@ -56,19 +56,25 @@ const FamilyFeedItemSchema = z
     id: z
       .string()
       .describe(
-        'Item id: the uploader and the start of a photos group (stable), or a comment post’s latest comment id',
+        'Item id: the uploader and the start of a photos group (stable), a comment post’s latest comment id, or an album’s id',
       ),
     userId: z
       .uuid()
       .nullable()
-      .describe('Who uploaded, or wrote the latest comment (null once a commenter’s account is gone)'),
+      .describe(
+        'Who uploaded, wrote the latest comment, or published the album (null once a commenter’s account is gone)',
+      ),
     userName: z.string().nullable(),
     createdAt: isoDatetimeToDate.describe(
-      'When the item happened: the latest upload in a group, or the latest comment',
+      'When the item happened: the latest upload in a group, the latest comment, or when the album was published',
     ),
     assetIds: z.array(z.uuid()).optional().describe('Photos: the group’s photos, newest first (capped; see `count`)'),
     durations: durations.optional(),
-    count: z.number().int().optional().describe('Photos: how many photos and videos the group has in all'),
+    count: z
+      .number()
+      .int()
+      .optional()
+      .describe('Photos: how many photos and videos the group has in all. Album: how many photos and videos it has'),
     videoCount: z.number().int().optional().describe('Photos: how many of `count` are videos'),
     startedAt: isoDatetimeToDate
       .optional()
@@ -76,6 +82,9 @@ const FamilyFeedItemSchema = z
     text: z.string().optional().describe('Comment: the latest comment’s text'),
     assetId: z.uuid().optional().describe('Comment: the photo the comments are on'),
     commentCount: z.number().int().optional().describe('Comment: how many comments the post holds (that day’s)'),
+    albumId: z.uuid().optional().describe('Album: the published album (also the item’s `id`)'),
+    albumName: z.string().optional().describe('Album: its name'),
+    coverAssetId: z.uuid().optional().describe('Album: a photo to show as the cover'),
     commenters: z
       .array(FamilyFeedCommenterSchema)
       .optional()

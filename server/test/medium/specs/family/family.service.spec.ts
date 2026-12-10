@@ -44,6 +44,13 @@ const clusterOf = async (ctx: Ctx, id: string) => {
 const getPartners = (ctx: Ctx) =>
   ctx.database.selectFrom('partner').select(['sharedById', 'sharedWithId', 'inTimeline']).execute();
 
+/** Publishes an album to the family, as its owner does with FamilyAlbumService. */
+const publishAlbum = (ctx: Ctx, albumId: string, ownerId: string) =>
+  ctx.database
+    .insertInto('family_album')
+    .values({ albumId, publishedAt: new Date(), publishedBy: ownerId })
+    .execute();
+
 const getAlbumRole = async (ctx: Ctx, albumId: string, userId: string) => {
   const row = await ctx.database
     .selectFrom('album_user')
@@ -157,10 +164,11 @@ describe(FamilyService.name, () => {
       );
     });
 
-    it('adds the new member to existing albums, as a viewer when their role is viewer', async () => {
+    it('adds the new member to published albums as a viewer, whatever their role', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
+      await publishAlbum(ctx.ctx, album.id, admin.id);
       const { user: viewer } = await ctx.ctx.newUser();
       const { user: member } = await ctx.ctx.newUser();
 
@@ -168,11 +176,22 @@ describe(FamilyService.name, () => {
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
 
       expect(await getAlbumRole(ctx.ctx, album.id, viewer.id)).toBe(AlbumUserRole.Viewer);
-      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Editor);
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Viewer);
       expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBe(AlbumUserRole.Owner);
     });
 
-    it('shares the new member’s own albums with the family', async () => {
+    it('does not add the new member to private albums', async () => {
+      const ctx = setup();
+      const { admin, adminAuth } = await newFamily(ctx);
+      const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
+      const { user: member } = await ctx.ctx.newUser();
+
+      await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
+
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBeUndefined();
+    });
+
+    it('keeps the new member’s own albums private', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { user: member } = await ctx.ctx.newUser();
@@ -180,7 +199,7 @@ describe(FamilyService.name, () => {
 
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
 
-      expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBe(AlbumUserRole.Editor);
+      expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBeUndefined();
     });
 
     it('rejects a member who is not a family admin', async () => {
@@ -209,8 +228,16 @@ describe(FamilyService.name, () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
+      await publishAlbum(ctx.ctx, album.id, admin.id);
       const { user: member } = await ctx.ctx.newUser();
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
+      // the owner made them an editor
+      await ctx.ctx.database
+        .updateTable('album_user')
+        .set({ role: AlbumUserRole.Editor })
+        .where('albumId', '=', album.id)
+        .where('userId', '=', member.id)
+        .execute();
 
       await ctx.sut.updateMember(adminAuth, member.id, { role: FamilyRole.Viewer });
 
@@ -247,20 +274,6 @@ describe(FamilyService.name, () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       await expect(ctx.sut.removeMember(adminAuth, admin.id)).rejects.toThrow('at least one admin');
-    });
-  });
-
-  describe('onAlbumCreate', () => {
-    it('shares a new album with every other member', async () => {
-      const ctx = setup();
-      const { admin, adminAuth } = await newFamily(ctx);
-      const { user: member } = await ctx.ctx.newUser();
-      await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
-      const { album } = await ctx.ctx.newAlbum({ ownerId: member.id });
-
-      await ctx.sut.onAlbumCreate({ id: album.id, userId: member.id });
-
-      expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBe(AlbumUserRole.Editor);
     });
   });
 

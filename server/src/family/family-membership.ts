@@ -91,13 +91,17 @@ export const requireFamilyAdminForClusterGroup = async (
 };
 
 /**
-In a family, an album is shared only with members of the family: an outside account would see the
-family's photos. Checked when an album owned by a family member is created or shared; albums of people
-outside a family keep the stock rule.
+In a family, an album is shared only by publishing it to the whole family (owner 2026-12-09: private by default,
+then published to everyone), never person by person, and never with an outside account (it would see the
+family's photos). Checked when an album is created with users or shared; albums of people outside a family
+keep the stock rule.
 */
 export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId: string, userIds: string[]) => {
-  if (!isFamilyEnabled()) {
+  if (!isFamilyEnabled() || userIds.length === 0) {
     return;
+  }
+  if (await family.getMembership(ownerId)) {
+    throw new BadRequestException('Albums in a family are shared by publishing them to the family');
   }
   const outsiders = await family.getUsersOutsideFamilyOf(ownerId, userIds);
   if (outsiders.length > 0) {

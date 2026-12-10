@@ -47,6 +47,21 @@ export type FeedPhotoGroupRow = {
   cursorAt: string;
 };
 
+export type FeedAlbumRow = {
+  /** The album's id. */
+  id: string;
+  userId: string;
+  userName: string;
+  albumName: string;
+  /** A photo of the album to show as its cover. */
+  coverAssetId: string;
+  /** How many photos and videos of the album the family can see. */
+  count: number;
+  /** When the album was published. */
+  createdAt: Date;
+  cursorAt: string;
+};
+
 export type FeedCommentRow = {
   id: string;
   userId: string | null;
@@ -329,6 +344,13 @@ export class FamilyRepository {
       await this.removePartnerMesh(userId, otherIds, trx);
       await this.removeAlbumUsers(userId, otherIds, trx);
       await this.removeCrossOwnerAlbumAccess(userId, otherIds, trx);
+      // the albums they own are no longer published to a family they are not in
+      await sql`
+        update "family_album" fa set "publishedAt" = null, "publishedBy" = null
+        from "album_user" owner_row
+        where owner_row."albumId" = fa."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
+          and owner_row."userId" = ${userId}
+      `.execute(trx);
       const staleCrops = await this.clearCrossOwnerFaces(userId, otherIds, trx);
       await trx.deleteFrom('family_member').where('userId', '=', userId).execute();
       await trx
@@ -437,14 +459,14 @@ export class FamilyRepository {
   }
 
   /**
-  Every member is an album user on every album owned by another member: Editor for admins and
-  members, Viewer for viewers. Album ownership is the `album_user` row with role `owner`. Existing
-  rows keep their role unless `refreshRoles` is set, except that a Viewer is always cut back to Viewer;
-  owner rows are never touched. Every row the family creates or changes is recorded in
+  Every member is an album user on every PUBLISHED album owned by another member (see `family_album`):
+  a Viewer, which is how a new member joins an album; the owner picks who edits (`setAlbumEditors`). Private
+  albums get nothing. Existing rows keep their role, except that a family Viewer is always cut back to
+  Viewer; owner rows are never touched. Every row the family creates or changes is recorded in
   `family_album_grant` with the role it replaced (none for a new row).
   */
   @GenerateSql({ params: [DummyValue.UUID] })
-  async ensureAlbumUsers(familyId: string, options: { albumId?: string; refreshRoles?: boolean } = {}) {
+  async ensureAlbumUsers(familyId: string, options: { albumId?: string } = {}) {
     // under the family lock, so a removal in flight cannot be followed by grants from the older member list
     await this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
@@ -452,17 +474,13 @@ export class FamilyRepository {
     });
   }
 
-  private async writeAlbumUsers(
-    db: Kysely<DB>,
-    familyId: string,
-    options: { albumId?: string; refreshRoles?: boolean },
-  ) {
-    const { albumId, refreshRoles } = options;
+  private async writeAlbumUsers(db: Kysely<DB>, familyId: string, options: { albumId?: string }) {
+    const { albumId } = options;
     await sql`
       with desired as (
-        select album."id" as "albumId", m."userId",
-          (case when m."role" = 'viewer' then ${AlbumUserRole.Viewer} else ${AlbumUserRole.Editor} end)::album_user_role_enum as "role"
+        select album."id" as "albumId", m."userId", m."role" = ${FamilyRole.Viewer} as "isViewer"
         from "album"
+        join "family_album" fa on fa."albumId" = album."id" and fa."publishedAt" is not null
         join "album_user" owner_row on owner_row."albumId" = album."id" and owner_row."role" = ${AlbumUserRole.Owner}
         join "family_member" owner on owner."userId" = owner_row."userId" and owner."familyId" = ${familyId}
         join "family_member" m on m."familyId" = ${familyId} and m."userId" != owner_row."userId"
@@ -470,7 +488,7 @@ export class FamilyRepository {
         ${albumId ? sql`and album."id" = ${albumId}` : sql``}
       ),
       before as (
-        select d."albumId", d."userId", d."role", au."role" as "prev", au."userId" is not null as "existed"
+        select d."albumId", d."userId", d."isViewer", au."role" as "prev", au."userId" is not null as "existed"
         from desired d
         left join "album_user" au on au."albumId" = d."albumId" and au."userId" = d."userId"
       ),
@@ -478,18 +496,241 @@ export class FamilyRepository {
         insert into "family_album_grant" ("albumId", "userId", "previousRole")
         select "albumId", "userId", case when "existed" then "prev"::text end
         from before
-        where not "existed"
-          -- a role the family changes: any difference when refreshing; otherwise only cutting a Viewer back
-          or ("prev" != "role" and "prev" != ${AlbumUserRole.Owner} and (${refreshRoles ? sql`true` : sql`false`} or "role" = ${AlbumUserRole.Viewer}))
+        -- a new row, or a Viewer's role cut back
+        where not "existed" or ("isViewer" and "prev" != ${AlbumUserRole.Viewer} and "prev" != ${AlbumUserRole.Owner})
+        on conflict ("albumId", "userId") do nothing
+      ),
+      added as (
+        insert into "album_user" ("albumId", "userId", "role")
+        select "albumId", "userId", ${AlbumUserRole.Viewer}::album_user_role_enum from desired
         on conflict ("albumId", "userId") do nothing
       )
-      insert into "album_user" ("albumId", "userId", "role")
-      select "albumId", "userId", "role" from desired
       -- viewers are viewers in albums, whatever an owner or an earlier role gave them
-      on conflict ("albumId", "userId") do update set "role" = excluded."role"
-        where "album_user"."role" != excluded."role" and "album_user"."role" != ${AlbumUserRole.Owner}
-          and (${refreshRoles ? sql`true` : sql`false`} or excluded."role" = ${AlbumUserRole.Viewer})
+      update "album_user" au set "role" = ${AlbumUserRole.Viewer}
+      from "desired" d
+      where d."isViewer" and au."albumId" = d."albumId" and au."userId" = d."userId"
+        and au."role" != ${AlbumUserRole.Viewer} and au."role" != ${AlbumUserRole.Owner}
     `.execute(db);
+  }
+
+  // albums: private until published
+
+  /**
+  An album's family state: its owner, whether it is published and by whom, and the members who edit it. `ownerId`
+  is null for an album that does not exist (or is deleted). `familyId` is the owner's family (null: not in one, so
+  the album is not the family's and stock rules apply).
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async getAlbumFamilyState(albumId: string): Promise<
+    | {
+        ownerId: string;
+        familyId: string | null;
+        publishedAt: Date | null;
+        publishedBy: string | null;
+        editorIds: string[];
+      }
+    | undefined
+  > {
+    const row = await this.db
+      .selectFrom('album')
+      .innerJoin('album_user as owner_row', (join) =>
+        join.onRef('owner_row.albumId', '=', 'album.id').on('owner_row.role', '=', sql.lit(AlbumUserRole.Owner)),
+      )
+      .leftJoin('family_member as owner', 'owner.userId', 'owner_row.userId')
+      .leftJoin('family_album', 'family_album.albumId', 'album.id')
+      .select([
+        'owner_row.userId as ownerId',
+        'owner.familyId',
+        'family_album.publishedAt',
+        'family_album.publishedBy',
+        (eb) =>
+          eb
+            .selectFrom('album_user as editor')
+            .select(sql<string[]>`coalesce(array_agg(editor."userId"), '{}')`.as('ids'))
+            .whereRef('editor.albumId', '=', 'album.id')
+            .where('editor.role', '=', sql.lit(AlbumUserRole.Editor))
+            .as('editorIds'),
+      ])
+      .where('album.id', '=', albumId)
+      .where('album.deletedAt', 'is', null)
+      .executeTakeFirst();
+    if (!row) {
+      return;
+    }
+    return {
+      ownerId: row.ownerId,
+      familyId: row.familyId ?? null,
+      publishedAt: row.publishedAt ?? null,
+      publishedBy: row.publishedBy ?? null,
+      editorIds: row.editorIds ?? [],
+    };
+  }
+
+  /**
+  The family state of every album the user is on (their own and shared ones), for an albums list: whether it is
+  published, whether they own it, and their role on it.
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getAlbumFamilyStates(userId: string) {
+    return this.db
+      .selectFrom('album_user')
+      .innerJoin('album', (join) => join.onRef('album.id', '=', 'album_user.albumId').on('album.deletedAt', 'is', null))
+      .innerJoin('album_user as owner_row', (join) =>
+        join.onRef('owner_row.albumId', '=', 'album.id').on('owner_row.role', '=', sql.lit(AlbumUserRole.Owner)),
+      )
+      .leftJoin('family_album', 'family_album.albumId', 'album.id')
+      .select([
+        'album.id as albumId',
+        'album_user.role as role',
+        'owner_row.userId as ownerId',
+        'family_album.publishedAt',
+        'family_album.publishedBy',
+      ])
+      .where('album_user.userId', '=', userId)
+      .execute();
+  }
+
+  /** Which of these members are in the family, with their roles. */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
+  async getMemberRoles(familyId: string, userIds: string[]): Promise<Map<string, FamilyRole>> {
+    if (userIds.length === 0) {
+      return new Map();
+    }
+    const rows = await this.db
+      .selectFrom('family_member')
+      .select(['userId', 'role'])
+      .where('familyId', '=', familyId)
+      .where('userId', '=', anyUuid(userIds))
+      .execute();
+    return new Map(rows.map(({ userId, role }) => [userId, role as FamilyRole]));
+  }
+
+  /**
+  Publishes an album to the family: everyone in the family becomes an album user, a Viewer except the chosen
+  editors. In one transaction under the family lock. Publishing again keeps the album's earlier time and
+  publisher, and sets the editors as given.
+  */
+  async publishAlbum(familyId: string, albumId: string, publishedBy: string, editorIds: string[]): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      await trx
+        .insertInto('family_album')
+        .values({ albumId, publishedAt: new Date(), publishedBy })
+        .onConflict((oc) =>
+          oc.column('albumId').doUpdateSet((eb) => ({
+            publishedAt: eb.fn.coalesce('family_album.publishedAt', eb.ref('excluded.publishedAt')),
+            publishedBy: eb.fn.coalesce('family_album.publishedBy', eb.ref('excluded.publishedBy')),
+          })),
+        )
+        .execute();
+      await this.writeAlbumUsers(trx, familyId, { albumId });
+      await this.writeAlbumEditors(trx, familyId, albumId, editorIds);
+    });
+  }
+
+  /**
+  Sets who edits a published album: exactly `editorIds` (family admins and members) are Editors, every other
+  family member a Viewer. Returns false when the album is not published.
+  */
+  async setAlbumEditors(familyId: string, albumId: string, editorIds: string[]): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      const row = await trx
+        .selectFrom('family_album')
+        .select('publishedAt')
+        .where('albumId', '=', albumId)
+        .executeTakeFirst();
+      if (!row?.publishedAt) {
+        return false;
+      }
+      // a member who joined since the last write gets their row first
+      await this.writeAlbumUsers(trx, familyId, { albumId });
+      await this.writeAlbumEditors(trx, familyId, albumId, editorIds);
+      return true;
+    });
+  }
+
+  private async writeAlbumEditors(trx: Kysely<DB>, familyId: string, albumId: string, editorIds: string[]) {
+    await sql`
+      with target as (
+        select au."userId", au."role" as "prev",
+          (case when au."userId" = any(${editorIds}::uuid[]) and m."role" != ${FamilyRole.Viewer}
+            then ${AlbumUserRole.Editor} else ${AlbumUserRole.Viewer} end)::album_user_role_enum as "role"
+        from "album_user" au
+        join "family_member" m on m."userId" = au."userId" and m."familyId" = ${familyId}
+        where au."albumId" = ${albumId} and au."role" != ${AlbumUserRole.Owner}
+      ),
+      changed as (select * from target where "prev" != "role"),
+      grants as (
+        insert into "family_album_grant" ("albumId", "userId", "previousRole")
+        select ${albumId}, "userId", "prev"::text from changed
+        on conflict ("albumId", "userId") do nothing
+      )
+      update "album_user" au set "role" = c."role"
+      from changed c
+      where au."albumId" = ${albumId} and au."userId" = c."userId"
+    `.execute(trx);
+  }
+
+  /**
+  Makes an album private again: the album users the family wrote for it are taken away (earlier roles put back,
+  as when a member leaves) and it is no longer published, so it leaves the feed. Photos others added stay.
+  */
+  async unpublishAlbum(familyId: string, albumId: string): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      await trx
+        .updateTable('family_album')
+        .set({ publishedAt: null, publishedBy: null })
+        .where('albumId', '=', albumId)
+        .execute();
+      await sql`
+        with scope as (select g.* from "family_album_grant" g where g."albumId" = ${albumId}),
+        restored as (
+          update "album_user" au set "role" = s."previousRole"::album_user_role_enum
+          from scope s
+          where s."previousRole" is not null and au."albumId" = s."albumId" and au."userId" = s."userId"
+            and au."role" != ${AlbumUserRole.Owner}
+        ),
+        removed as (
+          delete from "album_user" au
+          using scope s
+          where s."previousRole" is null and au."albumId" = s."albumId" and au."userId" = s."userId"
+            and au."role" != ${AlbumUserRole.Owner}
+        )
+        delete from "family_album_grant" g where g."albumId" = ${albumId}
+      `.execute(trx);
+    });
+  }
+
+  /** Records who added photos to an album (an add by someone else of a photo already there changes nothing). */
+  async recordAlbumAssets(albumId: string, assetIds: string[], addedBy: string): Promise<void> {
+    if (assetIds.length === 0) {
+      return;
+    }
+    await sql`
+      insert into "family_album_asset" ("albumId", "assetId", "addedBy")
+      select ${albumId}::uuid, a."id", ${addedBy}::uuid
+      from unnest(${assetIds}::uuid[]) as a("id")
+      where exists (select 1 from "album_asset" aa where aa."albumId" = ${albumId} and aa."assetId" = a."id")
+      on conflict ("albumId", "assetId") do nothing
+    `.execute(this.db);
+  }
+
+  /** The photos of an album that this user added (and that are still in it). */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, [DummyValue.UUID]] })
+  async getAlbumAssetsAddedBy(albumId: string, userId: string, assetIds?: string[]): Promise<Set<string>> {
+    if (assetIds && assetIds.length === 0) {
+      return new Set();
+    }
+    const rows = await this.db
+      .selectFrom('family_album_asset')
+      .select('assetId')
+      .where('albumId', '=', albumId)
+      .where('addedBy', '=', userId)
+      .$if(!!assetIds, (qb) => qb.where('assetId', '=', anyUuid(assetIds!)))
+      .execute();
+    return new Set(rows.map(({ assetId }) => assetId));
   }
 
   /**
@@ -717,6 +958,8 @@ export class FamilyRepository {
           where g."previousRole" is null and au."albumId" = g."albumId" and au."userId" = g."userId"
             and au."role" != ${AlbumUserRole.Owner}
         ),
+        -- published albums go back to private: with the family's sharing taken back, nobody else is on them
+        unpublished as (update "family_album" set "publishedAt" = null, "publishedBy" = null where "publishedAt" is not null),
         cleared as (delete from "family_album_grant" returning 1)
         select count(*)::text as count from cleared
       `.execute(trx);
@@ -1731,6 +1974,45 @@ export class FamilyRepository {
           to_char(l."createdAt" at time zone 'UTC', ${FEED_TIMESTAMP}) as "cursorAt"
         from "grouped" g
         inner join "visible" l on l."id" = g."latestId"
+      )
+      select * from "items" ${after}
+      order by "createdAt" desc, "id"::text collate "C" desc
+      limit ${limit}
+    `.execute(this.db);
+    return rows;
+  }
+
+  /**
+  Albums published to the family, newest publish first (the same key as the other feed sources). An album with
+  no photo the family can see is left out. Making an album private, deleting it, or its publisher leaving the
+  family removes it. The cover is the album's own thumbnail while that is still visible, else its newest photo.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, { limit: 21, before: undefined }] })
+  async getFeedAlbums(familyId: string, options: { limit: number; before?: FeedCursor }): Promise<FeedAlbumRow[]> {
+    const { limit, before } = options;
+    const after = before
+      ? sql`where ("createdAt", "id"::text collate "C") < (${before.at}::timestamptz, ${before.id}::text collate "C")`
+      : sql``;
+    const { rows } = await sql<FeedAlbumRow>`
+      with "items" as (
+        select a."id", fa."publishedBy" as "userId", u."name" as "userName", a."albumName",
+          c."coverAssetId", c."count", fa."publishedAt" as "createdAt",
+          to_char(fa."publishedAt" at time zone 'UTC', ${FEED_TIMESTAMP}) as "cursorAt"
+        from "family_album" fa
+        inner join "album" a on a."id" = fa."albumId" and a."deletedAt" is null
+        inner join "family_member" m on m."userId" = fa."publishedBy" and m."familyId" = ${familyId}
+        inner join "user" u on u."id" = fa."publishedBy"
+        cross join lateral (
+          select count(*)::int as "count",
+            coalesce(
+              (array_agg(v."id") filter (where v."id" = a."albumThumbnailAssetId"))[1],
+              (array_agg(v."id" order by v."createdAt" desc, v."id" desc))[1]
+            ) as "coverAssetId"
+          from "album_asset" aa
+          inner join "asset" v on v."id" = aa."assetId"
+          where aa."albumId" = a."id" and v."deletedAt" is null and v."visibility" in (${sql.join(FAMILY_VISIBILITIES)})
+        ) c
+        where fa."publishedAt" is not null and c."count" > 0
       )
       select * from "items" ${after}
       order by "createdAt" desc, "id"::text collate "C" desc

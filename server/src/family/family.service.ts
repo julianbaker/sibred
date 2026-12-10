@@ -16,7 +16,6 @@ import {
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyReport } from 'src/family/family.repository.js';
-import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 
 type Actor = { userId: string | null };
@@ -144,7 +143,7 @@ export class FamilyService extends BaseService {
       throw new BadRequestException('The family needs at least one admin');
     }
     if (change.result === 'changed') {
-      await this.reconcileSharing(membership.familyId, { refreshRoles: true });
+      await this.reconcileSharing(membership.familyId);
     }
 
     // the caller may have changed their own role
@@ -223,10 +222,10 @@ export class FamilyService extends BaseService {
   Brings the managed sharing and shared people up to date with the members. Every step is repeatable, a
   failure is logged and does not undo the membership change, and startup runs it again.
   */
-  private async reconcileSharing(familyId: string, options: { refreshRoles?: boolean } = {}) {
+  private async reconcileSharing(familyId: string) {
     try {
       await this.familyRepository.ensurePartnerMesh(familyId);
-      await this.familyRepository.ensureAlbumUsers(familyId, options);
+      await this.familyRepository.ensureAlbumUsers(familyId);
       // new members' people join the family's, and they get the family's names
       await this.familyRepository.seedFamilyPeople(familyId);
       await this.familyRepository.mirrorFamilyPeople(familyId);
@@ -260,18 +259,6 @@ export class FamilyService extends BaseService {
     for (const outsider of await this.familyRepository.getClusterOutsiders(family.clusterGroupId)) {
       this.logger.warn(`Moving ${outsider.email} out of the family's face-recognition group`);
       await this.isolateUser(outsider.id);
-    }
-  }
-
-  @OnEvent({ name: 'AlbumCreate' })
-  async onAlbumCreate({ id, userId }: ArgOf<'AlbumCreate'>) {
-    if (!isFamilyEnabled()) {
-      return;
-    }
-
-    const membership = await this.familyRepository.getMembership(userId);
-    if (membership) {
-      await this.familyRepository.ensureAlbumUsers(membership.familyId, { albumId: id });
     }
   }
 

@@ -3,7 +3,7 @@ import { AuthSharedLink } from 'src/database.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { AlbumUserRole, Permission } from 'src/enum.js';
-import { withFamilyAccess } from 'src/family/family-access.js';
+import { withFamilyAccess, withoutFamilyAlbums } from 'src/family/family-access.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { PersonId } from 'src/repositories/person.repository.js';
 
@@ -343,7 +343,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Editor,
       );
-      return isOwner.union(isShared);
+      // family fork: edit rights exist only on published albums
+      return isOwner.union(await withoutFamilyAlbums(isShared, (rest) => access.family.getPrivateFamilyAlbumIds(rest)));
     }
 
     case Permission.AlbumUpdate: {
@@ -353,7 +354,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Editor,
       );
-      return isOwner.union(isShared);
+      // family fork: in a family only the owner renames, shares and changes an album; editors add and remove photos
+      return isOwner.union(await withoutFamilyAlbums(isShared, (rest) => access.family.getFamilyAlbumIds(rest)));
     }
 
     case Permission.AlbumDelete: {
@@ -367,7 +369,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Editor,
       );
-      return isOwner.union(isShared);
+      // family fork: in a family only the owner renames, shares and changes an album; editors add and remove photos
+      return isOwner.union(await withoutFamilyAlbums(isShared, (rest) => access.family.getFamilyAlbumIds(rest)));
     }
 
     case Permission.AlbumDownload: {
@@ -387,7 +390,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Editor,
       );
-      return isOwner.union(isShared);
+      // family fork: edit rights exist only on published albums
+      return isOwner.union(await withoutFamilyAlbums(isShared, (rest) => access.family.getPrivateFamilyAlbumIds(rest)));
     }
 
     case Permission.AssetUpload: {

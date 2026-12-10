@@ -240,6 +240,22 @@ describe(AlbumService.name, () => {
       );
     });
 
+    it("should refuse creating a family member's album shared with chosen people (albums are published instead)", async () => {
+      const memberId = newUuid();
+      const album = AlbumFactory.from({ albumName: 'test' }).build();
+      const { user: owner } = album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)!;
+      mocks.user.get.mockResolvedValue(UserFactory.create({ id: memberId }));
+      mocks.family.getMembership.mockResolvedValue({ familyId: newUuid(), role: 'member' } as never);
+
+      await expect(
+        sut.create(AuthFactory.create(owner), {
+          albumName: 'test',
+          albumUsers: [{ userId: memberId, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow('shared by publishing them');
+      expect(mocks.album.create).not.toHaveBeenCalled();
+    });
+
     it('should refuse creating an album shared with an account outside the family', async () => {
       const outsiderId = newUuid();
       const album = AlbumFactory.from({ albumName: 'test' }).build();
@@ -549,6 +565,23 @@ describe(AlbumService.name, () => {
   });
 
   describe('addUsers', () => {
+    it("should refuse sharing a family member's album with chosen people (albums are published instead)", async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      onTestFinished(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+      const album = AlbumFactory.create();
+      const { user: owner } = album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)!;
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([album.id]));
+      mocks.album.getById.mockResolvedValue(getForAlbum(album));
+      mocks.family.getMembership.mockResolvedValue({ familyId: newUuid(), role: 'member' } as never);
+
+      await expect(
+        sut.addUsers(AuthFactory.create(owner), album.id, { albumUsers: [{ userId: newUuid() }] }),
+      ).rejects.toThrow('shared by publishing them');
+      expect(mocks.albumUser.create).not.toHaveBeenCalled();
+    });
+
     it('should throw an error if the auth user is not the owner', async () => {
       const album = AlbumFactory.create();
       const user = UserFactory.create();

@@ -17,6 +17,7 @@
   import PosterAvatar from '#lib/family/activity/PosterAvatar.svelte';
   import { addedLabel, commentPost, commentedBy, feedTime } from '#lib/family/activity/feed.ts';
   import { assetSocial } from '#lib/family/asset-social.svelte.ts';
+  import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import {
     AssetMediaSize,
@@ -39,6 +40,8 @@
   let { item, person, onOpen, onComments }: Props = $props();
 
   const isComment = $derived(item.type === FamilyFeedItemType.Comment && !!item.assetId);
+  // a published album: who shared it, and its cover, name and count, opening the album (P164 phase 3)
+  const isAlbum = $derived(item.type === FamilyFeedItemType.Album && !!item.albumId);
 
   // a post over the feed's 50 asks for the rest, so its pages and the viewer reach every photo
   let everyPhoto = $state<{ assetIds: string[]; durations: Array<number | null> }>();
@@ -72,7 +75,41 @@
   const by = $derived(commentedBy(post?.commenters ?? item.commenters ?? []));
 </script>
 
-{#if (isComment && !deleted) || (!isComment && ids.length > 0)}
+{#if isAlbum && item.albumId}
+  <article class="flex flex-col gap-2.5 py-3">
+    <header class="flex items-center gap-2.5">
+      <PosterAvatar userId={item.userId} name={item.userName ?? 'Someone'} {person} />
+      <div class="flex min-w-0 grow flex-col">
+        <p class="text-[15px]/5"><span class="font-semibold">{item.userName ?? 'Someone'}</span> shared an album</p>
+        <time datetime={item.createdAt} class="text-[13px] leading-[18px] text-gray-500 dark:text-gray-400">
+          {feedTime(item.createdAt)}
+        </time>
+      </div>
+    </header>
+    <a
+      href={Route.viewAlbum({ id: item.albumId })}
+      class="flex flex-col overflow-hidden rounded-xl bg-gray-100 transition-opacity hover:opacity-90 dark:bg-gray-800"
+    >
+      {#if item.coverAssetId}
+        <img
+          src={getAssetMediaUrl({ id: item.coverAssetId, size: AssetMediaSize.Preview })}
+          alt=""
+          class="aspect-3/2 w-full bg-gray-200 object-cover dark:bg-gray-700"
+          loading="lazy"
+          draggable="false"
+          class:invisible={photoFailed}
+          onerror={() => (photoFailed = true)}
+        />
+      {/if}
+      <span class="flex flex-col px-3 py-2.5">
+        <span class="truncate text-[17px] leading-[22px] font-semibold">{item.albumName}</span>
+        <span class="text-[13px] leading-[18px] text-gray-500 dark:text-gray-400"
+          >{(item.count ?? 0).toLocaleString()}</span
+        >
+      </span>
+    </a>
+  </article>
+{:else if (isComment && !deleted) || (!isComment && ids.length > 0)}
   <article class="flex flex-col gap-2.5 py-3">
     <header class="flex items-center gap-2.5">
       <PosterAvatar {userId} {name} person={userId === item.userId ? person : undefined} />
