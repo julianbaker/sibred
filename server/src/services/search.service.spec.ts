@@ -376,4 +376,20 @@ describe(SearchService.name, () => {
       );
     });
   });
+  describe('album filters (family fork)', () => {
+    it('needs the album before random, large, smart or statistics searches filter by it', async () => {
+      const albumIds = [newUuid()];
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+      mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
+
+      await expect(sut.searchRandom(authStub.user1, { albumIds, size: 10 })).rejects.toThrow();
+      await expect(sut.searchLargeAssets(authStub.user1, { albumIds, size: 10 })).rejects.toThrow();
+      await expect(sut.searchStatistics(authStub.user1, { albumIds })).rejects.toThrow();
+      await expect(sut.searchSmart(authStub.user1, { albumIds, query: 'dog', size: 10 })).rejects.toThrow();
+      expect(mocks.search.searchRandom).not.toHaveBeenCalled();
+      expect(mocks.search.searchLargeAssets).not.toHaveBeenCalled();
+      expect(mocks.search.searchStatistics).not.toHaveBeenCalled();
+      expect(mocks.search.searchSmart).not.toHaveBeenCalled();
+    });
+  });
 });

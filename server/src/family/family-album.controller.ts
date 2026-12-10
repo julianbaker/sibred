@@ -1,9 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { ApiTag, Permission } from 'src/enum.js';
-import { FamilyAlbumEditorsDto, FamilyAlbumResponseDto, FamilyAlbumSummaryDto } from 'src/family/family-album.dto.js';
+import {
+  FamilyAlbumEditorParamDto,
+  FamilyAlbumEditorsDto,
+  FamilyAlbumResponseDto,
+  FamilyAlbumSummaryDto,
+} from 'src/family/family-album.dto.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 import { UUIDParamDto } from 'src/validation.js';
@@ -39,8 +44,10 @@ export class FamilyAlbumController {
     return this.service.get(auth, id);
   }
 
+  // family fork: who sees an album and who edits it is sharing, not album metadata: an API key that may rename
+  // albums can't publish them or choose editors
   @Post(':id/publish')
-  @Authenticated({ permission: Permission.AlbumUpdate })
+  @Authenticated({ permission: Permission.AlbumShare })
   @HttpCode(HttpStatus.OK)
   @Endpoint({
     summary: 'Publish an album to the family',
@@ -57,7 +64,7 @@ export class FamilyAlbumController {
   }
 
   @Post(':id/private')
-  @Authenticated({ permission: Permission.AlbumUpdate })
+  @Authenticated({ permission: Permission.AlbumShare })
   @HttpCode(HttpStatus.OK)
   @Endpoint({
     summary: 'Make an album private',
@@ -70,7 +77,7 @@ export class FamilyAlbumController {
   }
 
   @Put(':id/editors')
-  @Authenticated({ permission: Permission.AlbumUpdate })
+  @Authenticated({ permission: Permission.AlbumUserUpdate })
   @Endpoint({
     summary: 'Choose who can edit an album',
     description:
@@ -83,5 +90,32 @@ export class FamilyAlbumController {
     @Body() dto: FamilyAlbumEditorsDto,
   ): Promise<FamilyAlbumResponseDto> {
     return this.service.setEditors(auth, id, dto);
+  }
+
+  @Post(':id/editors')
+  @Authenticated({ permission: Permission.AlbumUserUpdate })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: 'Add editors to an album',
+    description: 'Owner only, on a published album. The members in `userIds` can edit it too; the other editors stay.',
+    history: added(),
+  })
+  addFamilyAlbumEditors(
+    @Auth() auth: AuthDto,
+    @Param() { id }: UUIDParamDto,
+    @Body() dto: FamilyAlbumEditorsDto,
+  ): Promise<FamilyAlbumResponseDto> {
+    return this.service.addEditors(auth, id, dto);
+  }
+
+  @Delete(':id/editors/:userId')
+  @Authenticated({ permission: Permission.AlbumUserUpdate })
+  @Endpoint({
+    summary: 'Remove an editor from an album',
+    description: 'Owner only, on a published album. The member can still see the album; the other editors stay.',
+    history: added(),
+  })
+  removeFamilyAlbumEditor(@Auth() auth: AuthDto, @Param() { id, userId }: FamilyAlbumEditorParamDto): Promise<FamilyAlbumResponseDto> {
+    return this.service.removeEditor(auth, id, userId);
   }
 }

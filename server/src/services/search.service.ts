@@ -117,6 +117,8 @@ export class SearchService extends BaseService {
     if (isNewShapeRequest(dto)) {
       return this.searchStatisticsV3(auth, dto);
     }
+    // family fork: an album filter reveals which photos an album holds, so it needs the album (as metadata search)
+    await this.requireAlbumFilterAccess(auth, dto.albumIds);
 
     const userIds = await this.getUserIdsToSearch(auth, dto.visibility);
     if (dto.visibility === AssetVisibility.Locked) {
@@ -135,6 +137,8 @@ export class SearchService extends BaseService {
     if (isNewShapeRequest(dto)) {
       return this.searchRandomV3(auth, dto);
     }
+    // family fork: an album filter reveals which photos an album holds, so it needs the album (as metadata search)
+    await this.requireAlbumFilterAccess(auth, dto.albumIds);
 
     if (dto.visibility === AssetVisibility.Locked) {
       requireElevatedPermission(auth);
@@ -151,6 +155,8 @@ export class SearchService extends BaseService {
   }
 
   async searchLargeAssets(auth: AuthDto, dto: LargeAssetSearchDto): Promise<AssetResponseDto[]> {
+    // family fork: an album filter reveals which photos an album holds, so it needs the album (as metadata search)
+    await this.requireAlbumFilterAccess(auth, dto.albumIds);
     if (dto.visibility === AssetVisibility.Locked) {
       requireElevatedPermission(auth);
     }
@@ -169,6 +175,8 @@ export class SearchService extends BaseService {
     if (isNewShapeRequest(dto)) {
       return this.searchSmartV3(auth, dto);
     }
+    // family fork: an album filter reveals which photos an album holds, so it needs the album (as metadata search)
+    await this.requireAlbumFilterAccess(auth, dto.albumIds);
 
     if (dto.visibility === AssetVisibility.Locked) {
       requireElevatedPermission(auth);
@@ -382,5 +390,11 @@ export class SearchService extends BaseService {
         nextCursor: page.nextCursor ?? null,
       },
     };
+  }
+
+  private async requireAlbumFilterAccess(auth: AuthDto, albumIds?: string[]) {
+    if (albumIds && albumIds.length > 0) {
+      await this.requireAccess({ auth, ids: albumIds, permission: Permission.AlbumRead });
+    }
   }
 }

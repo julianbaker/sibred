@@ -294,6 +294,16 @@ export class FamilyRepository {
         return { result: 'last-admin' as const };
       }
       await trx.updateTable('family_member').set({ role }).where('userId', '=', userId).execute();
+      if (role === FamilyRole.Viewer) {
+        // a Viewer only looks: editing the family's albums ends with the role change, not at a later reconcile
+        await sql`
+          update "album_user" au set "role" = ${AlbumUserRole.Viewer}
+          from "album_user" owner_row
+          join "family_member" m on m."userId" = owner_row."userId" and m."familyId" = ${familyId}
+          where owner_row."albumId" = au."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
+            and au."userId" = ${userId} and au."role" = ${AlbumUserRole.Editor}
+        `.execute(trx);
+      }
       await trx
         .insertInto('family_history')
         .values({
@@ -632,7 +642,15 @@ export class FamilyRepository {
   Sets who edits a published album: exactly `editorIds` (family admins and members) are Editors, every other
   family member a Viewer. Returns false when the album is not published.
   */
-  async setAlbumEditors(familyId: string, albumId: string, editorIds: string[]): Promise<boolean> {
+  /**
+  Sets a published album's editors. `editors` is the new list, or a change worked out from the current editors
+  under the family lock, so adding or removing one person never overwrites another change made meanwhile.
+  */
+  async setAlbumEditors(
+    familyId: string,
+    albumId: string,
+    editors: string[] | ((current: string[]) => string[]),
+  ): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
       const row = await trx
@@ -645,6 +663,16 @@ export class FamilyRepository {
       }
       // a member who joined since the last write gets their row first
       await this.writeAlbumUsers(trx, familyId, { albumId });
+      let editorIds = editors as string[];
+      if (typeof editors === 'function') {
+        const current = await trx
+          .selectFrom('album_user')
+          .select('userId')
+          .where('albumId', '=', albumId)
+          .where('role', '=', AlbumUserRole.Editor)
+          .execute();
+        editorIds = editors(current.map(({ userId }) => userId));
+      }
       await this.writeAlbumEditors(trx, familyId, albumId, editorIds);
       return true;
     });
@@ -673,8 +701,9 @@ export class FamilyRepository {
   }
 
   /**
-  Makes an album private again: the album users the family wrote for it are taken away (earlier roles put back,
-  as when a member leaves) and it is no longer published, so it leaves the feed. Photos others added stay.
+  Makes an album private again (owner 2026-12-09: "only you will be able to see this album"): everyone but the
+  owner leaves it, including anyone it was shared with before it was published or by an old server, and it is no
+  longer published, so it leaves the feed. Photos others added stay.
   */
   async unpublishAlbum(familyId: string, albumId: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
@@ -684,22 +713,12 @@ export class FamilyRepository {
         .set({ publishedAt: null, publishedBy: null })
         .where('albumId', '=', albumId)
         .execute();
-      await sql`
-        with scope as (select g.* from "family_album_grant" g where g."albumId" = ${albumId}),
-        restored as (
-          update "album_user" au set "role" = s."previousRole"::album_user_role_enum
-          from scope s
-          where s."previousRole" is not null and au."albumId" = s."albumId" and au."userId" = s."userId"
-            and au."role" != ${AlbumUserRole.Owner}
-        ),
-        removed as (
-          delete from "album_user" au
-          using scope s
-          where s."previousRole" is null and au."albumId" = s."albumId" and au."userId" = s."userId"
-            and au."role" != ${AlbumUserRole.Owner}
-        )
-        delete from "family_album_grant" g where g."albumId" = ${albumId}
-      `.execute(trx);
+      await trx
+        .deleteFrom('album_user')
+        .where('albumId', '=', albumId)
+        .where('role', '!=', AlbumUserRole.Owner)
+        .execute();
+      await trx.deleteFrom('family_album_grant').where('albumId', '=', albumId).execute();
     });
   }
 

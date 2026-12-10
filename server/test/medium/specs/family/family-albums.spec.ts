@@ -302,7 +302,7 @@ describe('albums in a family', () => {
       const albumId = await createAlbum(s, f.annAuth);
 
       await expect(s.familyAlbums.setEditors(f.annAuth, albumId, { userIds: [f.bob.id] })).rejects.toThrow(
-        'Publish the album first',
+        'Only a Family album has editors',
       );
 
       await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
@@ -352,7 +352,7 @@ describe('albums in a family', () => {
   });
 
   describe('making an album private', () => {
-    it('takes the album away from the family and puts earlier roles back', async () => {
+    it('takes the album away from everyone but its owner, even someone it was shared with before', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.annAuth);
@@ -364,13 +364,10 @@ describe('albums in a family', () => {
       const state = await s.familyAlbums.makePrivate(f.annAuth, albumId);
 
       expect(state).toMatchObject({ published: false, publishedAt: null, publishedBy: null, editorIds: [] });
-      expect(await roles(albumId)).toEqual(
-        new Map([
-          [f.ann.id, AlbumUserRole.Owner],
-          [f.bob.id, AlbumUserRole.Viewer],
-        ]),
-      );
+      expect(await roles(albumId)).toEqual(new Map([[f.ann.id, AlbumUserRole.Owner]]));
       expect(await can(s, f.adminAuth, Permission.AlbumRead, albumId)).toBe(false);
+      expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(false);
+      expect(await can(s, f.bobAuth, Permission.ActivityCreate, albumId)).toBe(false);
       expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
       const grants = await defaultDatabase
         .selectFrom('family_album_grant')
@@ -626,7 +623,11 @@ describe('albums in a family', () => {
         expect(value.user.id).toBe(auth.user.id);
         await s.activity.create(auth, { albumId, type: ReactionType.LIKE });
       }
-      expect((await s.activity.getAll(f.viewerAuth, { albumId })).length).toBe(6);
+      // likes are anonymous: the viewer sees the three comments and their own like, and the count of all three
+      const seen = await s.activity.getAll(f.viewerAuth, { albumId });
+      expect(seen.filter((item) => item.type === ReactionType.COMMENT)).toHaveLength(3);
+      expect(seen.filter((item) => item.type === ReactionType.LIKE).map((item) => item.user.id)).toEqual([f.viewer.id]);
+      expect(await s.activity.getStatistics(f.viewerAuth, { albumId })).toMatchObject({ comments: 3, likes: 3 });
     });
 
     it('nobody but the owner comments on or sees a private album’s activity', async () => {
@@ -641,6 +642,52 @@ describe('albums in a family', () => {
       await expect(
         s.activity.create(f.annAuth, { albumId, type: ReactionType.COMMENT, comment: 'Mine' }),
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('editors one at a time', () => {
+    it('adding or removing one editor leaves the others as they are', async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const albumId = await createAlbum(s, f.annAuth);
+      await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
+
+      // a stale screen that never saw Bob added only adds the admin; Bob stays
+      expect((await s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.admin.id] })).editorIds.toSorted()).toEqual(
+        [f.admin.id, f.bob.id].toSorted(),
+      );
+      expect((await s.familyAlbums.removeEditor(f.annAuth, albumId, f.bob.id)).editorIds).toEqual([f.admin.id]);
+      expect((await roles(albumId)).get(f.bob.id)).toBe(AlbumUserRole.Viewer);
+      await expect(s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.viewer.id] })).rejects.toThrow();
+      await expect(s.familyAlbums.addEditors(f.bobAuth, albumId, { userIds: [f.bob.id] })).rejects.toThrow();
+    });
+
+    it('a private album has no editors to add', async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const albumId = await createAlbum(s, f.annAuth);
+      await expect(s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.bob.id] })).rejects.toThrow(
+        'Only a Family album has editors',
+      );
+    });
+
+    it('an editor made a family Viewer stops editing with the role change', async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const albumId = await createAlbum(s, f.annAuth);
+      await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
+      expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(true);
+
+      // no repair afterwards: the change itself must take the rights away
+      await s.ctx.get(FamilyRepository).changeMemberRole(
+        (await s.ctx.get(FamilyRepository).getMembership(f.admin.id))!.familyId,
+        f.bob.id,
+        FamilyRole.Viewer,
+        f.admin.id,
+      );
+
+      expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
+      expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(true);
     });
   });
 

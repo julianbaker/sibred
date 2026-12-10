@@ -12,6 +12,10 @@ const FamilyAlbumEditorsSchema = z
   })
   .meta({ id: 'FamilyAlbumEditorsDto' });
 
+const FamilyAlbumEditorParamSchema = z.object({ id: z.uuidv4(), userId: z.uuidv4() });
+
+export class FamilyAlbumEditorParamDto extends createZodDto(FamilyAlbumEditorParamSchema) {}
+
 const FamilyAlbumSchema = z
   .object({
     albumId: z.uuid(),

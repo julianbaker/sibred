@@ -542,10 +542,26 @@ describe(NotificationService.name, () => {
       mocks.email.renderEmail.mockResolvedValue({ html: '', text: '' });
       mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([]);
 
+      mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set(['']));
+
       await sut.handleAlbumUpdate({ id: '', recipientId: user.id });
       expect(mocks.user.get).toHaveBeenCalledWith(user.id, { withDeleted: false });
       expect(mocks.email.renderEmail).toHaveBeenCalled();
       expect(mocks.job.queue).toHaveBeenCalled();
+    });
+
+    it('should skip a recipient who is no longer on the album when the job runs', async () => {
+      // family fork: the album was made private (or they left) during the job's delay
+      const user = UserFactory.create();
+      const album = AlbumFactory.from().albumUser({ userId: user.id }).build();
+      mocks.album.getById.mockResolvedValue(getForAlbum(album));
+      mocks.user.get.mockResolvedValue(user);
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+      mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
+
+      await expect(sut.handleAlbumUpdate({ id: 'album-1', recipientId: user.id })).resolves.toBe(JobStatus.Skipped);
+      expect(mocks.notification.create).not.toHaveBeenCalled();
+      expect(mocks.email.renderEmail).not.toHaveBeenCalled();
     });
 
     it('should add new recipients for new images if job is already queued', async () => {
