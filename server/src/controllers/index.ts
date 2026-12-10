@@ -45,11 +45,12 @@ import { UserController } from 'src/controllers/user.controller.js';
 import { VideoStreamController } from 'src/controllers/video-stream.controller.js';
 import { ViewController } from 'src/controllers/view.controller.js';
 import { WorkflowController } from 'src/controllers/workflow.controller.js';
+import { FamilyAlbumController } from 'src/family/family-album.controller.js';
 import { FamilyAssetHistoryController } from 'src/family/family-asset-history.controller.js';
 import { FamilyFeedController } from 'src/family/family-feed.controller.js';
-import { FamilyTrashController } from 'src/family/family-trash.controller.js';
 import { FamilyInviteController } from 'src/family/family-invite.controller.js';
 import { FamilyPeopleController } from 'src/family/family-people.controller.js';
+import { FamilyTrashController } from 'src/family/family-trash.controller.js';
 import { FamilyWellKnownController } from 'src/family/family-well-known.controller.js';
 import { FamilyController } from 'src/family/family.controller.js';
 
@@ -106,6 +107,7 @@ export const controllers = [
   FamilyController,
   FamilyFeedController,
   FamilyTrashController,
+  FamilyAlbumController,
   FamilyInviteController,
   FamilyWellKnownController,
   FamilyPeopleController,

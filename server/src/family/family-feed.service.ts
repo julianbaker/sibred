@@ -8,7 +8,7 @@ import {
   FamilyFeedResponseDto,
 } from 'src/family/family-feed.dto.js';
 import { requireFamilyRole } from 'src/family/family-membership.js';
-import { FeedCommentRow, FeedCursor, FeedPhotoGroupRow } from 'src/family/family.repository.js';
+import { FeedAlbumRow, FeedCommentRow, FeedCursor, FeedPhotoGroupRow } from 'src/family/family.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 
 // the repository's timestamp text: microsecond precision, UTC
@@ -29,7 +29,7 @@ const decodeCursor = (value: string): FeedCursor => {
 };
 
 /**
-The family feed: photo groups and comment posts (a photo's comments of one day) merged newest first. Both are paged by the same key
+The family feed: photo groups, comment posts (a photo's comments of one day) and published albums merged newest first. All are paged by the same key
 (time, id): each source returns its next `size + 1` items older than the cursor, the merge keeps the
 newest `size`, and the cursor is the last kept item. A photo group is one row of its source (grouping
 happens before paging), so a group is never split across pages or repeated.
@@ -41,14 +41,16 @@ export class FamilyFeedService extends BaseService {
     const before = dto.before ? decodeCursor(dto.before) : undefined;
     const limit = dto.size + 1;
 
-    const [groups, comments] = await Promise.all([
+    const [groups, comments, albums] = await Promise.all([
       this.familyRepository.getFeedPhotoGroups(familyId, { timeZone: dto.timeZone, now: new Date(), limit, before }),
       this.familyRepository.getFeedComments(familyId, { timeZone: dto.timeZone, limit, before }),
+      this.familyRepository.getFeedAlbums(familyId, { limit, before }),
     ]);
 
     const rows = [
       ...groups.map((row) => ({ cursor: { at: row.cursorAt, id: row.id }, item: toPhotos(row) })),
       ...comments.map((row) => ({ cursor: { at: row.cursorAt, id: row.id }, item: toComment(row) })),
+      ...albums.map((row) => ({ cursor: { at: row.cursorAt, id: row.id }, item: toAlbum(row) })),
     ].sort((a, b) => b.cursor.at.localeCompare(a.cursor.at) || (a.cursor.id < b.cursor.id ? 1 : -1));
 
     const page = rows.slice(0, dto.size);
@@ -92,4 +94,16 @@ const toComment = (row: FeedCommentRow): FamilyFeedItemDto => ({
   startedAt: row.startedAt,
   commentCount: row.commentCount,
   commenters: row.commenters,
+});
+
+const toAlbum = (row: FeedAlbumRow): FamilyFeedItemDto => ({
+  type: 'album',
+  id: row.id,
+  albumId: row.id,
+  userId: row.userId,
+  userName: row.userName,
+  createdAt: row.createdAt,
+  albumName: row.albumName,
+  coverAssetId: row.coverAssetId,
+  count: row.count,
 });

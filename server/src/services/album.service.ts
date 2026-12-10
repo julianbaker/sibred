@@ -147,10 +147,8 @@ export class AlbumService extends BaseService {
       await this.eventRepository.emit('AlbumInvite', { id: album.id, userId, senderName: auth.user.name });
     }
 
-    // family fork: lets the family service share the new album with every member
-    if (isFamilyEnabled()) {
-      await this.eventRepository.emit('AlbumCreate', { id: album.id, userId: auth.user.id });
-    }
+    // family fork: a new album is private; the owner publishes it to the family later. Who added each photo is kept
+    await this.recordFamilyAlbumAssets(album.id, assetIds, auth.user.id);
 
     return this.mapWithMetadata(album);
   }
@@ -200,6 +198,13 @@ export class AlbumService extends BaseService {
 
     const { id: firstNewAssetId } = results.find(({ success }) => success) || {};
     if (firstNewAssetId) {
+      // family fork: who added each photo
+      await this.recordFamilyAlbumAssets(
+        id,
+        results.filter(({ success }) => success).map(({ id }) => id),
+        auth.user.id,
+      );
+
       await this.albumRepository.update(
         id,
         {
@@ -274,6 +279,14 @@ export class AlbumService extends BaseService {
     }
 
     await this.albumRepository.addAssetIdsToAlbums(albumAssetValues);
+    // family fork: who added each photo
+    for (const albumId of new Set(albumAssetValues.map((value) => value.albumId))) {
+      await this.recordFamilyAlbumAssets(
+        albumId,
+        albumAssetValues.filter((value) => value.albumId === albumId).map((value) => value.assetId),
+        auth.user.id,
+      );
+    }
     for (const event of events) {
       await this.eventRepository.emit('AlbumUpdate', event);
     }
@@ -288,7 +301,13 @@ export class AlbumService extends BaseService {
     const results = await removeAssets(
       auth,
       { access: this.accessRepository, bulk: this.albumRepository },
-      { parentId: id, assetIds: dto.ids, canAlwaysRemove: Permission.AlbumDelete },
+      {
+        parentId: id,
+        assetIds: dto.ids,
+        canAlwaysRemove: Permission.AlbumDelete,
+        // family fork: an editor removes only the photos they added
+        restrict: (assetIds) => this.familyRemovableAssets(auth, id, assetIds),
+      },
     );
 
     const removedIds = results.filter(({ success }) => success).map(({ id }) => id);
@@ -384,6 +403,30 @@ export class AlbumService extends BaseService {
     // family fork: viewers are viewers in albums too
     const [{ role }] = await this.capFamilyViewers(owner.user.id, [{ userId, role: dto.role }]);
     await this.albumUserRepository.update({ albumId: id, userId }, { role });
+  }
+
+  /** Family fork: remembers who added photos to an album (kept only while the family features are on). */
+  private async recordFamilyAlbumAssets(albumId: string, assetIds: string[], userId: string) {
+    if (isFamilyEnabled()) {
+      await this.familyRepository.recordAlbumAssets(albumId, assetIds, userId);
+    }
+  }
+
+  /**
+  Family fork: of the photos someone other than the owner asks to remove from a family member's album, only the
+  ones they added (photos from before this was recorded have no adder, so only the owner removes those).
+  */
+  private async familyRemovableAssets(auth: AuthDto, albumId: string, assetIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled()) {
+      return assetIds;
+    }
+    const state = await this.familyRepository.getAlbumFamilyState(albumId);
+    if (!state?.familyId) {
+      return assetIds;
+    }
+    return assetIds.intersection(
+      await this.familyRepository.getAlbumAssetsAddedBy(albumId, auth.user.id, [...assetIds]),
+    );
   }
 
   /** Family fork: a family Viewer is never an editor of a family member's album. */

@@ -1,8 +1,9 @@
+import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { FamilyAssetHistoryService } from 'src/family/family-asset-history.service.js';
 import { FamilyFeedService } from 'src/family/family-feed.service.js';
-import { FamilyTrashService } from 'src/family/family-trash.service.js';
 import { FamilyInviteService } from 'src/family/family-invite.service.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
+import { FamilyTrashService } from 'src/family/family-trash.service.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { FamilyPetService } from 'src/family/pets/family-pet.service.js';
 import { ActivityService } from 'src/services/activity.service.js';
@@ -121,6 +122,7 @@ export const services = [
   FamilyService,
   FamilyFeedService,
   FamilyTrashService,
+  FamilyAlbumService,
   FamilyInviteService,
   FamilyAssetHistoryService,
   FamilyPeopleService,

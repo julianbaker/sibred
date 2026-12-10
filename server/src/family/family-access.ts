@@ -1,6 +1,6 @@
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
-import { AssetVisibility } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
@@ -85,6 +85,47 @@ export class FamilyAccess {
     return new Set(rows.map(({ id }) => id));
   }
 
+  /**
+  Of these albums, the ones a family member owns, whose editing rights are the family's rules (only the owner
+  renames, shares or deletes; see `without`). Albums of people outside a family keep the stock rules.
+  */
+  @GenerateSql({ params: [DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 0 })
+  async getFamilyAlbumIds(albumIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || albumIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('album_user')
+      .innerJoin('family_member', 'family_member.userId', 'album_user.userId')
+      .select('album_user.albumId')
+      .where('album_user.albumId', 'in', [...albumIds])
+      .where('album_user.role', '=', sql.lit(AlbumUserRole.Owner))
+      .execute();
+    return new Set(rows.map(({ albumId }) => albumId));
+  }
+
+  /** Of these albums, the ones a family member owns that are not published: nobody but the owner edits those. */
+  @GenerateSql({ params: [DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 0 })
+  async getPrivateFamilyAlbumIds(albumIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || albumIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('album_user')
+      .innerJoin('family_member', 'family_member.userId', 'album_user.userId')
+      .leftJoin('family_album', 'family_album.albumId', 'album_user.albumId')
+      .select('album_user.albumId')
+      .where('album_user.albumId', 'in', [...albumIds])
+      .where('album_user.role', '=', sql.lit(AlbumUserRole.Owner))
+      .where('family_album.publishedAt', 'is', null)
+      .execute();
+    return new Set(rows.map(({ albumId }) => albumId));
+  }
+
   private async checkAssetAccess(userId: string, assetIds: Set<string>, roles: FamilyRole[]): Promise<Set<string>> {
     if (!isFamilyEnabled() || assetIds.size === 0) {
       return new Set();
@@ -114,3 +155,9 @@ export const withFamilyAccess = async (
   const rest = requested.difference(granted);
   return rest.size === 0 ? granted : granted.union(await familyCheck(rest));
 };
+
+/** Takes the ids in `drop` out of a stock grant (the family rules narrow a stock grant, never widen it). */
+export const withoutFamilyAlbums = async (
+  granted: Set<string>,
+  drop: (granted: Set<string>) => Promise<Set<string>>,
+): Promise<Set<string>> => (granted.size === 0 ? granted : granted.difference(await drop(granted)));

@@ -73,16 +73,25 @@ export const addAssets = async (
 export const removeAssets = async (
   auth: AuthDto,
   repositories: { access: AccessRepository; bulk: IBulkAsset },
-  dto: { parentId: string; assetIds: string[]; canAlwaysRemove: Permission },
+  dto: {
+    parentId: string;
+    assetIds: string[];
+    canAlwaysRemove: Permission;
+    /** Family fork: narrows what a caller without `canAlwaysRemove` may remove (an editor removes what they added). */
+    restrict?: (assetIds: Set<string>) => Promise<Set<string>>;
+  },
 ) => {
   const { access, bulk } = repositories;
 
   // check if the user can always remove from the parent album, memory, etc.
   const canAlwaysRemove = await checkAccess(access, { auth, permission: dto.canAlwaysRemove, ids: [dto.parentId] });
   const existingAssetIds = await bulk.getAssetIds(dto.parentId, dto.assetIds);
-  const allowedAssetIds = canAlwaysRemove.has(dto.parentId)
+  let allowedAssetIds = canAlwaysRemove.has(dto.parentId)
     ? existingAssetIds
     : await checkAccess(access, { auth, permission: Permission.AssetShare, ids: existingAssetIds });
+  if (dto.restrict && !canAlwaysRemove.has(dto.parentId)) {
+    allowedAssetIds = await dto.restrict(allowedAssetIds);
+  }
 
   const results: BulkIdResponseDto[] = [];
   for (const assetId of dto.assetIds) {
