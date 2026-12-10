@@ -74,7 +74,7 @@
       <ul class="flex max-h-96 flex-col overflow-y-auto" aria-label={title}>
         {#if kind === 'person'}
           {#each people as person (person.id)}
-            {const on = chosenPeople.includes(person.id)}
+            {const on = $derived(chosenPeople.includes(person.id))}
             <li>
               <button
                 type="button"
@@ -102,7 +102,7 @@
           {/each}
         {:else}
           {#each kind === 'country' ? countries : cities as place (place.name)}
-            {const on = chosenPlace(place.name)}
+            {const on = $derived(chosenPlace(place.name))}
             <li>
               <button
                 type="button"

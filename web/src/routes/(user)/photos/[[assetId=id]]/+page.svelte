@@ -53,6 +53,7 @@
   import { DateTime } from 'luxon';
   import { untrack } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
 
   let timelineManager = $state<TimelineManager>();
   const inFamily = $derived(familyState.inFamily);
@@ -81,6 +82,26 @@
     void library.query;
     const smart = smartSearch;
     untrack(() => void library.refresh(smart));
+  });
+
+  // the timeline shows itself after a navigation; coming back to it from another view is not one, so it is asked to
+  let timelineComponent = $state<{ scrollAfterNavigate: () => Promise<void> }>();
+  $effect(() => {
+    const timeline = timelineComponent;
+    if (timeline && inFamily && timelineManager?.isInitialized) {
+      untrack(() => void timeline.scrollAfterNavigate());
+    }
+  });
+
+  // Each new set of results gets a fresh grid. The old one goes first, and the new one a moment later: the service
+  // worker shares one request between pictures asked for at once and cancels it when the old thumbnail goes, so a
+  // photo in both grids would come up broken
+  let gridShown = $state(true);
+  $effect(() => {
+    void library.resultsVersion;
+    untrack(() => (gridShown = false));
+    const timer = setTimeout(() => (gridShown = true), 60);
+    return () => clearTimeout(timer);
   });
 
   let searchInput = $state<HTMLInputElement>();
@@ -113,10 +134,10 @@
     const { getTimeBucket } = await import('@immich/sdk');
     const bucket = await getTimeBucket({ ...options, timeBucket: `${period.coverMonth}-01` }).catch(() => null);
     const id = bucket?.id[0];
-    if (id) {
-      assetViewerManager.gridScrollTarget = { at: id };
-    }
     library.view = 'all';
+    if (id) {
+      await goto(Route.photos({ at: id }));
+    }
   };
 
   let selectedAssets = $derived(assetMultiSelectManager.assets);
@@ -188,6 +209,7 @@
 {#snippet timeline()}
   <Timeline
     enableRouting={true}
+    bind:this={timelineComponent}
     bind:timelineManager
     {options}
     assetInteraction={assetMultiSelectManager}
@@ -241,13 +263,15 @@
               </Text>
             {:else}
               <div bind:clientHeight={resultsViewport.height} bind:clientWidth={resultsViewport.width}>
-                <GalleryViewer
-                  assets={library.results}
-                  assetInteraction={assetMultiSelectManager}
-                  showArchiveIcon
-                  viewport={resultsViewport}
-                  onReload={() => void library.refresh(smartSearch)}
-                />
+                {#if gridShown}
+                  <GalleryViewer
+                    assets={library.results}
+                    assetInteraction={assetMultiSelectManager}
+                    showArchiveIcon
+                    viewport={resultsViewport}
+                    onReload={() => void library.refresh(smartSearch)}
+                  />
+                {/if}
               </div>
               {#if library.truncated}
                 <Text color="muted" class="p-2 pb-4">Showing the closest matches.</Text>

@@ -127,7 +127,7 @@
     class="grid h-full grid-cols-2 content-start gap-3 overflow-y-auto p-1 pb-24 sm:grid-cols-3 md:pb-4 lg:grid-cols-4 xl:grid-cols-5"
   >
     {#each periods as period (period.key)}
-      {const cover = coverOf(period)}
+      {const cover = $derived(coverOf(period))}
       <button
         type="button"
         data-period={period.key}

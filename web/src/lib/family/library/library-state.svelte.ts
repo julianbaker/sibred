@@ -71,6 +71,8 @@ class LibraryState {
   found = $state.raw<AssetResponseDto[] | null>(null);
   loading = $state(false);
   failed = $state(false);
+  /** Counts the searches that have answered: the grid starts afresh for each, as its thumbnails keep what they showed. */
+  resultsVersion = $state(0);
   /** A smart search stopped before the end: past a few pages the matches stop being relevant. */
   truncated = $state(false);
 
@@ -202,6 +204,7 @@ class LibraryState {
       const { assets, truncated } = await runSearch(buildRequest(query), { smartSearch, signal: abort.signal });
       if (generation === this.#generation) {
         this.found = assets;
+        this.resultsVersion++;
         this.truncated = truncated;
         this.failed = false;
       }

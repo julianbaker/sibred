@@ -46,7 +46,9 @@
 </script>
 
 {#snippet section(title: string)}
-  <p class="px-3 pt-2 pb-1 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">{title}</p>
+  <p class="px-3 pt-1.5 pb-0.5 text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">
+    {title}
+  </p>
 {/snippet}
 
 {#snippet option(label: string, checked: boolean, onclick: () => void)}
@@ -54,7 +56,7 @@
     type="button"
     role="menuitemradio"
     aria-checked={checked}
-    class="flex w-full items-center gap-2 px-3 py-1.5 text-start text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
+    class="flex w-full items-center gap-2 px-3 py-1 text-start text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
     {onclick}
   >
     <span class="flex size-5 shrink-0 items-center justify-center">
@@ -98,7 +100,7 @@
     <div
       role="menu"
       aria-label="Filters"
-      class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(36rem,70dvh)] w-64 overflow-y-auto rounded-xl border bg-white py-1 shadow-lg md:top-full md:bottom-auto md:mt-2 md:mb-0 dark:border-gray-700 dark:bg-gray-800"
+      class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(44rem,calc(100dvh-13rem))] w-64 overflow-y-auto rounded-xl border bg-white py-1 shadow-lg md:top-full md:bottom-auto md:mt-2 md:mb-0 dark:border-gray-700 dark:bg-gray-800"
     >
       {@render section('View')}
       {#each LIBRARY_VIEWS as view (view.value)}
@@ -107,19 +109,28 @@
 
       {@render section('Sort By')}
       {#each SORTS as sort (sort.value)}
-        {@render option(sort.label, library.prefs.sort === sort.value, () => library.setPrefs({ sort: sort.value }))}
+        {@render option(
+          sort.label,
+          library.prefs.sort === sort.value,
+          () => (library.setPrefs({ sort: sort.value }), (open = false)),
+        )}
       {/each}
 
       {@render section('Order')}
       {#each ORDERS as order (order.value)}
-        {@render option(order.label, library.prefs.order === order.value, () =>
-          library.setPrefs({ order: order.value }),
-        )}
+        {@render option(order.label, library.prefs.order === order.value, () => {
+          library.setPrefs({ order: order.value });
+          open = false;
+        })}
       {/each}
 
       {@render section('Show')}
       {#each KINDS as kind (kind.value)}
-        {@render option(kind.label, library.prefs.kind === kind.value, () => library.setPrefs({ kind: kind.value }))}
+        {@render option(
+          kind.label,
+          library.prefs.kind === kind.value,
+          () => (library.setPrefs({ kind: kind.value }), (open = false)),
+        )}
       {/each}
 
       <div class="my-1 border-t dark:border-gray-700"></div>
