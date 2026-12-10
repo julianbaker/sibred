@@ -4,7 +4,6 @@ spouse, sibling, godparent (directed), friend and custom. Grandparents, cousins,
 are computed here and never stored. Pure functions, no database.
 */
 
-
 /** Close family: whose pets count as your relations (and whose people count as a pet's). */
 const CLOSE_FAMILY = new Set([
   'parent',
@@ -418,18 +417,53 @@ export class FamilyGraph {
     return null;
   }
 
+  private stepParentsCache = new Map<string, Set<string>>();
+
+  /** True when `a` and `b` are both recorded parents of someone. */
+  private shareChild(a: string, b: string): boolean {
+    for (const parents of this.parents.values()) {
+      if (parents.has(a) && parents.has(b)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+  The partners of `id` that make their children's step-relatives: current partners, and former ones
+  who share no child with `id`. A step-parent who raised a child stays their step-parent after the
+  marriage ends (the owner removes the link by removing the partner record). A former partner with a
+  child in common is the co-parent of that child, and with no dates we can't tell whether they were
+  ever a step-parent to `id`'s other children, so they don't count unless an explicit step link says so.
+  */
+  private stepSpousesOf(id: string): string[] {
+    return [...(this.spouses.get(id) ?? [])]
+      .filter(([spouse, qualifier]) => qualifier !== RelationQualifier.Former || !this.shareChild(id, spouse))
+      .map(([spouse]) => spouse);
+  }
+
+  /** Explicit step-parents, and the (current or lasting) partners of a blood parent who aren't also a parent. */
   private stepParentsOf(id: string): Set<string> {
+    const cached = this.stepParentsCache.get(id);
+    if (cached) {
+      return cached;
+    }
     const result = new Set(this.stepParents.get(id));
-    // a parent's current spouse who isn't also a parent
     const parents = new Set(this.parents.get(id)?.keys());
     for (const parent of parents) {
-      for (const spouse of this.spousesOf(parent)) {
+      for (const spouse of this.stepSpousesOf(parent)) {
         if (!parents.has(spouse)) {
           result.add(spouse);
         }
       }
     }
+    this.stepParentsCache.set(id, result);
     return result;
+  }
+
+  private isSiblingOf(a: string, b: string): boolean {
+    const key = this.blood(a, b)?.key;
+    return key === 'sibling' || key === 'half-sibling';
   }
 
   private stepRelationship(from: string, to: string): Relationship | null {
@@ -493,6 +527,25 @@ export class FamilyGraph {
         return { key: `${blood.key}-spouse`, label: `${blood.label}'s ${word('spouse', this.gender(to))}` };
       }
     }
+    // my spouse's sibling's spouse: also a brother- or sister-in-law
+    for (const mine of this.spousesOf(from)) {
+      for (const theirs of this.spousesOf(to)) {
+        if (this.isSiblingOf(mine, theirs)) {
+          return { key: 'sibling-in-law', label: word('sibling-in-law', this.gender(to)) };
+        }
+      }
+    }
+    // a step-grandparent (or further up), and the reverse: the generations beyond a step-parent
+    const stepUp = this.stepAncestorLevel(from, to);
+    if (stepUp !== null && stepUp >= 2) {
+      const relation = bloodRelationship(stepUp, 0, this.gender(to))!;
+      return { key: relation.key, label: `step-${relation.label}` };
+    }
+    const stepDown = this.stepAncestorLevel(to, from);
+    if (stepDown !== null && stepDown >= 2) {
+      const relation = bloodRelationship(0, stepDown, this.gender(to))!;
+      return { key: relation.key, label: `step-${relation.label}` };
+    }
     // a step-grandparent's own child: a step-aunt or step-uncle (a step-parent's child is a step-sibling)
     for (const parent of this.parents.get(to)?.keys() ?? []) {
       const level = this.stepAncestorLevel(from, parent);
@@ -501,17 +554,29 @@ export class FamilyGraph {
         return { key: relation.key, label: `step-${relation.label}` };
       }
     }
-    // a sibling's (or my partner's sibling's) stepchild: a step-niece or step-nephew
-    for (const parent of this.parents.get(to)?.keys() ?? []) {
-      for (const stepParent of this.spousesOf(parent)) {
-        if (this.parents.get(to)?.has(stepParent)) {
-          continue;
-        }
-        const viaMe = this.blood(from, stepParent);
-        const viaPartner = this.spousesOf(from).map((spouse) => this.blood(spouse, stepParent));
-        if ([viaMe, ...viaPartner].some((blood) => blood?.key === 'sibling' || blood?.key === 'half-sibling')) {
-          return { key: 'niece-nephew', label: `step-${word('niece-nephew', this.gender(to))}` };
-        }
+    // a sibling's (or my partner's sibling's) stepchild: a step-niece or step-nephew. The step-parent
+    // is a derived one (a parent's partner) or an explicit step link, current or former.
+    for (const stepParent of this.stepParentsOf(to)) {
+      if (this.parents.get(to)?.has(stepParent)) {
+        continue;
+      }
+      if (
+        this.isSiblingOf(from, stepParent) ||
+        this.spousesOf(from).some((spouse) => this.isSiblingOf(spouse, stepParent))
+      ) {
+        return { key: 'niece-nephew', label: `step-${word('niece-nephew', this.gender(to))}` };
+      }
+    }
+    // and back: my step-parent's sibling (or that sibling's spouse) is my step-aunt or step-uncle
+    for (const stepParent of this.stepParentsOf(from)) {
+      if (this.parents.get(from)?.has(stepParent)) {
+        continue;
+      }
+      if (
+        this.isSiblingOf(to, stepParent) ||
+        this.spousesOf(to).some((spouse) => this.isSiblingOf(spouse, stepParent))
+      ) {
+        return { key: 'aunt-uncle', label: `step-${word('aunt-uncle', this.gender(to))}` };
       }
     }
     // the other way: I'm a step-grandparent's child, so `to` is my step-niece or step-nephew
@@ -533,11 +598,17 @@ export class FamilyGraph {
     if (this.blood(id, person)) {
       return null;
     }
-    for (const spouse of this.spousesOf(person)) {
+    for (const spouse of this.stepSpousesOf(person)) {
       const blood = this.blood(id, spouse);
       const level = blood ? ancestorLevel(blood.key) : null;
       if (level !== null) {
         return level;
+      }
+    }
+    // an explicit step link on a blood ancestor: their step-parent is a generation further up
+    for (const [ancestor, up] of this.ancestors(id)) {
+      if (this.stepParents.get(ancestor)?.has(person)) {
+        return up + 1;
       }
     }
     return null;
@@ -577,13 +648,20 @@ export class FamilyGraph {
     }
     const through = owners
       .map((owner) => this.relationship(from, owner))
-      .filter((relationship): relationship is Relationship => relationship !== null && CLOSE_FAMILY.has(relationship.key));
+      .filter(
+        (relationship): relationship is Relationship => relationship !== null && CLOSE_FAMILY.has(relationship.key),
+      );
     if (through.length === 0) {
       return null;
     }
     // both owners the same to you (your grandparents): one plural word; else the first owner's
     const sameKey = through.length > 1 && through.every((relationship) => relationship.key === through[0].key);
-    const owner = sameKey ? plural(through[0].key, through.map((relationship) => relationship.label)) : through[0].label;
+    const owner = sameKey
+      ? plural(
+          through[0].key,
+          through.map((relationship) => relationship.label),
+        )
+      : through[0].label;
     const whose = owner.endsWith('s') ? `${owner}'` : `${owner}'s`;
     return { key: 'pet', label: `${whose} pet` };
   }
@@ -598,7 +676,11 @@ export class FamilyGraph {
     for (const owner of owners) {
       const relationship = this.relationship(owner, to);
       // only the owner's close family (and their pets), like a pet seen from the other side
-      if (relationship && relationship.key !== 'self' && (relationship.key === 'pet' || CLOSE_FAMILY.has(relationship.key))) {
+      if (
+        relationship &&
+        relationship.key !== 'self' &&
+        (relationship.key === 'pet' || CLOSE_FAMILY.has(relationship.key))
+      ) {
         // another pet: "owner's pet" when it's the owner's own, else through the owner ("owner's parents' pet")
         if (relationship.key === 'pet') {
           return {
@@ -677,7 +759,7 @@ export const validateRelation = (
       return `A pet can only have companions, not a ${type} relation`;
     }
     if (graph.isPet(personId)) {
-      return graph.isPet(relatedPersonId) ? 'A pet cannot be a companion to a pet' : 'A pet cannot be anyone\'s parent';
+      return graph.isPet(relatedPersonId) ? 'A pet cannot be a companion to a pet' : "A pet cannot be anyone's parent";
     }
     if (graph.ownerCount(relatedPersonId) >= 2) {
       return 'This pet already has two companions';
@@ -733,7 +815,9 @@ export const planMergedRelations = (
 ): { added: Array<StoredRelation & { source: string }>; error: string | null } => {
   const sources = new Set(sourceIds);
   const remaining = people.filter((person) => !sources.has(person.id));
-  const accepted = relations.filter((relation) => !sources.has(relation.personId) && !sources.has(relation.relatedPersonId));
+  const accepted = relations.filter(
+    (relation) => !sources.has(relation.personId) && !sources.has(relation.relatedPersonId),
+  );
   const keys = new Set(accepted.map((relation) => `${relation.personId}|${relation.relatedPersonId}|${relation.type}`));
   const added: Array<StoredRelation & { source: string }> = [];
   for (const relation of relations) {
@@ -777,9 +861,7 @@ export const relationsBlockingPet = (
   const involved = relations.filter((relation) => relation.personId === petId || relation.relatedPersonId === petId);
   const companions = involved.filter(
     (relation) =>
-      relation.type === RelationType.Parent &&
-      relation.relatedPersonId === petId &&
-      !pets.has(relation.personId),
+      relation.type === RelationType.Parent && relation.relatedPersonId === petId && !pets.has(relation.personId),
   );
   const tooMany = companions.length > 2 ? companions.slice(2) : [];
   return involved.filter((relation) => !companions.includes(relation) || tooMany.includes(relation));

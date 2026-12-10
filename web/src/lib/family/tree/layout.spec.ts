@@ -308,6 +308,97 @@ describe('the wider family', () => {
     expectNoOverlaps(layout);
   });
 
+  describe('the Zane chain: a partner’s sibling’s spouse and their son', () => {
+    // J is married to Wi; Wi's sister S is married to T; T's son Zane is from T's earlier marriage to Mo
+    const zane = (sTAndMo: string | null = null) =>
+      buildGraph(
+        people(['J', 'male'], ['Wi', 'female'], ['S', 'female'], ['T', 'male'], ['Mo', 'female'], ['Zane', 'male']),
+        [
+          { id: 'z1', personId: 'J', relatedPersonId: 'Wi', type: 'spouse', qualifier: null },
+          { id: 'z2', personId: 'Wi', relatedPersonId: 'S', type: 'sibling', qualifier: null },
+          { id: 'z3', personId: 'S', relatedPersonId: 'T', type: 'spouse', qualifier: sTAndMo },
+          { id: 'z4', personId: 'T', relatedPersonId: 'Mo', type: 'spouse', qualifier: 'former' },
+          parent('T', 'Zane'),
+          parent('Mo', 'Zane'),
+        ],
+      );
+
+    it('draws T beside S, with Zane hanging from the pair', () => {
+      const layout = layoutTree(zane(), 'J');
+      const s = tile(layout, 'S');
+      const t = tile(layout, 'T');
+      expect(t.generation).toBe(0);
+      expect(t.x - s.x).toBe(TILE.width + TILE.gapX);
+      const zaneTile = tile(layout, 'Zane');
+      expect(zaneTile.generation).toBe(1);
+      // Zane sits under the line between S and T, and that line has a stem down to his bar
+      expect(zaneTile.x).toBe((s.x + t.x) / 2);
+      expect(layout.lines.some((line) => line.key === `inlaw-couple:S:T`)).toBe(true);
+      expect(layout.lines.some((line) => line.points[0][0] === zaneTile.x && line.points[0][1] === 0)).toBe(true);
+      // still a stepchild of S: the line down to him is dashed
+      expect(layout.lines.some((line) => line.dashed && line.points.at(-1)?.[0] === zaneTile.x)).toBe(true);
+      expect(layout.tiles.filter((x) => x.kind === 'person' && x.personId === 'T')).toHaveLength(1);
+      expectNoOverlaps(layout);
+    });
+
+    it('leaves Mo out, and T too once S and T are no longer together; Zane stays S’s stepchild', () => {
+      expect(layoutTree(zane(), 'J').tiles.some((x) => x.kind === 'person' && x.personId === 'Mo')).toBe(false);
+      const layout = layoutTree(zane('former'), 'J');
+      expect(layout.tiles.some((x) => x.kind === 'person' && x.personId === 'T')).toBe(false);
+      expect(tile(layout, 'Zane').generation).toBe(1);
+      expectNoOverlaps(layout);
+    });
+
+    it('keeps a former step-parent in the tree (dashed couple line) when they share no child with the parent', () => {
+      const graph = buildGraph(people(['Me', 'male'], ['Dad', 'male'], ['Mum', 'female'], ['Step', 'female']), [
+        parent('Dad', 'Me'),
+        parent('Mum', 'Me'),
+        { id: 'f1', personId: 'Dad', relatedPersonId: 'Step', type: 'spouse', qualifier: 'former' },
+      ]);
+      const layout = layoutTree(graph, 'Me');
+      expect(tile(layout, 'Step').generation).toBe(-1);
+      expect(layout.lines.some((line) => line.key === 'step-couple:Dad:Step' && line.dashed)).toBe(true);
+      expectNoOverlaps(layout);
+      // an ex who is the co-parent of another child of Dad's is not a step-parent of Me
+      const coParent = buildGraph(
+        people(['Me', 'male'], ['Dad', 'male'], ['Mum', 'female'], ['Ex', 'female'], ['Half', 'male']),
+        [
+          parent('Dad', 'Me'),
+          parent('Mum', 'Me'),
+          { id: 'f1', personId: 'Dad', relatedPersonId: 'Ex', type: 'spouse', qualifier: 'former' },
+          parent('Dad', 'Half'),
+          parent('Ex', 'Half'),
+        ],
+      );
+      expect(layoutTree(coParent, 'Me').tiles.some((x) => x.kind === 'person' && x.personId === 'Ex')).toBe(false);
+    });
+
+    it('shows an explicit step-child of a partner’s sibling, with no marriage recorded', () => {
+      const graph = buildGraph(people(['J', 'male'], ['Wi', 'female'], ['S', 'female'], ['Kid']), [
+        { id: 'e1', personId: 'J', relatedPersonId: 'Wi', type: 'spouse', qualifier: null },
+        { id: 'e2', personId: 'Wi', relatedPersonId: 'S', type: 'sibling', qualifier: null },
+        parent('S', 'Kid', 'step'),
+      ]);
+      const layout = layoutTree(graph, 'J');
+      expect(tile(layout, 'Kid').generation).toBe(1);
+      expectNoOverlaps(layout);
+    });
+
+    it('keeps the next in-law sibling clear of the couple', () => {
+      const graph = buildGraph(
+        people(['J', 'male'], ['Wi', 'female'], ['S', 'female'], ['T', 'male'], ['Zane', 'male'], ['Brother', 'male']),
+        [
+          { id: 'z1', personId: 'J', relatedPersonId: 'Wi', type: 'spouse', qualifier: null },
+          { id: 'z2', personId: 'Wi', relatedPersonId: 'S', type: 'sibling', qualifier: null },
+          { id: 'z2b', personId: 'Wi', relatedPersonId: 'Brother', type: 'sibling', qualifier: null },
+          { id: 'z3', personId: 'S', relatedPersonId: 'T', type: 'spouse', qualifier: null },
+          parent('T', 'Zane'),
+        ],
+      );
+      expectNoOverlaps(layoutTree(graph, 'J'));
+    });
+  });
+
   it("shows a partner's children as stepchildren under the couple, with dashed lines", () => {
     const graph = buildGraph(people(['Laura', 'female'], ['Chris', 'male'], ['Jill', 'female'], ['Zane', 'male']), [
       { id: 'c1', personId: 'Laura', relatedPersonId: 'Chris', type: 'spouse', qualifier: null },
