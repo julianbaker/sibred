@@ -7,7 +7,7 @@ If an `internal/` folder exists, it is the maintainers' private planning repo. R
 ## Rules
 - Never touch a production server, its database or its photo folders. Work only with local copies.
 - Keep fork changes isolated so upstream merges stay easy: fork code in `server/src/family/` and `web/src/lib/family/`, own additive migrations, a `FAMILY_ENABLED` flag. Every upstream file you change gets a line in `family/upstream-touches.md` saying why.
-- Public fork docs live in `family/`, not `docs/` (that is upstream's website).
-- Leave `mobile/` (the Flutter app) untouched. The fork's mobile client is a separate app; don't regenerate the Dart client.
+- Public fork docs live in `family/`.
+- The Flutter app, upstream's docs site, the command-line uploader and Immich's release tooling were removed; `family/REMOVED_UPSTREAM` lists them. Don't bring them back. The fork's iPhone app is a separate repo.
 - AGPL-3.0: keep license headers. No telemetry, no new third-party services. Secrets only in env files, never in the repo.
 - Commits: small and clear. Do not add any additional authors; only the owner is attributed.
