@@ -245,8 +245,14 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
 
   // ---- ancestors: each person's parents centred above them, widths from their own ancestry
   const unitsAbove = (id: string, depth: number, seen: Set<string>, child?: string): number => {
-    if (depth >= up || seen.has(id)) {
+    if (seen.has(id)) {
       return 1;
+    }
+    // room beside them for their other partners (step-parents), and, for the focus's parents, their
+    // brothers and sisters; the top row gets it too, it is placed with those people beside it
+    const row = 1 + (child ? stepPartners(id, child).length : 0) + (depth === 1 ? auntsAndUncles(id).length : 0);
+    if (depth >= up) {
+      return row;
     }
     const parents = parentsOf(graph, id).filter((parent) => !seen.has(parent));
     const slots = editable && depth < 2 ? missingParents(id).length : 0;
@@ -255,9 +261,6 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
     for (const parent of parents) {
       units += unitsAbove(parent, depth + 1, next, id);
     }
-    // room beside them for their other partners (step-parents), and, for the focus's parents, their
-    // brothers and sisters
-    const row = 1 + (child ? stepPartners(id, child).length : 0) + (depth === 1 ? auntsAndUncles(id).length : 0);
     return Math.max(row, units);
   };
 

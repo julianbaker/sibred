@@ -1,4 +1,4 @@
-import { TILE, buildGraph, layoutTree, neighbour, type TreeLayout, type TreeRelation } from './layout';
+import { TILE, buildGraph, layoutTree, neighbour, type TreeLayout, type TreePerson, type TreeRelation } from './layout';
 
 const people = (...names: Array<[string, string?, string?]>) =>
   names.map(([id, gender, birthDate]) => ({ id, name: id, gender: gender ?? null, birthDate: birthDate ?? null }));
@@ -46,7 +46,7 @@ const expectNoOverlaps = (layout: TreeLayout) => {
 
 // A four-generation family: Ada and Bert's son Carl married Dora, then (after divorce) Erin.
 // Carl and Dora had Fay and Gus; Carl and Erin had Hal; Fay has a daughter Ivy.
-const family = () => {
+const family = (extraPeople: TreePerson[] = [], extraRelations: TreeRelation[] = []) => {
   const ppl = people(
     ['Ada', 'female', '1920-01-01'],
     ['Bert', 'male', '1918-01-01'],
@@ -76,7 +76,7 @@ const family = () => {
     parent('Fay', 'Ivy'),
     parent('Stan', 'Fay', 'step'),
   ];
-  return buildGraph(ppl, rels);
+  return buildGraph([...ppl, ...extraPeople], [...rels, ...extraRelations]);
 };
 
 describe('family tree layout', () => {
@@ -157,6 +157,15 @@ describe('family tree layout', () => {
     expect(tile(layout, 'Fay').generation).toBe(-1);
     expect(tile(layout, 'Carl').generation).toBe(-2);
     expect(tile(layout, 'Ada').generation).toBe(-3);
+    expectNoOverlaps(layout);
+  });
+
+  it("gives a great-grandparent's other partner room in the top row, so the two don't overlap (B247)", () => {
+    // Ada (Ivy's great-grandmother) is married to Hugh, who is not Carl's father (his step-father): he stands beside her
+    const hugh = { id: 'Hugh', name: 'Hugh', gender: 'male', birthDate: '1915-01-01' };
+    const marriage = { id: `r${nextId++}`, personId: 'Ada', relatedPersonId: 'Hugh', type: 'spouse' };
+    const layout = layoutTree(family([hugh], [marriage]), 'Ivy');
+    expect(tile(layout, 'Hugh').generation).toBe(tile(layout, 'Ada').generation);
     expectNoOverlaps(layout);
   });
 
