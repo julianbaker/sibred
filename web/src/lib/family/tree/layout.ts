@@ -220,11 +220,25 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
   /** A sibling's children, shown one row under them. */
   const niecesAndNephews = (sibling: string) =>
     down > 0 ? childrenOf(graph, sibling).filter((child) => child !== focusId && !isPet(child)) : [];
+  /**
+  The partners whose children are a person's stepchildren, and whose own step-parent role lasts: current
+  partners, and former ones with no child in common (a step-parent stays after the marriage ends; a
+  former partner who is the co-parent of one of their children is just that child's other parent).
+  Same rule as the server's labels.
+  */
+  const stepSpouses = (id: string) =>
+    partnersOf(graph, id).filter(
+      (partner) =>
+        !graph.partners.get(id)?.get(partner)?.former ||
+        !childrenOf(graph, id).some((kid) => {
+          const links = graph.parents.get(kid);
+          return links?.has(partner) && !links.get(id)?.step && !links.get(partner)?.step;
+        }),
+    );
   /** A sibling's stepchildren (their partner's children): step-nieces and step-nephews, also shown. */
   const stepNieces = (sibling: string) =>
     down > 0
-      ? partnersOf(graph, sibling)
-          .filter((partner) => !graph.partners.get(sibling)?.get(partner)?.former)
+      ? stepSpouses(sibling)
           .flatMap((partner) => childrenOf(graph, partner))
           .filter((child) => child !== focusId && !isPet(child) && !graph.parents.get(child)?.has(sibling))
       : [];
@@ -233,12 +247,8 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
 
   /** An ancestor's current partners who aren't also the child's parents: step-parents, step-grandparents. */
   const stepPartners = (ancestor: string, child: string) =>
-    partnersOf(graph, ancestor).filter(
-      (partner) =>
-        !graph.partners.get(ancestor)?.get(partner)?.former &&
-        !graph.parents.get(child)?.has(partner) &&
-        partner !== focusId &&
-        !isPet(partner),
+    stepSpouses(ancestor).filter(
+      (partner) => !graph.parents.get(child)?.has(partner) && partner !== focusId && !isPet(partner),
     );
   /** Step-parents of the focus, placed with the parents, and where: their own children join the middle row. */
   const stepParentsPlaced: Array<{ id: string; x: number; side: -1 | 1 }> = [];
@@ -338,7 +348,7 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
             [px + (outward * TILE.width) / 2, lineY],
             [sx - (outward * TILE.width) / 2, lineY],
           ],
-          dashed: false,
+          dashed: graph.partners.get(parent)?.get(step)?.former ?? false,
         });
         if (depth === 0) {
           stepParentsPlaced.push({ id: step, x: sx, side: outward < 0 ? -1 : 1 });
@@ -452,8 +462,7 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
   const ownKids = down > 0 ? childrenOf(graph, focusId) : [];
   const stepKids =
     down > 0
-      ? partners
-          .filter((partner) => !graph.partners.get(focusId)?.get(partner)?.former)
+      ? stepSpouses(focusId)
           .flatMap((partner) => childrenOf(graph, partner))
           .filter((kid) => kid !== focusId && !isPet(kid) && !ownKids.includes(kid))
       : [];
@@ -514,16 +523,50 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
       underSibling(sibling).filter((kid) => !placed.has(kid)),
     );
   }
+  // A brother-in-law or sister-in-law's current partner is drawn beside them when they are the parent
+  // of children shown under the pair (their stepchildren), so those children hang from both parents.
+  const inLawPartner = new Map<string, string>();
+  for (const sibling of inLawSiblings) {
+    const partner = partnersOf(graph, sibling).find(
+      (candidate) =>
+        !graph.partners.get(sibling)?.get(candidate)?.former &&
+        candidate !== focusId &&
+        !placed.has(candidate) &&
+        !isPet(candidate) &&
+        !siblings.includes(candidate) &&
+        !inLawSiblings.includes(candidate) &&
+        nieces.get(sibling)!.some((kid) => graph.parents.get(kid)?.has(candidate)),
+    );
+    if (partner) {
+      inLawPartner.set(sibling, partner);
+    }
+  }
+  /** Where an in-law sibling's couple's children hang from: the middle of the pair. */
+  const inLawCoupleX = new Map<string, number>();
   if (partnerSide && inLawSiblings.length > 0) {
     const rowRight = Math.max(...tiles.filter((t) => t.generation === 0).map((t) => t.x)) + UNIT / 2;
     const anyInLawNieces = inLawSiblings.some((sibling) => (nieces.get(sibling)?.length ?? 0) > 0);
     let inLawLeft = anyInLawNieces ? Math.max(rowRight, kidsRight + TILE.gapX) : rowRight;
     const inLawXs: number[] = [];
     for (const sibling of inLawSiblings) {
-      const width = Math.max(1, nieces.get(sibling)!.length);
-      const sx = inLawLeft + (width * UNIT) / 2;
+      const partner = inLawPartner.get(sibling);
+      const width = Math.max(partner ? 2 : 1, nieces.get(sibling)!.length);
+      const centre = inLawLeft + (width * UNIT) / 2;
+      const sx = partner ? centre - UNIT / 2 : centre;
       person(sibling, sx, 0);
       inLawXs.push(sx);
+      if (partner) {
+        person(partner, sx + UNIT, 0);
+        inLawCoupleX.set(sibling, centre);
+        lines.push({
+          key: `inlaw-couple:${sibling}:${partner}`,
+          points: [
+            [sx + TILE.width / 2, 0],
+            [sx + UNIT - TILE.width / 2, 0],
+          ],
+          dashed: false,
+        });
+      }
       inLawLeft += width * UNIT;
     }
     // the partner and their brothers and sisters share a bracket just above them
@@ -736,7 +779,23 @@ export const layoutTree = (graph: FamilyGraph, focusId: string, options: LayoutO
         continue;
       }
       const steps = new Set(theirs.filter((kid) => !graph.parents.get(kid)?.has(sibling)));
-      placeChildren(theirs, sx, 0, 1, new Set([focusId, sibling]), undefined, false, steps);
+      // an in-law sibling's couple: the children hang from the line between the two
+      const coupleX = inLawCoupleX.get(sibling);
+      placeChildren(
+        theirs,
+        coupleX ?? sx,
+        0,
+        1,
+        new Set([focusId, sibling]),
+        coupleX === undefined
+          ? undefined
+          : [
+              [coupleX, 0],
+              [coupleX, bottom(0) + TILE.gapY / 2],
+            ],
+        false,
+        steps,
+      );
     }
     // an empty slot only when there are no children yet; otherwise children are added from the panel
     if (editable && kids.length === 0 && !isPet(focusId)) {
