@@ -430,7 +430,7 @@ export class FamilyPeopleService extends BaseService {
       (people, relations, ids) => {
         const target = people.find((person) => person.personGroupId === targetId);
         if (!target) {
-          return undefined;
+          return;
         }
         const sources = people.filter((person) => ids.includes(person.personGroupId));
         const planned = planMergedRelations(
@@ -442,7 +442,7 @@ export class FamilyPeopleService extends BaseService {
         if (planned.error) {
           // the family changed since the check; keep the sources as they are rather than break the tree
           this.logger.error(`Merge into ${targetId} left the family's records alone: ${planned.error}`);
-          return undefined;
+          return;
         }
         merged = sources.map(({ personGroupId, name }) => ({ personGroupId, name }));
         values = this.mergedValues(auth, target, sources);
@@ -910,8 +910,9 @@ export class FamilyPeopleService extends BaseService {
   }
 
   /**
-  Photos left the family's view (trashed or deleted, or moved to the Locked folder or hidden): any
-  person whose picture was cut from one of them loses it, and gets another photo's face if there is one.
+  Photos left the family's view (trashed or deleted, or moved to the Locked folder or hidden) or came back from
+  the trash: any person whose picture was cut from one that left loses it, and anyone without a picture gets a
+  face from a photo the family can see, if there is one.
   */
   async onAssetsLeftFamilyView(userId: string) {
     if (!isFamilyEnabled()) {
@@ -930,6 +931,12 @@ export class FamilyPeopleService extends BaseService {
 
   @OnEvent({ name: 'AssetDeleteAll' })
   async onAssetDeleteAll({ userId }: ArgOf<'AssetDeleteAll'>) {
+    await this.onAssetsLeftFamilyView(userId);
+  }
+
+  /** Photos back from the trash: a person left with no picture when they went gets one from them again. */
+  @OnEvent({ name: 'AssetRestoreAll' })
+  async onAssetRestoreAll({ userId }: ArgOf<'AssetRestoreAll'>) {
     await this.onAssetsLeftFamilyView(userId);
   }
 

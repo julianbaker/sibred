@@ -116,8 +116,10 @@ describe(FamilyPeopleService.name, () => {
 
       await sut.onAssetTrashAll({ assetIds: ['a'], userId: auth.user.id });
       await sut.onAssetDeleteAll({ assetIds: ['a'], userId: auth.user.id });
+      await sut.onAssetRestoreAll({ assetIds: ['a'], userId: auth.user.id });
 
-      expect(mocks.family.clearPrivateCovers).toHaveBeenCalledTimes(2);
+      expect(mocks.family.clearPrivateCovers).toHaveBeenCalledTimes(3);
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledTimes(3);
     });
   });
 
