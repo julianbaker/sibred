@@ -86,22 +86,29 @@
       </a>
     </div>
     <div class="flex justify-between gap-4 pe-6 lg:gap-8">
-      <div class="hidden w-full max-w-5xl flex-1 sm:block tall:ps-0">
-        <SearchBar grayTheme={true} />
-      </div>
+      <!-- family fork: search is in the Library's bar -->
+      {#if familyState.inFamily}
+        <div class="flex-1"></div>
+      {:else}
+        <div class="hidden w-full max-w-5xl flex-1 sm:block tall:ps-0">
+          <SearchBar grayTheme={true} />
+        </div>
+      {/if}
 
       <section class="flex w-full place-items-center justify-end gap-1 sm:w-auto md:gap-2">
-        <IconButton
-          color="secondary"
-          shape="round"
-          variant="ghost"
-          size="medium"
-          icon={mdiMagnify}
-          href={Route.search()}
-          id="search-button"
-          class="sm:hidden"
-          aria-label={$t('go_to_search')}
-        />
+        {#if !familyState.inFamily}
+          <IconButton
+            color="secondary"
+            shape="round"
+            variant="ghost"
+            size="medium"
+            icon={mdiMagnify}
+            href={Route.search()}
+            id="search-button"
+            class="sm:hidden"
+            aria-label={$t('go_to_search')}
+          />
+        {/if}
 
         <!-- family fork: a family's viewers look and download; they add nothing -->
         {#if !page.url.pathname.includes('/admin') && onUploadClick && !familyViewer}

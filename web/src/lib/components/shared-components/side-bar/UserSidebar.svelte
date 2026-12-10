@@ -67,9 +67,6 @@
     <NavbarItem title="Activity" href={Route.familyActivity()} icon={mdiForumOutline} activeIcon={mdiForum} />
     <!-- who is in the family, and inviting someone: for everyone (owner 2026-11-30); the admin's tools are inside -->
     <NavbarItem title="Family" href={Route.family()} icon={mdiAccountGroupOutline} activeIcon={mdiAccountGroup} />
-    {#if config.map.enabled}
-      <NavbarItem title={$t('map')} href={Route.map()} icon={mdiMapOutline} activeIcon={mdiMap} />
-    {/if}
 
     <!-- 'Collections', as Photos names this group: the top item is already Library -->
     <NavbarGroup title="Collections" size="tiny" />

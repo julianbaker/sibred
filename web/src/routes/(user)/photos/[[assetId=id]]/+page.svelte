@@ -1,9 +1,11 @@
 <script lang="ts">
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
+  import OnEvents from '#lib/components/OnEvents.svelte';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import MemoryCard from '#lib/components/memories/MemoryCard.svelte';
   import EmptyPlaceholder from '#lib/components/shared-components/EmptyPlaceholder.svelte';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
@@ -17,11 +19,19 @@
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { AssetAction } from '#lib/constants.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
+  import LibraryBar from '#lib/family/library/LibraryBar.svelte';
+  import LibraryMap from '#lib/family/library/LibraryMap.svelte';
+  import LibraryPeriods from '#lib/family/library/LibraryPeriods.svelte';
+  import { library, type LibraryView } from '#lib/family/library/library-state.svelte.ts';
+  import type { Period } from '#lib/family/library/periods.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { getStackBulkActions } from '#lib/services/stack.service.ts';
@@ -30,14 +40,84 @@
   import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
-  import { AssetVisibility } from '@immich/sdk';
-  import { ActionButton, CommandPaletteDefaultProvider, ImageCarousel } from '@immich/ui';
-  import { mdiDotsVertical } from '@mdi/js';
+  import { AssetOrder, AssetOrderBy, AssetVisibility } from '@immich/sdk';
+  import {
+    ActionButton,
+    CommandPaletteDefaultProvider,
+    IconButton,
+    ImageCarousel,
+    LoadingSpinner,
+    Text,
+  } from '@immich/ui';
+  import { mdiDotsVertical, mdiSelectAll, mdiSelectRemove } from '@mdi/js';
   import { DateTime } from 'luxon';
+  import { untrack } from 'svelte';
   import { t } from 'svelte-i18n';
 
-  let timelineManager = $state<TimelineManager>() as TimelineManager;
-  const options = { visibility: AssetVisibility.Timeline, withStacked: true, withPartners: true };
+  let timelineManager = $state<TimelineManager>();
+  const inFamily = $derived(familyState.inFamily);
+  // family fork: the Library's sort, order and Bookmarks filter are the timeline's own options
+  const options = $derived({
+    visibility: AssetVisibility.Timeline,
+    withStacked: true,
+    withPartners: true,
+    ...(inFamily && {
+      isFavorite: library.prefs.bookmarks || undefined,
+      order: library.prefs.order === 'asc' ? AssetOrder.Asc : AssetOrder.Desc,
+      orderBy: library.prefs.sort === 'added' ? AssetOrderBy.CreatedAt : AssetOrderBy.TakenAt,
+    }),
+  });
+
+  // family fork: what shows. Search and the Photos / Videos filter come from the server's search, shown in place of
+  // the timeline; everything else is the timeline itself.
+  const showsTimeline = $derived(!inFamily || (library.view === 'all' && !library.narrowed));
+  const showsResults = $derived(inFamily && library.view === 'all' && library.narrowed);
+  const configQuery = createPreloadedQuery(getUserConfigQuery);
+  const smartSearch = $derived(configQuery.data.machineLearning.clip.enabled);
+  $effect(() => {
+    if (!inFamily) {
+      return;
+    }
+    void library.query;
+    const smart = smartSearch;
+    untrack(() => void library.refresh(smart));
+  });
+
+  let searchInput = $state<HTMLInputElement>();
+  const resultsViewport: Viewport = $state({ width: 0, height: 0 });
+  // the card the Years or Months view should open on, after opening from a Decade or a Year
+  let focusKey = $state<string | null>(null);
+
+  const openPeriod = (view: LibraryView, period: Period) => {
+    if (view === 'all') {
+      // a month: its photos, scrolled to the month's first
+      focusKey = null;
+      if (!library.narrowed && period.assetId === undefined) {
+        void goToMonth(period);
+      } else if (period.assetId) {
+        const id = period.assetId;
+        assetViewerManager.gridScrollTarget = { at: id };
+        library.view = 'all';
+        if (library.narrowed) {
+          setTimeout(() => document.querySelector(`[data-asset="${CSS.escape(id)}"]`)?.scrollIntoView(), 300);
+        }
+      }
+      return;
+    }
+    focusKey = view === 'years' ? period.coverMonth.slice(0, 4) : period.coverMonth;
+    library.view = view;
+  };
+
+  const goToMonth = async (period: Period) => {
+    // not narrowed: the card has no photo yet, so ask for the month's first
+    const { getTimeBucket } = await import('@immich/sdk');
+    const bucket = await getTimeBucket({ ...options, timeBucket: `${period.coverMonth}-01` }).catch(() => null);
+    const id = bucket?.id[0];
+    if (id) {
+      assetViewerManager.gridScrollTarget = { at: id };
+    }
+    library.view = 'all';
+  };
 
   let selectedAssets = $derived(assetMultiSelectManager.assets);
   let isLinkActionAvailable = $derived.by(() => {
@@ -60,18 +140,29 @@
     }
   };
 
+  // the timeline is only there in some views; the results are a list of their own
+  const manager = () => (showsTimeline ? timelineManager : undefined);
+  const removeFromView = (assetIds: string[]) => {
+    manager()?.removeAssets(assetIds);
+    library.removeResults(assetIds);
+  };
+  const updateInView = (ids: string[], isFavorite: boolean) => {
+    manager()?.update(ids, (asset) => (asset.isFavorite = isFavorite));
+    library.updateResults(ids, (asset) => ({ ...asset, isFavorite }));
+  };
+
   const handleLink: OnLink = ({ still, motion }) => {
-    timelineManager.removeAssets([motion.id]);
-    timelineManager.upsertAssets([still]);
+    manager()?.removeAssets([motion.id]);
+    manager()?.upsertAssets([still]);
   };
 
   const handleUnlink: OnUnlink = ({ still, motion }) => {
-    timelineManager.upsertAssets([motion]);
-    timelineManager.upsertAssets([still]);
+    manager()?.upsertAssets([motion]);
+    manager()?.upsertAssets([still]);
   };
 
   const handleSetVisibility = (assetIds: string[]) => {
-    timelineManager.removeAssets(assetIds);
+    removeFromView(assetIds);
     assetMultiSelectManager.clear();
   };
 
@@ -89,7 +180,12 @@
   memoryManager.setFilters({ $for: DateTime.now().toISODate() });
 </script>
 
-<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} scrollbar={false}>
+<OnEvents
+  onAssetsArchive={(ids) => inFamily && library.removeResults(ids)}
+  onAssetsDelete={(ids) => inFamily && library.removeResults(ids)}
+/>
+
+{#snippet timeline()}
   <Timeline
     enableRouting={true}
     bind:timelineManager
@@ -109,13 +205,63 @@
     {#snippet empty()}
       <EmptyPlaceholder
         text={$t('no_assets_message')}
-        familyText="No photos yet."
-        familyAction="Upload Photos"
+        familyText={library.prefs.bookmarks ? 'No bookmarks yet.' : 'No photos yet.'}
+        familyAction={library.prefs.bookmarks ? undefined : 'Upload Photos'}
         onClick={() => openFileUploadDialog()}
         class="mx-auto mt-10"
       />
     {/snippet}
   </Timeline>
+{/snippet}
+
+<!-- family fork: a title, then the Library's bar (top of the page on a computer, fixed at the bottom in a phone
+     browser), then the view chosen in its Filters menu -->
+<UserPageLayout
+  hideNavbar={assetMultiSelectManager.selectionActive}
+  scrollbar={false}
+  title={inFamily ? 'Library' : undefined}
+>
+  {#if inFamily}
+    <div class="flex h-full flex-col gap-3 pt-2 pb-20 md:pb-0">
+      <LibraryBar bind:input={searchInput} />
+      <div class="relative min-h-0 flex-1">
+        {#if library.view === 'map'}
+          <LibraryMap />
+        {:else if library.view !== 'all'}
+          {#key library.view}
+            <LibraryPeriods view={library.view} {focusKey} onOpen={openPeriod} />
+          {/key}
+        {:else if showsResults}
+          <div class="h-full immich-scrollbar overflow-y-auto">
+            {#if library.results === null}
+              <div class="flex justify-center py-16"><LoadingSpinner /></div>
+            {:else if library.results.length === 0}
+              <Text color="muted" class="p-2">
+                {library.failed ? "Couldn't search the Library. Try again in a moment." : 'No results.'}
+              </Text>
+            {:else}
+              <div bind:clientHeight={resultsViewport.height} bind:clientWidth={resultsViewport.width}>
+                <GalleryViewer
+                  assets={library.results}
+                  assetInteraction={assetMultiSelectManager}
+                  showArchiveIcon
+                  viewport={resultsViewport}
+                  onReload={() => void library.refresh(smartSearch)}
+                />
+              </div>
+              {#if library.truncated}
+                <Text color="muted" class="p-2 pb-4">Showing the closest matches.</Text>
+              {/if}
+            {/if}
+          </div>
+        {:else}
+          {@render timeline()}
+        {/if}
+      </div>
+    </div>
+  {:else}
+    {@render timeline()}
+  {/if}
 </UserPageLayout>
 
 {#if assetMultiSelectManager.selectionActive}
@@ -125,21 +271,29 @@
     <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
 
     <ActionButton action={Actions.CreateSharedLink} />
-    <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+    {#if showsTimeline && timelineManager}
+      <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+    {:else}
+      <IconButton
+        shape="round"
+        color="secondary"
+        variant="ghost"
+        aria-label={assetMultiSelectManager.selectAll ? $t('unselect_all') : $t('select_all')}
+        icon={assetMultiSelectManager.selectAll ? mdiSelectRemove : mdiSelectAll}
+        onclick={() =>
+          assetMultiSelectManager.selectAll
+            ? assetMultiSelectManager.clear()
+            : assetMultiSelectManager.selectAssets((library.results ?? []).map((asset) => toTimelineAsset(asset)))}
+      />
+    {/if}
     <ActionButton action={Actions.AddToAlbum} />
 
     <!-- family fork: favorites are personal, so anyone's photos can be favorited -->
     {#if familyState.inFamily && !assetMultiSelectManager.isAllUserOwned}
-      <FavoriteAction
-        removeFavorite={assetMultiSelectManager.isAllFavorite}
-        onFavorite={(ids, isFavorite) => timelineManager.update(ids, (asset) => (asset.isFavorite = isFavorite))}
-      />
+      <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={updateInView} />
     {/if}
     {#if assetMultiSelectManager.isAllUserOwned}
-      <FavoriteAction
-        removeFavorite={assetMultiSelectManager.isAllFavorite}
-        onFavorite={(ids, isFavorite) => timelineManager.update(ids, (asset) => (asset.isFavorite = isFavorite))}
-      />
+      <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={updateInView} />
 
       <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
         <DownloadAction menuItem />
@@ -161,8 +315,8 @@
         <ActionMenuItem action={Actions.Tag} />
         <DeleteAssets
           menuItem
-          onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)}
-          onUndoDelete={(assets) => timelineManager.upsertAssets(assets)}
+          onAssetDelete={removeFromView}
+          onUndoDelete={(assets) => (manager()?.upsertAssets(assets), inFamily && void library.refresh(smartSearch))}
         />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <hr />

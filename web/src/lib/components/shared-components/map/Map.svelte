@@ -55,6 +55,8 @@
 
   interface Props {
     mapMarkers?: MapMarkerResponseDto[];
+    /** family fork: the photos are the caller's (the Library's Map view); deleting or archiving doesn't reload them */
+    markersFixed?: boolean;
     showSettings?: boolean;
     zoom?: number | undefined;
     center?: LngLatLike | undefined;
@@ -77,6 +79,7 @@
 
   let {
     mapMarkers = $bindable(),
+    markersFixed = false,
     showSettings = true,
     zoom = undefined,
     center = $bindable(undefined),
@@ -367,6 +370,9 @@
   };
 
   const onAssetsChanged = async () => {
+    if (markersFixed) {
+      return;
+    }
     mapMarkers = await loadMapMarkers();
   };
 </script>
