@@ -202,12 +202,6 @@ export const getPagesProvider = ($t: MessageFormatter) => {
     { title: $t('people'), icon: mdiAccountOutline, onAction: () => goto(Route.familyPeople()) },
     { title: 'Activity', icon: mdiForumOutline, onAction: () => goto(Route.familyActivity()) },
     { title: 'Family', icon: mdiAccountGroupOutline, onAction: () => goto(Route.family()) },
-    {
-      title: $t('map'),
-      icon: mdiMapOutline,
-      onAction: () => goto(Route.map()),
-      $if: () => readPreloadedQuery(getUserConfigQuery()).map.enabled,
-    },
     { title: bookmarks.page, icon: bookmarks.icon, onAction: () => goto(Route.favorites()) },
     { title: $t('albums'), icon: mdiImageAlbum, onAction: () => goto(Route.albums()) },
     { title: $t('memories'), icon: mdiCardsOutline, onAction: () => goto(Route.memories()) },

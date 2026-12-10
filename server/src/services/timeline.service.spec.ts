@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { AssetVisibility } from 'src/enum.js';
+import { AssetType, AssetVisibility } from 'src/enum.js';
 import { TimelineService } from 'src/services/timeline.service.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
@@ -23,6 +23,17 @@ describe(TimelineService.name, () => {
         {
           userIds: [authStub.admin.user.id],
         },
+        authStub.admin,
+      );
+    });
+
+    it('should pass the asset type to the repository (family fork, P147 part 3)', async () => {
+      mocks.asset.getTimeBuckets.mockResolvedValue([{ timeBucket: 'bucket', count: 1 }]);
+
+      await sut.getTimeBuckets(authStub.admin, { assetType: AssetType.Video });
+
+      expect(mocks.asset.getTimeBuckets).toHaveBeenCalledWith(
+        { assetType: AssetType.Video, userIds: [authStub.admin.user.id] },
         authStub.admin,
       );
     });

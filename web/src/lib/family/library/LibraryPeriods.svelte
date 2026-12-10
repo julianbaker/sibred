@@ -1,0 +1,156 @@
+<script lang="ts">
+  // family fork: the Library's Months, Years and Decades, as the mobile app's: one card per period with its photo
+  // count and a photo of it. Decades open Years, Years open Months, a Month opens its photos in All. The counts come
+  // from the timeline (or, when something narrows the Library, from what the search found), so the cards match
+  // exactly what All would show.
+  import { library, type LibraryView } from '#lib/family/library/library-state.svelte.ts';
+  import {
+    buildPeriods,
+    countLabel,
+    monthsFromAssets,
+    monthsFromBuckets,
+    type MonthEntry,
+    type Period,
+  } from '#lib/family/library/periods.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
+  import {
+    AssetMediaSize,
+    AssetOrder,
+    AssetOrderBy,
+    AssetVisibility,
+    getTimeBucket,
+    getTimeBuckets,
+  } from '@immich/sdk';
+  import { LoadingSpinner, Text } from '@immich/ui';
+  import { untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+
+  type Props = {
+    view: 'months' | 'years' | 'decades';
+    /** A card to scroll to when the view opens (the year or decade just opened from). */
+    focusKey?: string | null;
+    onOpen: (view: LibraryView, period: Period) => void;
+  };
+  let { view, focusKey = null, onOpen }: Props = $props();
+
+  const options = $derived({
+    visibility: AssetVisibility.Timeline,
+    withStacked: true,
+    withPartners: true,
+    isFavorite: library.prefs.bookmarks || undefined,
+    assetType: library.assetType,
+    order: library.prefs.order === 'asc' ? AssetOrder.Asc : AssetOrder.Desc,
+    orderBy: library.prefs.sort === 'added' ? AssetOrderBy.CreatedAt : AssetOrderBy.TakenAt,
+  });
+
+  let buckets = $state.raw<MonthEntry[] | null>(null);
+  let failed = $state(false);
+
+  // no search: the timeline's own months (Photos / Videos filtered there); a search: the months of what it found
+  $effect(() => {
+    if (library.searching) {
+      return;
+    }
+    const current = options;
+    const abort = new AbortController();
+    untrack(() => (failed = false));
+    getTimeBuckets(current, { signal: abort.signal })
+      .then((result) => (buckets = monthsFromBuckets(result)))
+      .catch(() => {
+        if (!abort.signal.aborted) {
+          failed = true;
+        }
+      });
+    return () => abort.abort();
+  });
+
+  const entries = $derived<MonthEntry[] | null>(
+    library.searching ? (library.results ? monthsFromAssets(library.results) : null) : buckets,
+  );
+  const periods = $derived(entries ? buildPeriods(entries, view, library.prefs.order) : null);
+
+  // a card's photo, asked for when the card is first seen: the first photo of the month it takes its picture from
+  let covers = $state<Record<string, string>>({});
+  const asked = new SvelteSet<string>();
+  const coverOf = (period: Period) => period.assetId ?? covers[period.coverMonth];
+
+  const wantCover = (node: HTMLElement, first: Period) => {
+    let period = first;
+    const ask = () => {
+      if (period.assetId || asked.has(period.coverMonth)) {
+        return;
+      }
+      asked.add(period.coverMonth);
+      getTimeBucket({ ...options, timeBucket: `${period.coverMonth}-01` })
+        .then((bucket) => {
+          if (bucket.id[0]) {
+            covers[period.coverMonth] = bucket.id[0];
+          }
+        })
+        .catch(() => asked.delete(period.coverMonth));
+    };
+    const observer = new IntersectionObserver(
+      (seen) => seen.some((entry) => entry.isIntersecting) && (ask(), observer.disconnect()),
+      {
+        rootMargin: '300px',
+      },
+    );
+    observer.observe(node);
+    return { update: (next: Period) => (period = next), destroy: () => observer.disconnect() };
+  };
+
+  // a different order or Bookmarks may change which photo a month's first is
+  $effect(() => {
+    void options;
+    untrack(() => {
+      covers = {};
+      asked.clear();
+    });
+  });
+
+  let grid = $state<HTMLElement>();
+  $effect(() => {
+    if (focusKey && periods && grid) {
+      grid.querySelector(`[data-period="${CSS.escape(focusKey)}"]`)?.scrollIntoView({ block: 'start' });
+    }
+  });
+</script>
+
+{#if failed}
+  <Text color="muted" class="p-4">Couldn't load the Library. Try again in a moment.</Text>
+{:else if !periods}
+  <div class="flex justify-center py-16"><LoadingSpinner /></div>
+{:else if periods.length === 0}
+  <Text color="muted" class="p-4">No photos.</Text>
+{:else}
+  <div
+    bind:this={grid}
+    class="grid h-full grid-cols-2 content-start gap-3 overflow-y-auto p-1 pb-24 sm:grid-cols-3 md:pb-4 lg:grid-cols-4 xl:grid-cols-5"
+  >
+    {#each periods as period (period.key)}
+      {const cover = $derived(coverOf(period))}
+      <button
+        type="button"
+        data-period={period.key}
+        class="group flex flex-col gap-1.5 text-start"
+        onclick={() => onOpen(view === 'decades' ? 'years' : view === 'years' ? 'months' : 'all', period)}
+        use:wantCover={period}
+      >
+        <span class="relative block aspect-square w-full overflow-hidden rounded-2xl bg-gray-200 dark:bg-gray-700">
+          {#if cover}
+            <img
+              src={getAssetMediaUrl({ id: cover, size: AssetMediaSize.Thumbnail })}
+              alt=""
+              loading="lazy"
+              class="size-full object-cover transition-transform group-hover:scale-105"
+            />
+          {/if}
+        </span>
+        <span class="px-1">
+          <span class="block font-semibold">{period.title}</span>
+          <span class="block text-sm text-gray-500 dark:text-gray-400">{countLabel(period.count)}</span>
+        </span>
+      </button>
+    {/each}
+  </div>
+{/if}
