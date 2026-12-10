@@ -99,4 +99,8 @@ export const buildPeriods = (
   return periods;
 };
 
-export const countLabel = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'photo' : 'photos'}`;
+/** "1 photo", "1,200 photos"; "videos" when the Library shows only videos. */
+export const countLabel = (count: number, kind: 'all' | 'photos' | 'videos' = 'all') => {
+  const noun = kind === 'videos' ? 'video' : 'photo';
+  return `${count.toLocaleString()} ${count === 1 ? noun : `${noun}s`}`;
+};

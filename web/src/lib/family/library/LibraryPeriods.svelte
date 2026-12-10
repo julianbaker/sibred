@@ -148,7 +148,9 @@
         </span>
         <span class="px-1">
           <span class="block font-semibold">{period.title}</span>
-          <span class="block text-sm text-gray-500 dark:text-gray-400">{countLabel(period.count)}</span>
+          <span class="block text-sm text-gray-500 dark:text-gray-400"
+            >{countLabel(period.count, library.prefs.kind)}</span
+          >
         </span>
       </button>
     {/each}

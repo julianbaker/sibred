@@ -7,6 +7,7 @@
   import { timeToLoadTheMap } from '#lib/constants.ts';
   import Portal from '#lib/elements/Portal.svelte';
   import { library } from '#lib/family/library/library-state.svelte.ts';
+  import { countLabel } from '#lib/family/library/periods.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
@@ -120,7 +121,7 @@
       {/await}
       {#if markers.length === 0}
         <p class="pointer-events-none absolute inset-x-0 top-1/2 text-center text-gray-600 dark:text-gray-300">
-          No photos with a place.
+          No {library.prefs.kind === 'videos' ? 'videos' : 'photos'} with a place.
         </p>
       {/if}
     {/if}
@@ -129,7 +130,7 @@
   {#if areaOpen && areaOptions}
     <aside class="flex h-1/2 min-h-0 w-full flex-col overflow-hidden pt-2 sm:h-full sm:w-1/3 sm:ps-2 sm:pt-0">
       <div class="flex items-center justify-between border-b pe-1 pb-1">
-        <p class="text-sm font-medium">{areaIds.size.toLocaleString()} {areaIds.size === 1 ? 'photo' : 'photos'}</p>
+        <p class="text-sm font-medium">{countLabel(areaIds.size, library.prefs.kind)}</p>
         <CloseButton onclick={closeArea} />
       </div>
       <div class="min-h-0 flex-1">

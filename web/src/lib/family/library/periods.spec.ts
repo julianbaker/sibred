@@ -87,5 +87,7 @@ describe('countLabel', () => {
   it('says photo or photos', () => {
     expect(countLabel(1)).toBe('1 photo');
     expect(countLabel(1200)).toBe(`${(1200).toLocaleString()} photos`);
+    expect(countLabel(1, 'videos')).toBe('1 video');
+    expect(countLabel(2, 'videos')).toBe('2 videos');
   });
 });
