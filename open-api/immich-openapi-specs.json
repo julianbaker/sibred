@@ -8875,6 +8875,50 @@
         ]
       }
     },
+    "/family/library/places": {
+      "get": {
+        "description": "Every city with a photo or video the Library shows (the whole family’s timeline, not archived, trashed or locked), one entry per city, state and country, so two cities of one name stay apart. Unlike `/search/cities` it counts videos and returns no asset.",
+        "operationId": "getFamilyLibraryPlaces",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FamilyLibraryPlaceDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get the places of the Library",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ],
+        "x-immich-permission": "asset.read"
+      }
+    },
     "/family/members": {
       "post": {
         "description": "Add an existing user to the family (family admins only).",
@@ -26403,6 +26447,30 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "FamilyLibraryPlaceDto": {
+        "properties": {
+          "city": {
+            "description": "City name",
+            "type": "string"
+          },
+          "country": {
+            "description": "Country; null when the photos have none",
+            "nullable": true,
+            "type": "string"
+          },
+          "state": {
+            "description": "State or province; null when the photos have none",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "city",
+          "country",
+          "state"
         ],
         "type": "object"
       },

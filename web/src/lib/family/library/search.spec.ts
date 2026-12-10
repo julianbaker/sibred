@@ -1,6 +1,7 @@
 import {
   addTerm,
   buildRequest,
+  cityPlaces,
   combineRanges,
   inRange,
   isNarrowed,
@@ -8,6 +9,7 @@ import {
   matchScore,
   orderAssets,
   parseDate,
+  placeTarget,
   removeTerm,
   sortedTerms,
   suggest,
@@ -93,15 +95,17 @@ describe('suggest', () => {
     ],
     places: [
       { name: 'France', kind: 'country' as const },
-      { name: 'Paris', kind: 'city' as const, country: 'France' },
-      { name: 'Parma', kind: 'city' as const, country: 'Italy' },
+      ...cityPlaces([
+        { city: 'Paris', state: 'Île-de-France', country: 'France' },
+        { city: 'Parma', state: 'Emilia-Romagna', country: 'Italy' },
+      ]),
     ],
     tags: [{ id: 't1', value: 'Holidays/Cornwall' }],
   };
 
   it('suggests people, places, tags and a date as typed', () => {
     expect(suggest('iv', [], sources).map((item) => item.target.value)).toEqual(['p1', 'p2']);
-    expect(suggest('par', [], sources).map((item) => item.target.value)).toEqual(['Paris', 'Parma']);
+    expect(suggest('par', [], sources).map((item) => item.target.title)).toEqual(['Paris', 'Parma']);
     expect(suggest('corn', [], sources).map((item) => item.target.title)).toEqual(['Holidays/Cornwall']);
     expect(suggest('2019', [], sources).map((item) => item.target.kind)).toEqual(['year']);
   });
@@ -111,7 +115,70 @@ describe('suggest', () => {
   });
 
   it('suggests cities only within the country chosen', () => {
-    expect(suggest('par', [country('France')], sources).map((item) => item.target.value)).toEqual(['Paris']);
+    expect(suggest('par', [country('France')], sources).map((item) => item.target.title)).toEqual(['Paris']);
+  });
+
+  it('labels cities within the chosen country against that country only', () => {
+    const places = [
+      { name: 'Iceland', kind: 'country' as const },
+      ...cityPlaces([
+        { city: 'Laugar', state: 'Northeast', country: 'Iceland' },
+        { city: 'Laugar', state: 'Texas', country: 'United States' },
+      ]),
+    ];
+    expect(suggest('laugar', [], { people: [], places, tags: [] }).map((item) => item.target.title)).toEqual([
+      'Laugar, Iceland',
+      'Laugar, United States',
+    ]);
+    expect(
+      suggest('laugar', [country('United States')], { people: [], places, tags: [] }).map((item) => item.target.title),
+    ).toEqual(['Laugar']);
+  });
+
+  it('tells cities of one name apart by country, then by state', () => {
+    const labels = cityPlaces([
+      { city: 'Paris', state: 'Île-de-France', country: 'France' },
+      { city: 'Paris', state: 'Texas', country: 'United States of America' },
+      { city: 'Paris', state: 'Arkansas', country: 'United States of America' },
+      { city: 'Springfield', state: null, country: 'Australia' },
+      { city: 'Springfield', state: 'Illinois', country: 'United States of America' },
+      { city: 'Springfield', state: 'Missouri', country: 'United States of America' },
+      { city: 'Lyon', state: 'Auvergne-Rhône-Alpes', country: 'France' },
+    ]).map((place) => place.name);
+    expect(labels).toEqual([
+      'Paris, France',
+      'Paris, Texas',
+      'Paris, Arkansas',
+      'Springfield, Australia',
+      'Springfield, Illinois',
+      'Springfield, Missouri',
+      'Lyon',
+    ]);
+  });
+
+  it('keeps two cities of one name as two suggestions that filter to their own place', () => {
+    const paris = cityPlaces([
+      { city: 'Paris', state: 'Île-de-France', country: 'France' },
+      { city: 'Paris', state: 'Texas', country: 'United States of America' },
+    ]);
+    const found = suggest('paris', [], { people: [], places: paris, tags: [] });
+    expect(found.map((item) => item.target.title)).toEqual(['Paris, France', 'Paris, United States of America']);
+    expect(new Set(found.map((item) => item.target.value)).size).toBe(2);
+    expect(
+      suggest('paris texas', [], { people: [], places: paris, tags: [] }).map((item) => item.target.title)[0],
+    ).toBe('Paris, United States of America');
+    const { filters } = buildRequest({
+      terms: [found[1].target],
+      text: '',
+      kind: 'all',
+      bookmarks: false,
+    });
+    expect(filters).toMatchObject({ city: 'Paris', state: 'Texas', country: 'United States of America' });
+    // a place with no state asks for none, so it doesn't also find the cities of the same name that have one
+    const [noState] = cityPlaces([{ city: 'Oslo', state: null, country: 'Norway' }]);
+    expect(
+      buildRequest({ terms: [placeTarget(noState)], text: '', kind: 'all', bookmarks: false }).filters,
+    ).toMatchObject({ city: 'Oslo', state: null, country: 'Norway' });
   });
 
   it('suggests nothing for nothing typed', () => {

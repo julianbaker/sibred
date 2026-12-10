@@ -9,6 +9,25 @@ where
   and "status" = $3
   and "id" = any($4::uuid[])
 
+-- FamilyRepository.getLibraryPlaces
+select distinct
+  "asset_exif"."city" as "city",
+  "asset_exif"."state" as "state",
+  "asset_exif"."country" as "country"
+from
+  "asset_exif"
+  inner join "asset" on "asset"."id" = "asset_exif"."assetId"
+where
+  "asset"."ownerId" = any($1::uuid[])
+  and "asset"."visibility" = $2
+  and "asset"."deletedAt" is null
+  and "asset_exif"."city" is not null
+  and "asset_exif"."city" != $3
+order by
+  "city",
+  "country",
+  "state"
+
 -- FamilyRepository.getMembership
 select
   "family_member"."familyId",

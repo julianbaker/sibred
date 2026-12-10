@@ -8,6 +8,7 @@ import {
   FamilyCreateDto,
   FamilyHistoryQueryDto,
   FamilyHistoryResponseDto,
+  FamilyLibraryPlaceDto,
   FamilyMemberCreateDto,
   FamilyMemberUpdateDto,
   FamilyResponseDto,
@@ -17,11 +18,25 @@ import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyReport } from 'src/family/family.repository.js';
 import { BaseService } from 'src/services/base.service.js';
+import { getMyPartnerIds } from 'src/utils/asset.util.js';
 
 type Actor = { userId: string | null };
 
 @Injectable()
 export class FamilyService extends BaseService {
+  /**
+  The Library's City filter: every place with a photo or video the Library's search finds (the same owners as that
+  search: you and everyone whose timeline you see, which is the whole family).
+  */
+  async getLibraryPlaces(auth: AuthDto): Promise<FamilyLibraryPlaceDto[]> {
+    const partnerIds = await getMyPartnerIds({
+      userId: auth.user.id,
+      repository: this.partnerRepository,
+      timelineEnabled: true,
+    });
+    return this.familyRepository.getLibraryPlaces([auth.user.id, ...partnerIds]);
+  }
+
   async getMyFamily(auth: AuthDto): Promise<FamilyResponseDto> {
     const membership = await this.requireMembership(auth);
     return this.mapFamily(membership);

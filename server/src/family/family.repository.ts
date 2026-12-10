@@ -100,6 +100,29 @@ export class FamilyRepository {
     return Number(numUpdatedRows);
   }
 
+  /**
+  Every (city, state, country) of the photos and videos on the Library's timeline (not archived, locked or trashed)
+  of these owners. Cities of one name in different places stay apart.
+  */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  getLibraryPlaces(userIds: string[]) {
+    return this.db
+      .selectFrom('asset_exif')
+      .innerJoin('asset', 'asset.id', 'asset_exif.assetId')
+      .select(['asset_exif.city as city', 'asset_exif.state as state', 'asset_exif.country as country'])
+      .distinct()
+      .where('asset.ownerId', '=', anyUuid(userIds))
+      .where('asset.visibility', '=', AssetVisibility.Timeline)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset_exif.city', 'is not', null)
+      .where('asset_exif.city', '!=', '')
+      .orderBy('city')
+      .orderBy('country')
+      .orderBy('state')
+      .$narrowType<{ city: string }>()
+      .execute();
+  }
+
   @GenerateSql({ params: [DummyValue.UUID] })
   getMembership(userId: string): Promise<FamilyMembership | undefined> {
     return this.db

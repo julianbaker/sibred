@@ -13,8 +13,13 @@ import {
 } from '@immich/sdk';
 
 export type SearchKind = 'person' | 'city' | 'country' | 'year' | 'month' | 'tag' | 'smart';
-/** What a search resolves to: a person, a place, a date, a tag, or words. `value` is what the server is asked with. */
-export type SearchTarget = { kind: SearchKind; value: string; title: string };
+/** A city is told apart by its state and country: "Paris, France" is not "Paris, Texas". */
+export type CityPlace = { city: string; state: string | null; country: string | null };
+/**
+What a search resolves to: a person, a place, a date, a tag, or words. `value` is what the server is asked with, except
+for a city, whose `place` is (its `value` only tells one city from another).
+*/
+export type SearchTarget = { kind: SearchKind; value: string; title: string; place?: CityPlace };
 
 export const targetId = (target: SearchTarget) => `${target.kind}:${target.value}`;
 export const sameTarget = (a: SearchTarget, b: SearchTarget) => a.kind === b.kind && a.value === b.value;
@@ -148,10 +153,47 @@ export const matchScore = (name: string, query: string) => {
 
 // ---- suggestions
 
-export type Place = { name: string; kind: 'city' | 'country'; assetId?: string; country?: string };
+/** A country, or a city with the label that tells it from cities of the same name (see `cityPlaces`). */
+export type Place = { name: string; kind: 'city' | 'country'; place?: CityPlace };
 export type NamedPerson = { id: string; name: string; faceCount: number; isPet: boolean };
 export type TagInfo = { id: string; value: string };
-export type Suggestion = { target: SearchTarget; person?: NamedPerson; assetId?: string };
+export type Suggestion = { target: SearchTarget; person?: NamedPerson };
+
+const cityKey = ({ city, state, country }: CityPlace) => JSON.stringify([city, state, country]);
+
+/**
+The cities of the Library as places. A name that only one place has is the city alone; a name shared by places in
+different countries adds the country ("Paris, France"); places that share the country too add the state ("Paris,
+Texas" is told from "Paris, Arkansas"), or the country when one of them has no state.
+*/
+export const cityPlaces = (cities: CityPlace[]): Place[] => {
+  const byName = new Map<string, CityPlace[]>();
+  for (const city of cities) {
+    byName.set(city.city, [...(byName.get(city.city) ?? []), city]);
+  }
+  return cities.map((place) => {
+    const sameName = byName.get(place.city)!;
+    const sameCountry = sameName.filter((other) => other.country === place.country);
+    const detail =
+      sameName.length === 1 ? null : sameCountry.length === 1 ? place.country : (place.state ?? place.country);
+    return { name: detail ? `${place.city}, ${detail}` : place.city, kind: 'city' as const, place };
+  });
+};
+
+/** What picking a place adds to the bar. */
+export const placeTarget = (place: Place): SearchTarget =>
+  place.kind === 'city' && place.place
+    ? { kind: 'city', value: cityKey(place.place), title: place.name, place: place.place }
+    : { kind: place.kind, value: place.name, title: place.name };
+
+/** A city matches on its whole place too, so "paris texas" finds "Paris, Texas" however the list labels it. */
+export const placeScore = (place: Place, text: string) =>
+  Math.max(
+    matchScore(place.name, text),
+    place.place
+      ? matchScore([place.place.city, place.place.state, place.place.country].filter(Boolean).join(' '), text)
+      : 0,
+  );
 
 /** Suggestions for what's typed that match forgivingly, leaving out what's already a tag. */
 export const suggest = (
@@ -173,16 +215,23 @@ export const suggest = (
     .map(({ person }) => ({ target: { kind: 'person' as const, value: person.id, title: person.name }, person }));
   // a city only within the country applied, if there is one: places go country, then city within it
   const country = terms.find((term) => term.kind === 'country')?.value;
-  const places = sources.places
-    .filter((place) => !(country && place.kind === 'city') || place.country === country)
-    .map((place) => ({ place, score: matchScore(place.name, text) }))
-    .filter(({ place, score }) => score > 0 && !taken.has(`${place.kind}:${place.name}`))
+  const inCountry = sources.places.filter(
+    (place) => !(country && place.kind === 'city') || place.place?.country === country,
+  );
+  // within a country, cities are labeled against that country's cities only
+  const places = (
+    country
+      ? [
+          ...inCountry.filter((place) => place.kind === 'country'),
+          ...cityPlaces(inCountry.flatMap((place) => (place.kind === 'city' && place.place ? [place.place] : []))),
+        ]
+      : inCountry
+  )
+    .map((place) => ({ place, score: placeScore(place, text) }))
+    .filter(({ place, score }) => score > 0 && !taken.has(targetId(placeTarget(place))))
     .sort((a, b) => b.score - a.score)
     .slice(0, 6)
-    .map(({ place }) => ({
-      target: { kind: place.kind, value: place.name, title: place.name },
-      assetId: place.assetId,
-    }));
+    .map(({ place }) => ({ target: placeTarget(place) }));
   // a tag matches on any part of its path ("Holidays/Cornwall" for "corn")
   const tags = sources.tags
     .map((tag) => ({ tag, score: matchScore(tag.value.replaceAll('/', ' '), text) }))
@@ -280,7 +329,12 @@ export const buildRequest = ({ terms, text, kind, bookmarks }: LibraryQuery): Se
   }
   for (const term of terms) {
     if (term.kind === 'city') {
-      filters.city = term.value;
+      // the whole place, so Paris, France doesn't also find Paris, Texas
+      filters.city = term.place?.city ?? term.value;
+      if (term.place) {
+        filters.state = term.place.state;
+        filters.country = term.place.country;
+      }
     } else if (term.kind === 'country') {
       filters.country = term.value;
     }

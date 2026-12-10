@@ -35,6 +35,14 @@ from
   and "asset_exif"."longitude" is not null
 where
   "asset"."deletedAt" is null
+  and not exists (
+    select
+    from
+      "stack"
+    where
+      "stack"."id" = "asset"."stackId"
+      and "stack"."primaryAssetId" != "asset"."id"
+  )
   and "asset"."visibility" = $1
   and (
     "ownerId" in ($2)

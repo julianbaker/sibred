@@ -2067,6 +2067,14 @@ export type FamilyInvitePreviewDto = {
     /** Whether the link can still be used */
     valid: boolean;
 };
+export type FamilyLibraryPlaceDto = {
+    /** City name */
+    city: string;
+    /** Country; null when the photos have none */
+    country: string | null;
+    /** State or province; null when the photos have none */
+    state: string | null;
+};
 export type FamilyMemberCreateDto = {
     role?: FamilyRole;
     /** Existing user to add to the family */
@@ -6478,6 +6486,17 @@ export function revokeFamilyInvite({ id }: {
     return oazapfts.ok(oazapfts.fetchText(`/family/invites/${encodeURIComponent(id)}`, {
         ...opts,
         method: "DELETE"
+    }));
+}
+/**
+ * Get the places of the Library
+ */
+export function getFamilyLibraryPlaces(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyLibraryPlaceDto[];
+    }>("/family/library/places", {
+        ...opts
     }));
 }
 /**

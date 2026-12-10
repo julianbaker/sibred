@@ -4,7 +4,14 @@
   // off). Each choice is a tag in the bar, as if it had been typed.
   import FamilyFace from '#lib/family/FamilyFace.svelte';
   import { library } from '#lib/family/library/library-state.svelte.ts';
-  import { matchScore, type SearchTarget } from '#lib/family/library/search.ts';
+  import {
+    cityPlaces,
+    matchScore,
+    placeScore,
+    placeTarget,
+    type Place,
+    type SearchTarget,
+  } from '#lib/family/library/search.ts';
   import { Button, Input, Modal, ModalBody, ModalFooter, Text } from '@immich/ui';
   import { mdiCheck } from '@mdi/js';
 
@@ -17,10 +24,10 @@
   const country = library.terms.find((term) => term.kind === 'country');
   let chosenPeople = $state(library.terms.filter((term) => term.kind === 'person').map((term) => term.value));
 
-  const matches = <T extends { name: string }>(items: T[]) =>
+  const matches = <T extends { name: string }>(items: T[], score = (item: T) => matchScore(item.name, search)) =>
     search.trim()
       ? items
-          .map((item) => ({ item, score: matchScore(item.name, search) }))
+          .map((item) => ({ item, score: score(item) }))
           .filter(({ score }) => score > 0)
           .sort((a, b) => b.score - a.score)
           .map(({ item }) => item)
@@ -33,26 +40,26 @@
   // a city is picked within the country chosen
   const cities = $derived(
     matches(
-      [
-        ...new Map(
-          library.places
-            .filter((place) => place.kind === 'city' && (!country || place.country === country.value))
-            .map((place) => [place.name, place]),
-        ).values(),
-      ].sort((a, b) => a.name.localeCompare(b.name)),
+      // labeled within the list shown: inside one country, Laugar needs no ", United States"
+      cityPlaces(
+        library.places
+          .filter((place) => place.kind === 'city' && (!country || place.place?.country === country.value))
+          .map((place) => place.place!),
+      ).sort((a, b) => a.name.localeCompare(b.name)),
+      (place) => placeScore(place, search),
     ),
   );
 
-  const chosenPlace = (name: string) => library.terms.some((term) => term.kind === kind && term.value === name);
+  const chosenPlace = (place: Place) => {
+    const { kind: placeKind, value } = placeTarget(place);
+    return library.terms.some((term) => term.kind === placeKind && term.value === value);
+  };
 
   const togglePerson = (id: string) =>
     (chosenPeople = chosenPeople.includes(id) ? chosenPeople.filter((other) => other !== id) : [...chosenPeople, id]);
 
-  const choosePlace = (name: string) => {
-    library.setPlace(
-      kind as 'country' | 'city',
-      chosenPlace(name) ? null : { kind: kind as 'country' | 'city', value: name, title: name },
-    );
+  const choosePlace = (place: Place) => {
+    library.setPlace(place.kind, chosenPlace(place) ? null : placeTarget(place));
     onClose();
   };
 
@@ -101,14 +108,14 @@
             <li><Text color="muted">No one found.</Text></li>
           {/each}
         {:else}
-          {#each kind === 'country' ? countries : cities as place (place.name)}
-            {const on = $derived(chosenPlace(place.name))}
+          {#each kind === 'country' ? countries : cities as place (placeTarget(place).value)}
+            {const on = $derived(chosenPlace(place))}
             <li>
               <button
                 type="button"
                 class="flex w-full items-center gap-3 rounded-lg p-2 text-start hover:bg-gray-100 dark:hover:bg-gray-700"
                 aria-pressed={on}
-                onclick={() => choosePlace(place.name)}
+                onclick={() => choosePlace(place)}
               >
                 <span class="grow truncate">{place.name}</span>
                 {#if on}

@@ -78,6 +78,14 @@ const FamilyHistoryResponseSchema = z
   })
   .meta({ id: 'FamilyHistoryResponseDto' });
 
+const FamilyLibraryPlaceSchema = z
+  .object({
+    city: z.string().describe('City name'),
+    state: z.string().nullable().describe('State or province; null when the photos have none'),
+    country: z.string().nullable().describe('Country; null when the photos have none'),
+  })
+  .meta({ id: 'FamilyLibraryPlaceDto' });
+
 export class FamilyCreateDto extends createZodDto(FamilyCreateSchema) {}
 export class FamilyUpdateDto extends createZodDto(FamilyUpdateSchema) {}
 export class FamilyBrandingResponseDto extends createZodDto(FamilyBrandingResponseSchema) {}
@@ -87,3 +95,4 @@ export class FamilyMemberResponseDto extends createZodDto(FamilyMemberResponseSc
 export class FamilyResponseDto extends createZodDto(FamilyResponseSchema) {}
 export class FamilyHistoryQueryDto extends createZodDto(FamilyHistoryQuerySchema) {}
 export class FamilyHistoryResponseDto extends createZodDto(FamilyHistoryResponseSchema) {}
+export class FamilyLibraryPlaceDto extends createZodDto(FamilyLibraryPlaceSchema) {}

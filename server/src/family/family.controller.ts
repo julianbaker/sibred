@@ -2,12 +2,13 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, 
 import { ApiTags } from '@nestjs/swagger';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import type { AuthDto } from 'src/dtos/auth.dto.js';
-import { ApiTag } from 'src/enum.js';
+import { ApiTag, Permission } from 'src/enum.js';
 import {
   FamilyBrandingResponseDto,
   FamilyCreateDto,
   FamilyHistoryQueryDto,
   FamilyHistoryResponseDto,
+  FamilyLibraryPlaceDto,
   FamilyMemberCreateDto,
   FamilyMemberUpdateDto,
   FamilyResponseDto,
@@ -115,5 +116,17 @@ export class FamilyController {
   })
   getFamilyHistory(@Auth() auth: AuthDto, @Query() dto: FamilyHistoryQueryDto): Promise<FamilyHistoryResponseDto[]> {
     return this.service.getHistory(auth, dto);
+  }
+
+  @Get('library/places')
+  @Authenticated({ permission: Permission.AssetRead })
+  @Endpoint({
+    summary: 'Get the places of the Library',
+    description:
+      'Every city with a photo or video the Library shows (the whole family’s timeline, not archived, trashed or locked), one entry per city, state and country, so two cities of one name stay apart. Unlike `/search/cities` it counts videos and returns no asset.',
+    history: added(),
+  })
+  getFamilyLibraryPlaces(@Auth() auth: AuthDto): Promise<FamilyLibraryPlaceDto[]> {
+    return this.service.getLibraryPlaces(auth);
   }
 }

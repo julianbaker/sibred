@@ -93,6 +93,17 @@ export class MapRepository {
     { isArchived, isFavorite, fileCreatedAfter, fileCreatedBefore }: MapMarkerSearchOptions = {},
   ) {
     return this.mapMarkersQuery()
+      // photos hidden behind a stack's cover get no pin, like the timeline: pins, counts and lists agree
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('stack')
+              .whereRef('stack.id', '=', 'asset.stackId')
+              .whereRef('stack.primaryAssetId', '!=', 'asset.id'),
+          ),
+        ),
+      )
       .$if(isArchived === true, (qb) =>
         qb.where((eb) =>
           eb.or([

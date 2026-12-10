@@ -4,6 +4,7 @@
 import {
   addTerm,
   buildRequest,
+  cityPlaces,
   isNarrowed,
   isSearching,
   orderAssets,
@@ -24,7 +25,7 @@ import {
   FamilyPersonKind,
   SearchSuggestionType,
   getAllTags,
-  getAssetsByCity,
+  getFamilyLibraryPlaces,
   getFamilyPeople,
   getSearchSuggestions,
   type AssetResponseDto,
@@ -295,7 +296,7 @@ class LibraryState {
     const generation = this.#sourcesGeneration;
     const [people, cities, countries, tags] = await Promise.allSettled([
       getFamilyPeople(),
-      getAssetsByCity(),
+      getFamilyLibraryPlaces(),
       getSearchSuggestions({ $type: SearchSuggestionType.Country }),
       getAllTags(),
     ]);
@@ -317,14 +318,7 @@ class LibraryState {
         isPet: person.kind === FamilyPersonKind.Pet,
       }));
     this.places = [
-      ...value(cities)
-        .filter((asset) => asset.exifInfo?.city)
-        .map((asset) => ({
-          name: asset.exifInfo!.city!,
-          kind: 'city' as const,
-          assetId: asset.id,
-          country: asset.exifInfo?.country ?? undefined,
-        })),
+      ...cityPlaces(value(cities)),
       ...value(countries)
         .filter(Boolean)
         .map((name) => ({ name, kind: 'country' as const })),
