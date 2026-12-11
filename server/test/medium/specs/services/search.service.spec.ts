@@ -5,7 +5,6 @@ import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -22,14 +21,7 @@ const unitVector = (index: number) => JSON.stringify(Array.from({ length: 512 },
 const setup = (db?: Kysely<DB>) => {
   return newMediumService(SearchService, {
     database: db || defaultDatabase,
-    real: [
-      AccessRepository,
-      AssetRepository,
-      DatabaseRepository,
-      SearchRepository,
-      PartnerRepository,
-      PersonRepository,
-    ],
+    real: [AccessRepository, AssetRepository, DatabaseRepository, SearchRepository, PersonRepository],
     mock: [LoggingRepository],
   });
 };

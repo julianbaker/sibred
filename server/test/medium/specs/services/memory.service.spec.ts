@@ -7,7 +7,6 @@ import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MemoryRepository } from 'src/repositories/memory.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
@@ -31,7 +30,6 @@ const setup = (db?: Kysely<DB>) => {
       UserRepository,
       SystemMetadataRepository,
       UserRepository,
-      PartnerRepository,
       PersonRepository,
     ],
     mock: [LoggingRepository],

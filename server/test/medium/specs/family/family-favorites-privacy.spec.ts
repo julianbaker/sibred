@@ -9,7 +9,6 @@ import { ClusterGroupRepository } from 'src/repositories/cluster-group.repositor
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MapRepository } from 'src/repositories/map.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -43,7 +42,6 @@ const real = [
   AlbumRepository,
   ClusterGroupRepository,
   FamilyRepository,
-  PartnerRepository,
   PersonRepository,
   UserRepository,
 ];
@@ -93,8 +91,10 @@ describe('personal favorites in a family', () => {
       const photoB = await newPhoto(sync, admin.id, false);
       await familyRepository.setFavorites(member.id, [photoB.id], true);
 
-      const ids = async (auth: typeof memberAuth, isFavorite: boolean) =>
-        (await map.getMapMarkers(auth, { isFavorite })).map(({ id }) => id).sort();
+      const ids = async (auth: typeof memberAuth, isFavorite: boolean) => {
+        const markers = await map.getMapMarkers(auth, { isFavorite });
+        return markers.map(({ id }) => id).sort();
+      };
 
       expect(await ids(memberAuth, true)).toEqual([photoB.id]);
       expect(await ids(memberAuth, false)).toEqual([photoA.id]);
@@ -105,21 +105,6 @@ describe('personal favorites in a family', () => {
   });
 
   describe('sync', () => {
-    // P172 step 1 removed the partner rows the partner-asset stream is built on; the family sync stream is a later step
-    it.skip('sends a partner’s photo with the requester’s favorite, not the owner’s flag', async () => {
-      const setupResult = setup();
-      const { sync, familyRepository } = setupResult;
-      const { admin, member, memberAuth } = await newFamily(setupResult);
-      const flagged = await newPhoto(sync, admin.id, true);
-      const mine = await newPhoto(sync, admin.id, false);
-      await familyRepository.setFavorites(member.id, [mine.id], true);
-
-      const response = await sync.syncStream(memberAuth, [SyncRequestType.PartnerAssetsV2]);
-
-      expect(syncedFavorite(response, SyncEntityType.PartnerAssetV2, flagged.id)).toBe(false);
-      expect(syncedFavorite(response, SyncEntityType.PartnerAssetV2, mine.id)).toBe(true);
-    });
-
     it('sends a person’s own photo with their own favorite, not a stale flag on the photo', async () => {
       const setupResult = setup();
       const { sync, familyRepository } = setupResult;
@@ -151,33 +136,6 @@ describe('personal favorites in a family', () => {
 
       expect(syncedFavorite(response, SyncEntityType.AlbumAssetCreateV2, flagged.id)).toBe(false);
       expect(syncedFavorite(response, SyncEntityType.AlbumAssetCreateV2, mine.id)).toBe(true);
-    });
-
-    // P172 step 1 removed the partner rows the partner-asset stream is built on; the family sync stream is a later step
-    it.skip('sends the photo again when the requester favorites or unfavorites it', async () => {
-      const setupResult = setup();
-      const { sync, familyRepository } = setupResult;
-      const { admin, member, memberAuth } = await newFamily(setupResult);
-      const photo = await newPhoto(sync, admin.id, false);
-      const types = [SyncRequestType.PartnerAssetsV2];
-
-      const first = await sync.syncStream(memberAuth, types);
-      expect(syncedFavorite(first, SyncEntityType.PartnerAssetV2, photo.id)).toBe(false);
-      await sync.syncAckAll(memberAuth, first);
-      await sync.assertSyncIsComplete(memberAuth, types);
-
-      await familyRepository.setFavorites(member.id, [photo.id], true);
-      const afterFavorite = await sync.syncStream(memberAuth, types);
-      expect(syncedFavorite(afterFavorite, SyncEntityType.PartnerAssetV2, photo.id)).toBe(true);
-      await sync.syncAckAll(memberAuth, afterFavorite);
-
-      // marking it again changes nothing, so nothing is sent
-      await familyRepository.setFavorites(member.id, [photo.id], true);
-      await sync.assertSyncIsComplete(memberAuth, types);
-
-      await familyRepository.setFavorites(member.id, [photo.id], false);
-      const afterUnfavorite = await sync.syncStream(memberAuth, types);
-      expect(syncedFavorite(afterUnfavorite, SyncEntityType.PartnerAssetV2, photo.id)).toBe(false);
     });
   });
 });

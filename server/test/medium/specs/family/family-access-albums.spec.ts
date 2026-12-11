@@ -1,0 +1,474 @@
+/* eslint-disable unicorn/consistent-function-scoping, unicorn/no-await-expression-member */
+import { Kysely } from 'kysely';
+import { mapAsset } from 'src/dtos/asset-response.dto.js';
+import { AlbumUserRole, AssetVisibility, Permission, SyncEntityType, SyncRequestType } from 'src/enum.js';
+import { FamilyAlbumService } from 'src/family/family-album.service.js';
+import { familyApplyFavorites } from 'src/family/family-favorites.js';
+import { FamilyRole } from 'src/family/family.enum.js';
+import { FamilyRepository } from 'src/family/family.repository.js';
+import { FamilyService } from 'src/family/family.service.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { ActivityRepository } from 'src/repositories/activity.repository.js';
+import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { DatabaseRepository } from 'src/repositories/database.repository.js';
+import { DownloadRepository } from 'src/repositories/download.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { MapRepository } from 'src/repositories/map.repository.js';
+import { PersonRepository } from 'src/repositories/person.repository.js';
+import { SearchRepository } from 'src/repositories/search.repository.js';
+import { StackRepository } from 'src/repositories/stack.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
+import { DB } from 'src/schema/index.js';
+import { AlbumService } from 'src/services/album.service.js';
+import { DownloadService } from 'src/services/download.service.js';
+import { SearchService } from 'src/services/search.service.js';
+import { StackService } from 'src/services/stack.service.js';
+import { TimelineService } from 'src/services/timeline.service.js';
+import { checkAccess } from 'src/utils/access.js';
+import { SyncTestContext, newMediumService } from 'test/medium.factory.js';
+import { factory } from 'test/small.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+/**
+Album grants never widen the family rule (a Hidden Live Photo video whose still is gone, a trashed photo of
+someone else), album-filtered searches keep trash and Hidden private, Viewers change no album, and the people
+filter cannot widen a personal list.
+*/
+
+let defaultDatabase: Kysely<DB>;
+
+const real = [
+  AccessRepository,
+  ActivityRepository,
+  AlbumRepository,
+  AlbumUserRepository,
+  AssetRepository,
+  ClusterGroupRepository,
+  DatabaseRepository,
+  DownloadRepository,
+  FamilyRepository,
+  MapRepository,
+  PersonRepository,
+  SearchRepository,
+  StackRepository,
+  UserRepository,
+];
+const mock = [LoggingRepository, EventRepository];
+
+const make = <T extends new (...args: any[]) => any>(service: T) =>
+  newMediumService(service, { database: defaultDatabase, real, mock });
+
+const setup = () => {
+  const family = make(FamilyService);
+  const albumService = make(AlbumService);
+  const emit = albumService.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  const { ctx } = family;
+  return {
+    ctx,
+    emit,
+    family: family.sut as FamilyService,
+    albums: albumService.sut as AlbumService,
+    familyAlbums: make(FamilyAlbumService).sut as FamilyAlbumService,
+    downloads: make(DownloadService).sut as DownloadService,
+    timeline: make(TimelineService).sut as TimelineService,
+    search: make(SearchService).sut as SearchService,
+    stacks: make(StackService).sut as StackService,
+    access: ctx.get(AccessRepository),
+  };
+};
+
+type Setup = ReturnType<typeof setup>;
+
+const newFamily = async (s: Setup) => {
+  const { ctx, family } = s;
+  const { user: admin } = await ctx.newUser({ isAdmin: true });
+  const { user: ann } = await ctx.newUser({ name: 'Ann' });
+  const { user: bob } = await ctx.newUser({ name: 'Bob' });
+  const { user: viewer } = await ctx.newUser({ name: 'Vi' });
+  const { user: carol } = await ctx.newUser({ name: 'Carol' });
+  const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+  await family.create(adminAuth, {});
+  for (const [user, role] of [
+    [ann, FamilyRole.Member],
+    [bob, FamilyRole.Member],
+    [viewer, FamilyRole.Viewer],
+    [carol, FamilyRole.Member],
+  ] as const) {
+    await family.addMember(adminAuth, { userId: user.id, role });
+  }
+  return {
+    admin,
+    ann,
+    bob,
+    viewer,
+    carol,
+    adminAuth,
+    annAuth: factory.auth({ user: ann }),
+    bobAuth: factory.auth({ user: bob }),
+    viewerAuth: factory.auth({ user: viewer }),
+  };
+};
+
+type Auth = ReturnType<typeof factory.auth>;
+
+const canDo = async (s: Setup, auth: Auth, permission: Permission, id: string) => {
+  const allowed = await checkAccess(s.access, { auth, permission, ids: [id] });
+  return allowed.has(id);
+};
+
+const sum = (buckets: { count: number }[]) => buckets.reduce((total, { count }) => total + count, 0);
+
+beforeAll(async () => {
+  defaultDatabase = await getKyselyDB();
+});
+
+beforeEach(async () => {
+  process.env.IMMICH_FAMILY_ENABLED = 'true';
+  await defaultDatabase.deleteFrom('family').execute();
+});
+
+afterAll(() => {
+  delete process.env.IMMICH_FAMILY_ENABLED;
+});
+
+describe('album grants and the family rule', () => {
+  // ann uploads a video; bob adds it to his album; ann later links it to a still and trashes the still
+  const videoUnderATrashedStill = async (s: Setup) => {
+    const f = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await s.ctx.newExif({ assetId: video.id, latitude: 52.5, longitude: 13.4, fileSizeInByte: 10 });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    await s.ctx.newAlbumAsset({ albumId: album.id, assetId: video.id });
+    expect(await canDo(s, f.bobAuth, Permission.AssetDownload, video.id)).toBe(true);
+
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Hidden })
+      .where('id', '=', video.id)
+      .execute();
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.ann.id, livePhotoVideoId: video.id });
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', still.id).execute();
+    return { f, video, album };
+  };
+
+  it('stops an album from granting a Hidden video once its still is trashed', async () => {
+    const s = setup();
+    const { f, video } = await videoUnderATrashedStill(s);
+
+    for (const permission of [Permission.AssetRead, Permission.AssetView, Permission.AssetDownload]) {
+      expect(await canDo(s, f.bobAuth, permission, video.id)).toBe(false);
+    }
+    await expect(s.downloads.getDownloadInfo(f.bobAuth, { assetIds: [video.id] })).rejects.toThrow('no asset.download');
+  });
+
+  it('keeps the album’s Hidden video readable while its still is live', async () => {
+    const s = setup();
+    const { f, video } = await videoUnderATrashedStill(s);
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ deletedAt: null })
+      .where('livePhotoVideoId', '=', video.id)
+      .execute();
+
+    expect(await canDo(s, f.bobAuth, Permission.AssetDownload, video.id)).toBe(true);
+  });
+
+  it('leaves such a video out of the album’s map pins and download manifest', async () => {
+    const s = setup();
+    const { f, video, album } = await videoUnderATrashedStill(s);
+    const { asset: visible } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await s.ctx.newExif({ assetId: visible.id, latitude: 1, longitude: 2, fileSizeInByte: 10 });
+    await s.ctx.newAlbumAsset({ albumId: album.id, assetId: visible.id });
+
+    const pins = await s.albums.getMapMarkers(f.bobAuth, album.id);
+    expect(pins.map(({ id }) => id)).toEqual([visible.id]);
+    const info = await s.downloads.getDownloadInfo(f.bobAuth, { albumId: album.id });
+    expect(info.archives.flatMap(({ assetIds }) => assetIds)).toEqual([visible.id]);
+    expect(video.id).not.toBe(visible.id);
+  });
+
+  it('never grants a Locked photo through an album', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    await s.ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Locked })
+      .where('id', '=', asset.id)
+      .execute();
+
+    expect(await canDo(s, f.bobAuth, Permission.AssetRead, asset.id)).toBe(false);
+  });
+});
+
+describe('album-filtered search', () => {
+  const setupAlbum = async (s: Setup) => {
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    const { asset: live } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: theirTrash } = await s.ctx.newAsset({ ownerId: f.ann.id, deletedAt: new Date() });
+    const { asset: myTrash } = await s.ctx.newAsset({ ownerId: f.bob.id, deletedAt: new Date() });
+    const { asset: theirHidden } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Hidden });
+    for (const { id } of [live, theirTrash, myTrash, theirHidden]) {
+      await s.ctx.newAlbumAsset({ albumId: album.id, assetId: id });
+    }
+    return { f, album, live, theirTrash, myTrash, theirHidden };
+  };
+
+  it('keeps others’ trashed and Hidden photos out of a legacy search with an album', async () => {
+    const s = setup();
+    const { f, album, live, myTrash } = await setupAlbum(s);
+    const auth = factory.auth({ user: f.bob, session: { hasElevatedPermission: true } });
+
+    const response = await s.search.searchMetadata(auth, { size: 250, albumIds: [album.id], withDeleted: true });
+    expect(response.assets.items.map(({ id }) => id).toSorted()).toEqual([live.id, myTrash.id].toSorted());
+    const random = await s.search.searchRandom(auth, { size: 250, albumIds: [album.id], withDeleted: true });
+    // random covers only your own uploads once trash is asked for
+    expect(random.map(({ id }) => id)).toEqual([myTrash.id]);
+  });
+
+  it('keeps them out of a V3 search confined to an album, and out of a mixed `or`', async () => {
+    const s = setup();
+    const { f, album, live, myTrash } = await setupAlbum(s);
+    const auth = factory.auth({ user: f.bob, session: { hasElevatedPermission: true } });
+
+    const confined = await s.search.searchMetadata(auth, {
+      size: 250,
+      filter: { albumIds: { any: [album.id] } } as any,
+    });
+    expect(confined.assets.items.map(({ id }) => id)).toEqual(expect.arrayContaining([live.id]));
+    expect(confined.assets.items.map(({ id }) => id)).not.toContain(
+      (
+        await defaultDatabase
+          .selectFrom('asset')
+          .select('id')
+          .where('ownerId', '=', f.ann.id)
+          .where('deletedAt', 'is not', null)
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    const mixed = await s.search.searchMetadata(auth, {
+      size: 250,
+      filter: { or: [{ albumIds: { any: [album.id] } }, { visibility: { eq: AssetVisibility.Timeline } }] } as any,
+    });
+    const ids = mixed.assets.items.map(({ id }) => id);
+    const others = await defaultDatabase
+      .selectFrom('asset')
+      .select('id')
+      .where('ownerId', '=', f.ann.id)
+      .where((eb) => eb.or([eb('deletedAt', 'is not', null), eb('visibility', '=', AssetVisibility.Hidden)]))
+      .execute();
+    for (const { id } of others) {
+      expect(ids).not.toContain(id);
+    }
+    expect(ids).toEqual(expect.arrayContaining([live.id]));
+    expect(myTrash.id).toBeDefined();
+  });
+});
+
+describe('the people filter on personal lists', () => {
+  it('does not widen Trash through an album the caller owns', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const past = new Date('2020-06-15T12:00:00.000Z');
+    const { asset: trashed } = await s.ctx.newAsset({
+      ownerId: f.ann.id,
+      deletedAt: new Date(),
+      localDateTime: past,
+      fileCreatedAt: past,
+    });
+    const { asset: mine } = await s.ctx.newAsset({
+      ownerId: f.bob.id,
+      deletedAt: new Date(),
+      localDateTime: past,
+      fileCreatedAt: past,
+    });
+    for (const { id } of [trashed, mine]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+    }
+    const { person } = await s.ctx.newPerson({ ownerId: f.ann.id, name: 'Grandma' });
+    const { person: myPerson } = await s.ctx.newPerson({ ownerId: f.bob.id, name: 'Grandma' });
+    await s.ctx.newAssetFace({ assetId: trashed.id, personGroupId: person.personGroupId });
+    await s.ctx.newAssetFace({ assetId: mine.id, personGroupId: myPerson.personGroupId });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    await s.ctx.newAlbumAsset({ albumId: album.id, assetId: trashed.id });
+
+    for (const personId of [person.personGroupId, myPerson.personGroupId]) {
+      const buckets = await s.timeline.getTimeBuckets(f.bobAuth, { isTrashed: true, personId });
+      const ids: string[] = [];
+      for (const { timeBucket } of buckets) {
+        const day = JSON.parse(await s.timeline.getTimeBucket(f.bobAuth, { isTrashed: true, personId, timeBucket }));
+        ids.push(...day.id);
+      }
+      expect(sum(buckets)).toBe(ids.length);
+      expect(ids).not.toContain(trashed.id);
+    }
+  });
+});
+
+describe('Viewers change no album', () => {
+  it('stops a demoted owner of a published album from renaming, deleting or changing it', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    const { asset } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+    await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
+
+    await expect(s.albums.update(f.annAuth, album.id, { albumName: 'Mine' })).rejects.toThrow();
+    await expect(s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow('Viewers');
+    await expect(s.albums.removeAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow('Viewers');
+    await expect(s.albums.addUsers(f.annAuth, album.id, { albumUsers: [] } as any)).rejects.toThrow('Viewers');
+    await expect(s.albums.create(f.annAuth, { albumName: 'New' } as any)).rejects.toThrow('Viewers');
+    await expect(s.albums.delete(f.annAuth, album.id)).rejects.toThrow('Viewers');
+    // comments and likes stay open, and the album stays readable
+    expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(true);
+    expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(true);
+  });
+
+  it('stops a demoted editor from adding to an album they edited', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [f.bob.id] } as any);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    expect(await s.albums.addAssets(f.bobAuth, album.id, { ids: [asset.id] })).toEqual([
+      { id: asset.id, success: true },
+    ]);
+
+    await s.family.updateMember(f.adminAuth, f.bob.id, { role: FamilyRole.Viewer });
+    const { asset: another } = await s.ctx.newAsset({ ownerId: f.ann.id });
+
+    await expect(s.albums.addAssets(f.bobAuth, album.id, { ids: [another.id] })).rejects.toThrow();
+    await expect(s.albums.removeAssets(f.bobAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
+  });
+});
+
+describe('stacks and album notifications', () => {
+  it('finds another member’s stack by a primary photo you can read', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: primary } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: second } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    for (const { id } of [primary, second]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+    }
+    const { stack } = await s.ctx.newStack({ ownerId: f.ann.id }, [primary.id, second.id]);
+
+    const found = await s.stacks.search(f.bobAuth, { primaryAssetId: primary.id });
+    expect(found.map(({ id }) => id)).toEqual([stack.id]);
+    const { asset: lockedPrimary } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Locked });
+    await s.ctx.newExif({ assetId: lockedPrimary.id, make: 'Canon' });
+    await s.ctx.newStack({ ownerId: f.ann.id }, [
+      lockedPrimary.id,
+      (await s.ctx.newAsset({ ownerId: f.ann.id })).asset.id,
+    ]);
+    await expect(s.stacks.search(f.bobAuth, { primaryAssetId: lockedPrimary.id })).resolves.toEqual([]);
+  });
+
+  it('tells every current member about a published album’s update, not removed ones or the actor', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    const { asset } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+    await s.family.removeMember(f.adminAuth, f.carol.id);
+
+    await s.albums.addAssets(f.bobAuth, album.id, { ids: [asset.id] }).catch(() => void 0);
+    const { asset: own } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    s.emit.mockClear();
+    await s.albums.addAssets(f.annAuth, album.id, { ids: [own.id] });
+
+    const [, payload] = s.emit.mock.calls.find(([name]) => name === 'AlbumUpdate')!;
+    expect(new Set((payload as any).recipientIds)).toEqual(new Set([f.admin.id, f.bob.id, f.viewer.id]));
+  });
+
+  it('tells only the owner and editors about a private album’s update', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    await s.ctx.newAlbumUser({ albumId: album.id, userId: f.bob.id, role: AlbumUserRole.Editor });
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    s.emit.mockClear();
+
+    await s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] });
+
+    const [, payload] = s.emit.mock.calls.find(([name]) => name === 'AlbumUpdate')!;
+    expect((payload as any).recipientIds).toEqual([f.bob.id]);
+  });
+});
+
+describe('favorites on another member’s photos', () => {
+  it('shows the caller’s own bookmark, not the uploader’s flag, on a stack and a single photo', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: primary } = await s.ctx.newAsset({ ownerId: f.ann.id, isFavorite: true });
+    const { asset: second } = await s.ctx.newAsset({ ownerId: f.ann.id, isFavorite: false });
+    for (const { id } of [primary, second]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+    }
+    const { stack } = await s.ctx.newStack({ ownerId: f.ann.id }, [primary.id, second.id]);
+    const familyRepository = s.ctx.get(FamilyRepository);
+    await familyRepository.setFavorites(f.bob.id, [second.id], true);
+
+    // the response interceptor applies the caller's favorites to every photo in a body, stacks and photos alike
+    const body = await s.stacks.get(f.bobAuth, stack.id);
+    await familyApplyFavorites({ family: familyRepository }, f.bobAuth, body);
+    expect(Object.fromEntries(body.assets.map(({ id, isFavorite }) => [id, isFavorite]))).toEqual({
+      [primary.id]: false,
+      [second.id]: true,
+    });
+    const single = mapAsset((await s.ctx.get(AssetRepository).getById(primary.id, { exifInfo: true })) as any, {
+      auth: f.bobAuth,
+    });
+    await familyApplyFavorites({ family: familyRepository }, f.bobAuth, single);
+    expect(single.isFavorite).toBe(false);
+  });
+});
+
+describe('album sync', () => {
+  it('sends only what the family rule lets the member read', async () => {
+    const sync = new SyncTestContext(defaultDatabase);
+    const family = newMediumService(FamilyService, { database: defaultDatabase, real, mock });
+    const { user: admin } = await sync.newUser({ isAdmin: true });
+    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+    await family.sut.create(adminAuth, {});
+    const { user: ann } = await sync.newUser();
+    const { auth: bobAuth, user: bob } = await sync.newSyncAuthUser();
+    await family.sut.addMember(adminAuth, { userId: ann.id, role: FamilyRole.Member });
+    await family.sut.addMember(adminAuth, { userId: bob.id, role: FamilyRole.Member });
+
+    const { album } = await sync.newAlbum({ ownerId: ann.id });
+    await sync.newAlbumUser({ albumId: album.id, userId: bob.id, role: AlbumUserRole.Editor });
+    const { asset: live } = await sync.newAsset({ ownerId: ann.id });
+    const { asset: trashed } = await sync.newAsset({ ownerId: admin.id, deletedAt: new Date() });
+    const { asset: locked } = await sync.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Locked });
+    const { asset: orphanVideo } = await sync.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Hidden });
+    for (const { id } of [live, trashed, locked, orphanVideo]) {
+      await sync.newAlbumAsset({ albumId: album.id, assetId: id });
+      await sync.newExif({ assetId: id, make: 'Canon' });
+    }
+
+    const response = await sync.syncStream(bobAuth, [
+      SyncRequestType.AlbumsV2,
+      SyncRequestType.AlbumAssetsV2,
+      SyncRequestType.AlbumToAssetsV1,
+      SyncRequestType.AlbumAssetExifsV1,
+    ]);
+    const idsOf = (type: SyncEntityType, key: 'id' | 'assetId') =>
+      response
+        .filter((item: any) => item.type === type)
+        .map((item: any) => item.data[key])
+        .toSorted((a: string, b: string) => a.localeCompare(b));
+
+    expect(idsOf(SyncEntityType.AlbumAssetCreateV2, 'id')).toEqual([live.id]);
+    expect(idsOf(SyncEntityType.AlbumToAssetV1, 'assetId')).toEqual([live.id]);
+    expect(idsOf(SyncEntityType.AlbumAssetExifCreateV1, 'assetId')).toEqual([live.id]);
+  });
+});
