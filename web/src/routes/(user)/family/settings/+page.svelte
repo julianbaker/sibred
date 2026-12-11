@@ -7,6 +7,12 @@
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { me } from '#lib/family/me.svelte.ts';
+  import {
+    canRemoveMember,
+    deleteAccountPrompt,
+    removeMemberPrompt,
+    removedMemberActions,
+  } from '#lib/family/member-removal.ts';
   import { createServerAddress } from '#lib/family/server-address.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { copyToClipboard } from '#lib/utils.ts';
@@ -20,11 +26,14 @@
     createFamilyInvite,
     createFamilyInviteRequest,
     declineFamilyInviteRequest,
+    deleteFamilyMemberAccount,
     getFamilyInviteRequests,
     getFamilyInvites,
     getFamilyPeople,
     getMyFamily,
+    getServerConfig,
     removeFamilyMember,
+    restoreFamilyMember,
     revokeFamilyInvite,
     updateFamily,
     updateFamilyMember,
@@ -33,6 +42,7 @@
     type FamilyInviteResponseDto,
     type FamilyMemberResponseDto,
     type FamilyPersonResponseDto,
+    type FamilyRemovedMemberResponseDto,
     type FamilyResponseDto,
   } from '@immich/sdk';
   import {
@@ -49,6 +59,7 @@
     Stack,
     Text,
     Textarea,
+    modalManager,
   } from '@immich/ui';
   import { mdiCheck } from '@mdi/js';
   import { onMount } from 'svelte';
@@ -256,15 +267,65 @@
     }
   };
 
+  // a remove, restore or delete is running: the buttons of the member lists wait for it
+  let changingMembers = $state(false);
+
   const onRemove = async (userId: string, name: string) => {
-    if (!confirm(`Remove ${name} from the family? They will stop seeing the family's photos.`)) {
+    const confirmed = await modalManager.showDialog({
+      title: `Remove ${name}?`,
+      prompt: removeMemberPrompt(name),
+      confirmText: 'Remove',
+      confirmColor: 'danger',
+    });
+    if (!confirmed) {
       return;
     }
+    changingMembers = true;
     try {
       await removeFamilyMember({ id: userId });
-      await Promise.all([refresh(), familyState.refresh()]);
     } catch (error) {
       handleError(error, 'Could not remove the member');
+    } finally {
+      // the lists are read again either way: another admin may have changed them
+      await Promise.all([refresh(), familyState.refresh()]);
+      changingMembers = false;
+    }
+  };
+
+  const onRestore = async (userId: string) => {
+    changingMembers = true;
+    try {
+      await restoreFamilyMember({ id: userId });
+    } catch (error) {
+      handleError(error, 'Could not restore the member');
+    } finally {
+      await Promise.all([refresh(), familyState.refresh()]);
+      changingMembers = false;
+    }
+  };
+
+  const onDeleteAccount = async (removed: FamilyRemovedMemberResponseDto) => {
+    // the delay is in the public server config; without it the text just doesn't give a number
+    const delay = await getServerConfig()
+      .then((config) => config.userDeleteDelay)
+      .catch(() => undefined);
+    const confirmed = await modalManager.showDialog({
+      title: `Delete ${removed.name}'s Account?`,
+      prompt: deleteAccountPrompt(removed.name, delay),
+      confirmText: 'Delete Account',
+      confirmColor: 'danger',
+    });
+    if (!confirmed) {
+      return;
+    }
+    changingMembers = true;
+    try {
+      await deleteFamilyMemberAccount({ id: removed.userId });
+    } catch (error) {
+      handleError(error, 'Could not delete the account');
+    } finally {
+      await refresh();
+      changingMembers = false;
     }
   };
 
@@ -364,14 +425,17 @@
                       onChange={(value) => onRoleChange(member.userId, value as FamilyRole)}
                     />
                   </div>
-                  <Button
-                    size="small"
-                    color="danger"
-                    variant="ghost"
-                    onclick={() => onRemove(member.userId, member.name)}
-                  >
-                    Remove
-                  </Button>
+                  {#if canRemoveMember(family.members, member, authManager.user.id)}
+                    <Button
+                      size="small"
+                      color="danger"
+                      variant="ghost"
+                      disabled={changingMembers}
+                      onclick={() => onRemove(member.userId, member.name)}
+                    >
+                      Remove
+                    </Button>
+                  {/if}
                 </div>
               {:else}
                 <Text size="small" color="muted">{roleLabel[member.role]}</Text>
@@ -380,6 +444,54 @@
           {/each}
         </ul>
       </section>
+
+      {#if isAdmin && family.removedMembers.length > 0}
+        <section>
+          <Heading size="small" class="mb-3">Removed</Heading>
+          <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
+            {#each family.removedMembers as removed, index (removed.userId)}
+              {const actions = $derived(removedMemberActions(removed, changingMembers))}
+              <li
+                class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 {index > 0
+                  ? 'border-t border-gray-200 dark:border-gray-700'
+                  : ''}"
+              >
+                <div class="min-w-0 flex-1">
+                  <Text class="truncate">{removed.name}</Text>
+                  <Text size="small" color="muted" class="truncate">{removed.email}</Text>
+                  <Text size="small" color="muted">{roleLabel[removed.role]}</Text>
+                </div>
+                <div class="flex items-center gap-2">
+                  {#if removed.pendingDeletion}
+                    <Badge color="danger">Deletion Pending</Badge>
+                  {/if}
+                  {#if actions.showRestore}
+                    <Button
+                      size="small"
+                      variant="ghost"
+                      disabled={actions.disabled}
+                      onclick={() => onRestore(removed.userId)}
+                    >
+                      Restore
+                    </Button>
+                  {/if}
+                  {#if actions.showDeleteAccount}
+                    <Button
+                      size="small"
+                      variant="ghost"
+                      color="danger"
+                      disabled={actions.disabled}
+                      onclick={() => onDeleteAccount(removed)}
+                    >
+                      Delete Account
+                    </Button>
+                  {/if}
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
 
       {#if serverAddress.inviteControlsDisabled && serverAddress.showInviteControls && (isAdmin || canRequest || requests.length > 0)}
         <div class="flex flex-wrap items-center gap-3">

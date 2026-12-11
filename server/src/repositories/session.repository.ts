@@ -5,6 +5,7 @@ import { DateTime } from 'luxon';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
+import { notRemovedFamilyMember } from 'src/family/family-sign-in.js';
 import { DB } from 'src/schema/index.js';
 import { SessionTable } from 'src/schema/tables/session.table.js';
 import { asUuid } from 'src/utils/database.js';
@@ -56,7 +57,9 @@ export class SessionRepository {
             .selectFrom('user')
             .select(columns.authUser)
             .whereRef('user.id', '=', 'session.userId')
-            .where('user.deletedAt', 'is', null),
+            .where('user.deletedAt', 'is', null)
+            // family fork: a removed family member's sign-in is locked, so their token finds no user
+            .where(notRemovedFamilyMember),
         ).as('user'),
       ])
       .where('session.token', '=', token)

@@ -10,6 +10,9 @@ const TRASH_OTHERS_ROLES = [FamilyRole.Admin];
 const ALL_ROLES = [FamilyRole.Admin, FamilyRole.Member, FamilyRole.Viewer];
 
 /**
+Removed members: their photos stay shared, so a photo's owner (`owner`) counts as a member whether or not they
+were removed; the person asking (`me`) must be a current member.
+
 The one definition of a photo the family shares: in the owner's timeline or archive, and not trashed.
 Locked and hidden photos are the owner's alone, whoever asks for them by id. Reads, downloads, edits,
 comments, faces and cached face crops all use this.
@@ -35,6 +38,7 @@ export class FamilyAccess {
       .select('family_member.userId')
       .where('family_member.userId', '=', userId)
       .where('family_member.role', '=', FamilyRole.Viewer)
+      .where('family_member.removedAt', 'is', null)
       .executeTakeFirst();
     return !!row;
   }
@@ -79,6 +83,7 @@ export class FamilyAccess {
       .select('asset_face.id')
       .where('asset_face.id', 'in', [...assetFaceIds])
       .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
       .where('me.role', 'in', EDIT_ROLES)
       .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
       .execute();
@@ -138,6 +143,7 @@ export class FamilyAccess {
       .select('asset.id')
       .where('asset.id', 'in', [...assetIds])
       .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
       .where('me.role', 'in', roles)
       .where('asset.deletedAt', 'is', null)
       .where('asset.visibility', 'in', FAMILY_VISIBILITIES)

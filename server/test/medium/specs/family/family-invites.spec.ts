@@ -351,4 +351,90 @@ describe(FamilyInviteService.name, () => {
       await expect(setupResult.sut.declineRequest(adminAuth, request.id)).rejects.toThrow('already decided');
     });
   });
+  describe('when a member is removed', () => {
+    it('revokes the invites they created, so their links stop working', async () => {
+      const setupResult = setup();
+      const { adminAuth } = await newFamily(setupResult);
+      const { user: coAdmin } = await setupResult.ctx.newUser();
+      await setupResult.family.addMember(adminAuth, { userId: coAdmin.id, role: FamilyRole.Admin });
+      const coAdminAuth = factory.auth({ user: coAdmin });
+      const mine = await setupResult.sut.create(coAdminAuth, { role: FamilyRole.Member, maxUses: 1, expiresInDays: 7 });
+      const others = await setupResult.sut.create(adminAuth, { role: FamilyRole.Member, maxUses: 1, expiresInDays: 7 });
+
+      await setupResult.family.removeMember(adminAuth, coAdmin.id);
+
+      await expect(accept(setupResult.sut, mine.token!)).rejects.toThrow('no longer valid');
+      await expect(accept(setupResult.sut, others.token!)).resolves.toBeDefined();
+      const listed = await setupResult.sut.getAll(adminAuth);
+      expect(listed.find(({ id }) => id === mine.id)?.status).toBe(FamilyInviteStatus.Revoked);
+      const history = await setupResult.family.getHistory(adminAuth, { take: 20, skip: 0 });
+      expect(history).toContainEqual(expect.objectContaining({ action: 'invite.revoke', entityId: mine.id }));
+    });
+
+    it("declines the invite requests they made, and not anyone else's", async () => {
+      const setupResult = setup();
+      const { adminAuth, memberAuth } = await newFamily(setupResult);
+      const { user: other } = await setupResult.ctx.newUser();
+      await setupResult.family.addMember(adminAuth, { userId: other.id, role: FamilyRole.Member });
+      const otherAuth = factory.auth({ user: other });
+      const theirs = await setupResult.sut.createRequest(otherAuth, { name: 'Cousin Ann' });
+      const kept = await setupResult.sut.createRequest(memberAuth, { name: 'Uncle Bob' });
+
+      await setupResult.family.removeMember(adminAuth, other.id);
+
+      const requests = await setupResult.sut.getRequests(adminAuth);
+      expect(requests.find(({ id }) => id === theirs.id)?.status).toBe('declined');
+      expect(requests.find(({ id }) => id === kept.id)?.status).toBe('pending');
+      await expect(
+        setupResult.sut.approveRequest(adminAuth, theirs.id, { role: FamilyRole.Member, maxUses: 1, expiresInDays: 7 }),
+      ).rejects.toThrow();
+    });
+
+    it('revokes the link an admin made for an approved request of theirs', async () => {
+      const setupResult = setup();
+      const { adminAuth, memberAuth } = await newFamily(setupResult);
+      const { user: asker } = await setupResult.ctx.newUser();
+      await setupResult.family.addMember(adminAuth, { userId: asker.id, role: FamilyRole.Member });
+      const askerAuth = factory.auth({ user: asker });
+      const request = await setupResult.sut.createRequest(askerAuth, { name: 'Cousin Ann' });
+      const approved = await setupResult.sut.approveRequest(adminAuth, request.id, {
+        role: FamilyRole.Member,
+        maxUses: 1,
+        expiresInDays: 7,
+      });
+      const token = approved.path!.replace('/invite/', '');
+      const other = await setupResult.sut.createRequest(memberAuth, { name: 'Uncle Bob' });
+      const otherApproved = await setupResult.sut.approveRequest(adminAuth, other.id, {
+        role: FamilyRole.Member,
+        maxUses: 1,
+        expiresInDays: 7,
+      });
+
+      await setupResult.family.removeMember(adminAuth, asker.id);
+
+      await expect(accept(setupResult.sut, token)).rejects.toThrow('no longer valid');
+      await expect(accept(setupResult.sut, otherApproved.path!.replace('/invite/', ''))).resolves.toBeDefined();
+      const history = await setupResult.family.getHistory(adminAuth, { take: 20, skip: 0 });
+      expect(history).toContainEqual(
+        expect.objectContaining({ action: 'invite.revoke', after: { reason: 'creator or requester removed' } }),
+      );
+    });
+
+    it('does not notify a removed admin of new invite requests', async () => {
+      const setupResult = setup();
+      const { adminAuth, memberAuth } = await newFamily(setupResult);
+      const { user: coAdmin } = await setupResult.ctx.newUser();
+      await setupResult.family.addMember(adminAuth, { userId: coAdmin.id, role: FamilyRole.Admin });
+      await setupResult.family.removeMember(adminAuth, coAdmin.id);
+
+      await setupResult.sut.createRequest(memberAuth, { name: 'Cousin Ann' });
+
+      const notifications = await setupResult.ctx.database
+        .selectFrom('notification')
+        .select('userId')
+        .where('userId', '=', coAdmin.id)
+        .execute();
+      expect(notifications).toEqual([]);
+    });
+  });
 });

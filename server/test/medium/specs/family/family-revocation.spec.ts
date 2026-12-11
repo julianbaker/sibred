@@ -21,8 +21,9 @@ import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 /**
-What a removed member keeps: albums and face crops that crossed the family's boundary are cut with the
-membership, and nobody outside the family joins a family album.
+Removing a member locks their sign-in and nothing else: albums and face crops that cross between them and the
+rest of the family stay as they are (their photos stay in the family), and nobody outside the family joins a
+family album.
 */
 
 let defaultDatabase: Kysely<DB>;
@@ -68,7 +69,7 @@ const canDownload = async (access: AccessRepository, auth: ReturnType<typeof fac
 
 const albumAssetIds = async ({ ctx }: Setup, albumId: string) => {
   const rows = await ctx.database.selectFrom('album_asset').select('assetId').where('albumId', '=', albumId).execute();
-  return rows.map(({ assetId }) => assetId);
+  return rows.map(({ assetId }) => assetId).sort();
 };
 
 beforeAll(async () => {
@@ -87,36 +88,31 @@ afterAll(() => {
 
 describe('family revocation', () => {
   describe('albums after removal', () => {
-    it('stops a removed member reaching the family photos through an album they own', async () => {
+    it('leaves albums and the photos in them exactly as they were, both ways', async () => {
       const s = setup();
       const { admin, member, adminAuth, memberAuth } = await newFamily(s);
       const { asset: adminAsset } = await s.ctx.newAsset({ ownerId: admin.id });
       const { asset: memberAsset } = await s.ctx.newAsset({ ownerId: member.id });
       const { album: memberAlbum } = await s.ctx.newAlbum({ ownerId: member.id }, [adminAsset.id, memberAsset.id]);
-      expect(await canDownload(s.access, memberAuth, adminAsset.id)).toBe(true);
-
-      await s.sut.removeMember(adminAuth, member.id);
-
-      expect(await canDownload(s.access, memberAuth, adminAsset.id)).toBe(false);
-      // the leaver keeps their own album and photo
-      expect(await albumAssetIds(s, memberAlbum.id)).toEqual([memberAsset.id]);
-      expect(await canDownload(s.access, memberAuth, memberAsset.id)).toBe(true);
-    });
-
-    it("stops the remaining members reaching a removed member's photos through their albums", async () => {
-      const s = setup();
-      const { admin, member, adminAuth } = await newFamily(s);
-      const { asset: adminAsset } = await s.ctx.newAsset({ ownerId: admin.id });
-      const { asset: memberAsset } = await s.ctx.newAsset({ ownerId: member.id });
       const { album: adminAlbum } = await s.ctx.newAlbum({ ownerId: admin.id }, [adminAsset.id, memberAsset.id]);
-      // the leaver was also added by hand to an album of the admin that holds the admin's photo
       await s.ctx.newAlbumUser({ albumId: adminAlbum.id, userId: member.id, role: AlbumUserRole.Editor });
+      const memberAlbumBefore = await albumAssetIds(s, memberAlbum.id);
+      const adminAlbumBefore = await albumAssetIds(s, adminAlbum.id);
 
       await s.sut.removeMember(adminAuth, member.id);
 
-      expect(await albumAssetIds(s, adminAlbum.id)).toEqual([adminAsset.id]);
-      expect(await canDownload(s.access, factory.auth({ user: member }), adminAsset.id)).toBe(false);
-      expect(await canDownload(s.access, adminAuth, adminAsset.id)).toBe(true);
+      expect(await albumAssetIds(s, memberAlbum.id)).toEqual(memberAlbumBefore);
+      expect(await albumAssetIds(s, adminAlbum.id)).toEqual(adminAlbumBefore);
+      const albumUser = await s.ctx.database
+        .selectFrom('album_user')
+        .select('role')
+        .where('albumId', '=', adminAlbum.id)
+        .where('userId', '=', member.id)
+        .executeTakeFirst();
+      expect(albumUser?.role).toBe(AlbumUserRole.Editor);
+      // the remaining members still open the removed member's photo, and the family still holds it
+      expect(await canDownload(s.access, adminAuth, memberAsset.id)).toBe(true);
+      expect(await canDownload(s.access, memberAuth, memberAsset.id)).toBe(true);
     });
   });
 
@@ -169,7 +165,7 @@ describe('family revocation', () => {
   });
 
   describe('face crops after removal', () => {
-    it('clears covers cut from the other side, both ways, and keeps the rest', async () => {
+    it("keeps every cover and its crop: the removed member's photos are still the family's", async () => {
       const s = setup();
       const { admin, member, adminAuth } = await newFamily(s);
       const { asset: adminAsset } = await s.ctx.newAsset({ ownerId: admin.id });
@@ -186,62 +182,37 @@ describe('family revocation', () => {
         faceAssetId: onMember.id,
         thumbnailPath: '/thumbs/admin-of-member.jpg',
       });
-      const { person: adminOwn } = await s.ctx.newPerson({
-        ownerId: admin.id,
-        faceAssetId: onAdmin.id,
-        thumbnailPath: '/thumbs/admin-own.jpg',
-      });
 
       await s.sut.removeMember(adminAuth, member.id);
 
       const rows = await s.ctx.database
         .selectFrom('person')
         .select(['personGroupId', 'faceAssetId', 'thumbnailPath'])
-        .where('personGroupId', 'in', [memberCopy.personGroupId, adminCopy.personGroupId, adminOwn.personGroupId])
+        .where('personGroupId', 'in', [memberCopy.personGroupId, adminCopy.personGroupId])
         .execute();
       const byGroup = new Map(rows.map((row) => [row.personGroupId, row]));
       expect(byGroup.get(memberCopy.personGroupId)).toEqual(
-        expect.objectContaining({ faceAssetId: null, thumbnailPath: '' }),
+        expect.objectContaining({ faceAssetId: onAdmin.id, thumbnailPath: '/thumbs/member-of-admin.jpg' }),
       );
       expect(byGroup.get(adminCopy.personGroupId)).toEqual(
-        expect.objectContaining({ faceAssetId: null, thumbnailPath: '' }),
-      );
-      expect(byGroup.get(adminOwn.personGroupId)).toEqual(
-        expect.objectContaining({ faceAssetId: onAdmin.id, thumbnailPath: '/thumbs/admin-own.jpg' }),
+        expect.objectContaining({ faceAssetId: onMember.id, thumbnailPath: '/thumbs/admin-of-member.jpg' }),
       );
     });
 
-    it('does not serve a stored crop from a photo the requester can no longer open', async () => {
+    it("serves a crop cut from the removed member's photo to the remaining members", async () => {
       const s = setup();
-      const { admin, member, adminAuth, memberAuth } = await newFamily(s);
-      const { asset: adminAsset } = await s.ctx.newAsset({ ownerId: admin.id });
+      const { admin, member, adminAuth } = await newFamily(s);
       const { asset: memberAsset } = await s.ctx.newAsset({ ownerId: member.id });
-      const { assetFace: onAdmin } = await s.ctx.newAssetFace({ assetId: adminAsset.id });
       const { assetFace: onMember } = await s.ctx.newAssetFace({ assetId: memberAsset.id });
-      const { person: stale } = await s.ctx.newPerson({
-        ownerId: member.id,
-        faceAssetId: onAdmin.id,
-        thumbnailPath: '/t.jpg',
-      });
-      const { person: own } = await s.ctx.newPerson({
-        ownerId: member.id,
+      const { person: adminCopy } = await s.ctx.newPerson({
+        ownerId: admin.id,
         faceAssetId: onMember.id,
-        thumbnailPath: '/o.jpg',
+        thumbnailPath: '/thumbs/admin-of-member.jpg',
       });
-
-      // while a member, the admin's photo is open to them
-      expect(await s.people.canServeOwnThumbnail(memberAuth, stale.personGroupId)).toBe(true);
 
       await s.sut.removeMember(adminAuth, member.id);
-      // a record that still points at the admin's photo (as one written before the fix would)
-      await s.ctx.database
-        .updateTable('person')
-        .set({ faceAssetId: onAdmin.id, thumbnailPath: '/t.jpg' })
-        .where('personGroupId', '=', stale.personGroupId)
-        .execute();
 
-      expect(await s.people.canServeOwnThumbnail(memberAuth, stale.personGroupId)).toBe(false);
-      expect(await s.people.canServeOwnThumbnail(memberAuth, own.personGroupId)).toBe(true);
+      expect(await s.people.canServeOwnThumbnail(adminAuth, adminCopy.personGroupId)).toBe(true);
     });
   });
 });

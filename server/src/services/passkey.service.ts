@@ -22,6 +22,7 @@ import {
   mapPasskey,
 } from 'src/dtos/passkey.dto.js';
 import { AuthChallengeType, JobName, JobStatus, Permission, QueueName } from 'src/enum.js';
+import { isLoginRefused } from 'src/family/family-membership.js';
 import type { LoginDetails } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { findOrFail } from 'src/utils/misc.js';
@@ -200,7 +201,8 @@ export class PasskeyService extends BaseService {
     }
 
     const user = await this.userRepository.get(passkey.userId, {});
-    if (!user) {
+    // family fork: a removed member cannot sign in with a passkey, with the usual failure
+    if (!user || (await isLoginRefused(this.familyRepository, user.id))) {
       throw new UnauthorizedException('Invalid passkey');
     }
 

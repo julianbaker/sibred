@@ -100,11 +100,36 @@ export class FamilyController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @Endpoint({
     summary: 'Remove a family member',
-    description: 'Remove a member from the family (family admins only).',
+    description:
+      'Remove a member from the family (family admins only). Their sign-in is locked and their sessions and API keys are revoked; their photos stay in the family. Not allowed for yourself, a server admin or the last family admin.',
     history: added(),
   })
   removeFamilyMember(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<void> {
     return this.service.removeMember(auth, id);
+  }
+
+  @Post('members/:id/restore')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Restore a removed member',
+    description:
+      'Bring a removed member back with the role they had; their sign-in works again with the same password. Cancels a pending account deletion (family admins only).',
+    history: added(),
+  })
+  restoreFamilyMember(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyResponseDto> {
+    return this.service.restoreMember(auth, id);
+  }
+
+  @Delete('members/:id/account')
+  @Authenticated()
+  @Endpoint({
+    summary: 'Delete a removed member account',
+    description:
+      "Start Immich's delayed deletion of a removed member's account: the account and its photos are deleted after the server's delay (7 days by default). Until then Restore still works (family admins only).",
+    history: added(),
+  })
+  deleteFamilyMemberAccount(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<FamilyResponseDto> {
+    return this.service.deleteMemberAccount(auth, id);
   }
 
   @Get('history')

@@ -27,7 +27,7 @@ import {
   Permission,
   StorageFolder,
 } from 'src/enum.js';
-import { requireNotLocked } from 'src/family/family-membership.js';
+import { requireNotLocked, requireNotRemoved } from 'src/family/family-membership.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { UploadFile, UploadRequest } from 'src/types.js';
@@ -144,6 +144,8 @@ export class AssetMediaService extends BaseService {
       });
 
       this.requireQuota(auth, file.size);
+      // family fork: a member removed while this upload was in flight adds nothing to the family
+      await requireNotRemoved(this.familyRepository, auth.user.id);
       await requireNotLocked(this.familyRepository, auth, dto.visibility);
 
       if (dto.livePhotoVideoId) {

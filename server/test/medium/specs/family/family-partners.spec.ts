@@ -1,6 +1,6 @@
 import { Kysely, sql } from 'kysely';
 import { SharingDirection } from 'src/enum.js';
-import { getUploadRecipients } from 'src/family/family-partner.js';
+import { getFamilyPeerIds, getUploadRecipients } from 'src/family/family-partner.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
@@ -55,7 +55,7 @@ const newFamilyAndFriend = async ({ ctx, family }: ReturnType<typeof setup>) => 
   await family.create(adminAuth, {});
   await family.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
   await ctx.newPartner({ sharedById: friend.id, sharedWithId: member.id });
-  return { admin, member: factory.auth({ user: member }), friend };
+  return { admin, adminAuth, member: factory.auth({ user: member }), friend };
 };
 
 beforeAll(async () => {
@@ -130,10 +130,9 @@ describe('family partner sharing', () => {
     expect(userIds).not.toContain(friend.id);
   });
 
-  it('records rows the family wrote before grants existed, so removing the member ends that sharing', async () => {
+  it('records rows the family wrote before grants existed, so taking back the family sharing ends it', async () => {
     const setupResult = setup();
     const { admin, member, friend } = await newFamilyAndFriend(setupResult);
-    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } });
     // sharing the admin and the member had set up themselves before the family
     await defaultDatabase
       .updateTable('partner')
@@ -145,7 +144,7 @@ describe('family partner sharing', () => {
     await defaultDatabase.deleteFrom('family_partner_grant').execute();
 
     await grantBackfillUp(defaultDatabase as Kysely<any>);
-    await setupResult.family.removeMember(adminAuth, member.user.id);
+    await setupResult.family.releaseSharingFromCli();
 
     const rows = await defaultDatabase.selectFrom('partner').select(['sharedById', 'sharedWithId']).execute();
     expect(rows).toEqual(
@@ -156,5 +155,82 @@ describe('family partner sharing', () => {
     );
     expect(rows).not.toContainEqual({ sharedById: admin.id, sharedWithId: member.user.id });
     expect(rows).toHaveLength(2);
+  });
+  describe('after a member is removed', () => {
+    it('keeps their photos shared and hidden: the partner rows stay, and they are still a family peer', async () => {
+      const setupResult = setup();
+      const { admin, adminAuth, member } = await newFamilyAndFriend(setupResult);
+      const before = await defaultDatabase
+        .selectFrom('partner')
+        .select(['sharedById', 'sharedWithId', 'inTimeline'])
+        .execute();
+
+      await setupResult.family.removeMember(adminAuth, member.user.id);
+
+      const after = await defaultDatabase
+        .selectFrom('partner')
+        .select(['sharedById', 'sharedWithId', 'inTimeline'])
+        .execute();
+      expect(new Set(after.map((row) => `${row.sharedById}>${row.sharedWithId}`))).toEqual(
+        new Set(before.map((row) => `${row.sharedById}>${row.sharedWithId}`)),
+      );
+      const family = setupResult.ctx.get(FamilyRepository);
+      const peers = await getFamilyPeerIds(family, admin.id);
+      expect(peers.has(member.user.id)).toBe(true);
+      // the managed rows from them stay out of the admin's partner list
+      const shared = await setupResult.sut.search(factory.auth({ user: admin }), {
+        direction: SharingDirection.SharedWith,
+      });
+      expect(shared.map(({ id }) => id)).not.toContain(member.user.id);
+    });
+
+    it('is left out of upload notifications, and nobody is told when they upload', async () => {
+      const setupResult = setup();
+      const { admin, adminAuth, member } = await newFamilyAndFriend(setupResult);
+      const family = setupResult.ctx.get(FamilyRepository);
+
+      await setupResult.family.removeMember(adminAuth, member.user.id);
+
+      expect(await getUploadRecipients(family, admin.id)).toBe(admin.id);
+      expect(await getUploadRecipients(family, member.user.id)).toBe(member.user.id);
+    });
+
+    it('still puts their photos on the map for the rest of the family', async () => {
+      const setupResult = setup();
+      const { admin, adminAuth, member } = await newFamilyAndFriend(setupResult);
+      await setupResult.family.removeMember(adminAuth, member.user.id);
+      const map = newMediumService(MapService, {
+        database: defaultDatabase,
+        real: [AlbumRepository, FamilyRepository, PartnerRepository],
+        mock: [LoggingRepository, MapRepository],
+      });
+      map.ctx.getMock(MapRepository).getMapMarkers.mockResolvedValue([]);
+
+      await map.sut.getMapMarkers(factory.auth({ user: admin }), { withPartners: false });
+
+      const [, userIds] = map.ctx.getMock(MapRepository).getMapMarkers.mock.calls[0];
+      expect(new Set(userIds)).toEqual(new Set([admin.id, member.user.id]));
+    });
+
+    it("writes a new member's sharing from the removed member, and none to the removed member", async () => {
+      const setupResult = setup();
+      const { admin, adminAuth, member } = await newFamilyAndFriend(setupResult);
+      await setupResult.family.removeMember(adminAuth, member.user.id);
+      await defaultDatabase.deleteFrom('partner').execute();
+      const { user: newcomer } = await setupResult.ctx.newUser();
+
+      await setupResult.family.addMember(adminAuth, { userId: newcomer.id, role: FamilyRole.Member });
+
+      const rows = await defaultDatabase.selectFrom('partner').select(['sharedById', 'sharedWithId']).execute();
+      const pairs = new Set(rows.map((row) => `${row.sharedById}>${row.sharedWithId}`));
+      expect(pairs).toEqual(
+        new Set([
+          `${admin.id}>${newcomer.id}`,
+          `${newcomer.id}>${admin.id}`,
+          `${member.user.id}>${admin.id}`,
+          `${member.user.id}>${newcomer.id}`,
+        ]),
+      );
+    });
   });
 });

@@ -21,6 +21,15 @@ select
         where
           "user"."id" = "api_key"."userId"
           and "user"."deletedAt" is null
+          and not exists (
+            select
+              1 as "one"
+            from
+              "family_member"
+            where
+              "family_member"."userId" = "user"."id"
+              and "family_member"."removedAt" is not null
+          )
       ) as obj
   ) as "user"
 from

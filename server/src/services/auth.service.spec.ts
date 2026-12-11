@@ -681,6 +681,91 @@ describe(AuthService.name, () => {
     });
   });
 
+  describe('removed family member (sign-in locked)', () => {
+    beforeEach(() => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      mocks.family.isLoginRefused.mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+      delete process.env.IMMICH_FAMILY_ENABLED;
+    });
+
+    it('should refuse a correct password with the same error as a wrong one, still running bcrypt', async () => {
+      const user = UserFactory.create({ password: 'immich_password' });
+      mocks.user.getByEmail.mockResolvedValue(user);
+
+      const locked = await sut.login(dto, loginDetails).catch((error) => error);
+      mocks.family.isLoginRefused.mockResolvedValue(false);
+      mocks.crypto.compareBcrypt.mockReturnValue(false);
+      const wrong = await sut.login(dto, loginDetails).catch((error) => error);
+
+      expect(locked).toBeInstanceOf(UnauthorizedException);
+      expect(locked.message).toBe('Incorrect email or password');
+      expect(locked.message).toBe(wrong.message);
+      expect(mocks.session.create).not.toHaveBeenCalled();
+    });
+
+    it("should compare against the dummy hash, never the locked user's own", async () => {
+      const user = UserFactory.create({ password: 'immich_password' });
+      mocks.user.getByEmail.mockResolvedValue(user);
+
+      await expect(sut.login(dto, loginDetails)).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(mocks.crypto.compareBcrypt).toHaveBeenCalledTimes(1);
+      expect(mocks.crypto.compareBcrypt).not.toHaveBeenCalledWith(dto.password, 'immich_password');
+    });
+
+    // session tokens and API keys are refused by the lookups themselves (medium specs: family-removal)
+
+    it('should refuse an OAuth sign-in with the generic failure and no session', async () => {
+      const user = UserFactory.create();
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.oauthEnabled);
+      mocks.oauth.getProfileAndOAuthSid.mockResolvedValue({ rawProfile: OAuthProfileFactory.create() });
+      mocks.user.getByOAuthId.mockResolvedValue(user);
+
+      const error = await sut
+        .callback(
+          { url: 'http://immich/auth/login?code=abc123', state: 'xyz789', codeVerifier: 'foobar' },
+          {},
+          loginDetails,
+        )
+        .catch((error_) => error_);
+
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.message).toBe('OAuth authentication failed');
+      expect(mocks.session.create).not.toHaveBeenCalled();
+    });
+
+    it('should not link or change a removed member found by email', async () => {
+      const user = UserFactory.create();
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.oauthEnabled);
+      mocks.oauth.getProfileAndOAuthSid.mockResolvedValue({ rawProfile: OAuthProfileFactory.create() });
+      mocks.user.getByOAuthId.mockResolvedValue(void 0);
+      mocks.user.getByEmail.mockResolvedValue(user);
+
+      await expect(
+        sut.callback(
+          { url: 'http://immich/auth/login?code=abc123', state: 'xyz789', codeVerifier: 'foobar' },
+          {},
+          loginDetails,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(mocks.user.update).not.toHaveBeenCalled();
+    });
+
+    it('should not ask when the family features are off', async () => {
+      delete process.env.IMMICH_FAMILY_ENABLED;
+      const user = UserFactory.create({ password: 'immich_password' });
+      mocks.user.getByEmail.mockResolvedValue(user);
+      mocks.session.create.mockResolvedValue(SessionFactory.create());
+
+      await expect(sut.login(dto, loginDetails)).resolves.toBeDefined();
+      expect(mocks.family.isLoginRefused).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getMobileRedirect', () => {
     it('should pass along the query params', () => {
       expect(sut.getMobileRedirect('https://immich.app?code=123&state=456')).toEqual(

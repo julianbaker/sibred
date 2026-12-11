@@ -142,6 +142,45 @@ describe('family guarantees', () => {
     });
   });
 
+  describe('a removed member', () => {
+    it("keeps their photos in the family, and gets no family grant on anyone else's", async () => {
+      const setupResult = setup();
+      const family = await newFamilyWithOutsider(setupResult);
+      await setupResult.sut.removeMember(
+        factory.auth({ user: { ...family.admin.user, isAdmin: true } }),
+        family.member.user.id,
+      );
+
+      // everyone left still reads, downloads and edits the removed member's photo, as members of the family
+      for (const permission of [Permission.AssetRead, Permission.AssetView, Permission.AssetDownload]) {
+        expect(await granted(setupResult.access, family.admin, permission, family.memberAsset.id)).toBe(true);
+        expect(await granted(setupResult.access, family.viewer, permission, family.memberAsset.id)).toBe(true);
+      }
+      expect(await granted(setupResult.access, family.admin, Permission.AssetUpdate, family.memberAsset.id)).toBe(true);
+      // the family's own grants end with the membership (their sign-in is locked too, so nothing reaches here)
+      const memberId = family.member.user.id;
+      const adminAssets = new Set([family.adminAsset.id]);
+      expect(await setupResult.access.family.checkAssetReadAccess(memberId, adminAssets)).toEqual(new Set());
+      expect(await setupResult.access.family.checkAssetEditAccess(memberId, adminAssets)).toEqual(new Set());
+      expect(await setupResult.access.family.isViewer(memberId)).toBe(false);
+      expect(await granted(setupResult.access, family.member, Permission.AssetRead, family.memberAsset.id)).toBe(true);
+    });
+
+    it("is no longer a viewer or member for the family's role rules", async () => {
+      const setupResult = setup();
+      const family = await newFamilyWithOutsider(setupResult);
+      const repo = setupResult.ctx.get(FamilyRepository);
+      await setupResult.sut.removeMember(
+        factory.auth({ user: { ...family.admin.user, isAdmin: true } }),
+        family.viewer.user.id,
+      );
+
+      expect(await repo.getMembership(family.viewer.user.id)).toBeUndefined();
+      // not a viewer any more either: the Viewer write block no longer applies to a person who is not a member
+      expect(await setupResult.access.family.isViewer(family.viewer.user.id)).toBe(false);
+    });
+  });
+
   describe('editing', () => {
     it('lets members and admins edit any family photo', async () => {
       const setupResult = setup();

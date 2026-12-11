@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AssetVisibility } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -32,6 +32,32 @@ export const requireFamilyRole = async (
   return membership;
 };
 
+/**
+Removing a family member locks their sign-in. Every way of signing in or proving who you are (password, passkey,
+OAuth, session token, API key) asks this and fails with its usual generic error, so nothing reveals the lock.
+*/
+export const isSignInLocked = async (family: FamilyRepository, userId: string): Promise<boolean> =>
+  isFamilyEnabled() && (await family.isSignInLocked(userId));
+
+/**
+Signing in (password, OAuth, passkey) is also refused for an account that belongs to no family while one exists, e.g.
+one made in Administration whose join failed: every account on a family server belongs to the family, and startup
+joins the stragglers. Same generic failure as a wrong password.
+*/
+export const isLoginRefused = async (family: FamilyRepository, userId: string): Promise<boolean> =>
+  isFamilyEnabled() && (await family.isLoginRefused(userId));
+
+/**
+Write boundaries refuse a removed member outright, with the same generic error as a dead session: their sessions
+are gone, so only a request that was already in flight when they were removed can get here. Without this the
+guards below would read "no membership" as "not in a family" and apply the stock rules to them.
+*/
+export const requireNotRemoved = async (family: FamilyRepository, userId: string) => {
+  if (await isSignInLocked(family, userId)) {
+    throw new UnauthorizedException('Invalid user token');
+  }
+};
+
 export const CONTRIBUTOR_ROLES = [FamilyRole.Admin, FamilyRole.Member];
 
 /**
@@ -47,7 +73,9 @@ export const requireNoFamilyClusterChange = async (
   if (!isFamilyEnabled()) {
     return;
   }
-  if (await family.getMembership(userId)) {
+  // a removed member keeps their row (and their place in the family's group): leaving or being pulled out would
+  // break the boundary just as it would for a current member
+  if ((await family.getMembership(userId)) || (await family.isSignInLocked(userId))) {
     throw new BadRequestException(
       "Family members stay in the family's face-recognition group; a family admin can remove someone from the family",
     );
@@ -66,6 +94,7 @@ export const requireNotLocked = async (
   if (visibility !== AssetVisibility.Locked || !isFamilyEnabled()) {
     return;
   }
+  await requireNotRemoved(family, auth.user.id);
   if (await family.getMembership(auth.user.id)) {
     throw new BadRequestException("Locked Folder isn't available in a family");
   }
@@ -100,6 +129,7 @@ export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId:
   if (!isFamilyEnabled() || userIds.length === 0) {
     return;
   }
+  await requireNotRemoved(family, ownerId);
   if (await family.getMembership(ownerId)) {
     throw new BadRequestException('Albums in a family are shared by setting their visibility to Family');
   }
@@ -114,6 +144,7 @@ export const requireFamilyOnlyAlbum = async (family: FamilyRepository, userId: s
   if (!isFamilyEnabled()) {
     return;
   }
+  await requireNotRemoved(family, userId);
   const membership = await family.getMembership(userId);
   if (membership && (await family.albumHasUsersOutsideFamily(albumId, membership.familyId))) {
     throw new BadRequestException(

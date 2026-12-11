@@ -7,7 +7,7 @@ set
 where
   "ownerId" = $2
   and "status" = $3
-  and "id" = any($4::uuid[])
+  and "id" = any ($4::uuid[])
 
 -- FamilyRepository.getLibraryPlaces
 select distinct
@@ -18,7 +18,7 @@ from
   "asset_exif"
   inner join "asset" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any($1::uuid[])
+  "asset"."ownerId" = any ($1::uuid[])
   and "asset"."visibility" = $2
   and "asset"."deletedAt" is null
   and "asset_exif"."city" is not null
@@ -38,6 +38,78 @@ from
   inner join "family" on "family"."id" = "family_member"."familyId"
 where
   "family_member"."userId" = $1
+  and "family_member"."removedAt" is null
+
+-- FamilyRepository.isSignInLocked
+select
+  "family_member"."userId"
+from
+  "family_member"
+where
+  "family_member"."userId" = $1
+  and "family_member"."removedAt" is not null
+
+-- FamilyRepository.isLoginRefused
+select
+  "user"."id"
+from
+  "user"
+where
+  "user"."id" = $1
+  and (
+    exists (
+      select
+        1 as "one"
+      from
+        "family_member"
+      where
+        "family_member"."userId" = "user"."id"
+        and "family_member"."removedAt" is not null
+    )
+    or (
+      exists (
+        select
+          1 as "one"
+        from
+          "family"
+      )
+      and not exists (
+        select
+          1 as "one"
+        from
+          "family_member"
+        where
+          "family_member"."userId" = "user"."id"
+      )
+    )
+  )
+
+-- FamilyRepository.getUnattachedUsers
+select
+  "user"."id",
+  "user"."email"
+from
+  "user"
+where
+  "user"."deletedAt" is null
+  and not exists (
+    select
+    from
+      "family_member"
+    where
+      "family_member"."userId" = "user"."id"
+  )
+order by
+  "user"."createdAt" asc
+
+-- FamilyRepository.getRemovedUserIds
+select
+  "userId"
+from
+  "family_member"
+where
+  "userId" = any ($1::uuid[])
+  and "removedAt" is not null
 
 -- FamilyRepository.getFamily
 select
@@ -62,15 +134,36 @@ select
   "family_member"."createdAt",
   "family_member"."addedById",
   "user"."name",
-  "user"."email"
+  "user"."email",
+  "user"."isAdmin"
 from
   "family_member"
   inner join "user" on "user"."id" = "family_member"."userId"
   and "user"."deletedAt" is null
 where
   "family_member"."familyId" = $1
+  and "family_member"."removedAt" is null
 order by
   "family_member"."createdAt" asc
+
+-- FamilyRepository.getRemovedMembers
+select
+  "family_member"."userId",
+  "family_member"."role",
+  "family_member"."removedAt",
+  "user"."name",
+  "user"."email",
+  "user"."deletedAt",
+  "user"."isAdmin",
+  "user"."status"
+from
+  "family_member"
+  inner join "user" on "user"."id" = "family_member"."userId"
+where
+  "family_member"."familyId" = $1
+  and "family_member"."removedAt" is not null
+order by
+  "family_member"."removedAt" desc
 
 -- FamilyRepository.getMemberIds
 select
@@ -79,6 +172,7 @@ from
   "family_member"
 where
   "familyId" = $1
+  and "removedAt" is null
 
 -- FamilyRepository.getClusterOutsiders
 select
@@ -114,8 +208,10 @@ with
       b."userId" as "sharedWithId"
     from
       "family_member" a
+      -- a removed member's photos stay shared (they are the owner side), but nothing is shared with them
       join "family_member" b on b."familyId" = a."familyId"
       and b."userId" != a."userId"
+      and b."removedAt" is null
     where
       a."familyId" = $1
   ),
@@ -165,46 +261,6 @@ where
   "partner"."inTimeline" = false
 commit
 
--- FamilyRepository.removePartnerMesh
-with
-  scope as (
-    select
-      *
-    from
-      "family_partner_grant" g
-    where
-      (
-        g."sharedById" = $1
-        and g."sharedWithId" = any ($2::uuid[])
-      )
-      or (
-        g."sharedWithId" = $3
-        and g."sharedById" = any ($4::uuid[])
-      )
-  ),
-  restored as (
-    update "partner" p
-    set
-      "inTimeline" = false
-    from
-      scope s
-    where
-      s."previousInTimeline" = false
-      and p."sharedById" = s."sharedById"
-      and p."sharedWithId" = s."sharedWithId"
-  ),
-  removed as (
-    delete from "partner" p using scope s
-    where
-      s."previousInTimeline" is null
-      and p."sharedById" = s."sharedById"
-      and p."sharedWithId" = s."sharedWithId"
-  )
-delete from "family_partner_grant" g using scope s
-where
-  g."sharedById" = s."sharedById"
-  and g."sharedWithId" = s."sharedWithId"
-
 -- FamilyRepository.isSameFamily
 select
   "a"."familyId"
@@ -213,7 +269,9 @@ from
   inner join "family_member" as "b" on "b"."familyId" = "a"."familyId"
 where
   "a"."userId" = $1
+  and "a"."removedAt" is null
   and "b"."userId" = $2
+  and "b"."removedAt" is null
 
 -- FamilyRepository.ensureAlbumUsers
 begin
@@ -238,8 +296,10 @@ with
       and owner_row."role" = $2
       join "family_member" owner on owner."userId" = owner_row."userId"
       and owner."familyId" = $3
+      -- albums of a removed owner stay published (owner side), but nobody removed is added to an album
       join "family_member" m on m."familyId" = $4
       and m."userId" != owner_row."userId"
+      and m."removedAt" is null
     where
       album."deletedAt" is null
   ),
@@ -315,6 +375,15 @@ select
     where
       "editor"."albumId" = "album"."id"
       and "editor"."role" = 'editor'
+      and not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "removed"
+        where
+          "removed"."userId" = "editor"."userId"
+          and "removed"."removedAt" is not null
+      )
   ) as "editorIds"
 from
   "album"
@@ -351,6 +420,7 @@ from
   "family_member"
 where
   "familyId" = $1
+  and "removedAt" is null
   and "userId" = any ($2::uuid[])
 
 -- FamilyRepository.getAlbumAssetsAddedBy
@@ -373,6 +443,7 @@ from
   inner join "family" on "family"."id" = "family_member"."familyId"
 where
   "family_member"."userId" = $1
+  and "family_member"."removedAt" is null
 
 -- FamilyRepository.albumHasUsersOutsideFamily
 select
@@ -402,139 +473,8 @@ from
 where
   "owner"."userId" = $1
   and "member"."role" = $2
+  and "member"."removedAt" is null
   and "member"."userId" = any ($3::uuid[])
-
--- FamilyRepository.removeAlbumUsers
-with
-  scope as (
-    select
-      g.*
-    from
-      "family_album_grant" g
-      join "album_user" owner_row on owner_row."albumId" = g."albumId"
-      and owner_row."role" = $1
-    where
-      (
-        g."userId" = $2
-        and owner_row."userId" = any ($3::uuid[])
-      )
-      or (
-        owner_row."userId" = $4
-        and g."userId" = any ($5::uuid[])
-      )
-  ),
-  restored as (
-    update "album_user" au
-    set
-      "role" = s."previousRole"::album_user_role_enum
-    from
-      scope s
-    where
-      s."previousRole" is not null
-      and au."albumId" = s."albumId"
-      and au."userId" = s."userId"
-      and au."role" != $6
-  ),
-  removed as (
-    delete from "album_user" au using scope s
-    where
-      s."previousRole" is null
-      and au."albumId" = s."albumId"
-      and au."userId" = s."userId"
-      and au."role" != $7
-  )
-delete from "family_album_grant" g using scope s
-where
-  g."albumId" = s."albumId"
-  and g."userId" = s."userId"
-
--- FamilyRepository.removeCrossOwnerAlbumAccess
-delete from "album_asset" aa using "album_user" owner_row,
-"asset" a
-where
-  owner_row."albumId" = aa."albumId"
-  and owner_row."role" = $1
-  and a."id" = aa."assetId"
-  and (
-    (
-      owner_row."userId" = $2
-      and a."ownerId" = any ($3::uuid[])
-    )
-    or (
-      owner_row."userId" = any ($4::uuid[])
-      and a."ownerId" = $5
-    )
-  )
-delete from "album_user" au using "album_user" owner_row
-where
-  owner_row."albumId" = au."albumId"
-  and owner_row."role" = $1
-  and owner_row."userId" = any ($2::uuid[])
-  and au."userId" = $3
-  and au."role" != $4
-  and exists (
-    select
-      1
-    from
-      "album_asset" x
-      join "asset" xa on xa."id" = x."assetId"
-    where
-      x."albumId" = au."albumId"
-      and xa."ownerId" = any ($5::uuid[])
-  )
-delete from "family_album_grant" g
-where
-  g."userId" = $1
-  and not exists (
-    select
-      1
-    from
-      "album_user" au
-    where
-      au."albumId" = g."albumId"
-      and au."userId" = g."userId"
-  )
-
--- FamilyRepository.clearCrossOwnerFaces
-with
-  stale as (
-    select
-      p."ownerId",
-      p."personGroupId",
-      p."thumbnailPath"
-    from
-      "person" p
-      join "asset_face" f on f."id" = p."faceAssetId"
-      join "asset" a on a."id" = f."assetId"
-    where
-      (
-        p."ownerId" = $1
-        and a."ownerId" = any ($2::uuid[])
-      )
-      or (
-        p."ownerId" = any ($3::uuid[])
-        and a."ownerId" = $4
-      )
-  ),
-  cleared as (
-    update "person"
-    set
-      "faceAssetId" = null,
-      "thumbnailPath" = ''
-    from
-      stale
-    where
-      "person"."ownerId" = stale."ownerId"
-      and "person"."personGroupId" = stale."personGroupId"
-    returning
-      1
-  )
-select
-  "thumbnailPath"
-from
-  stale
-where
-  "thumbnailPath" != ''
 
 -- FamilyRepository.getCoverSource
 select
@@ -844,6 +784,7 @@ select
 from
   "family_person" fp
   join "family_member" m on m."familyId" = fp."familyId"
+  and m."removedAt" is null
 where
   fp."familyId" = $1
   and fp."personGroupId" = $2
@@ -868,6 +809,7 @@ where
       "family_member"
     where
       "familyId" = $3
+      and "removedAt" is null
   )
 
 -- FamilyRepository.getFamilyPeople
@@ -1283,7 +1225,7 @@ with
                 where
                   v."id" = a."albumThumbnailAssetId"
               )
-            )[1],
+            ) [1],
             (
               array_agg(
                 v."id"
@@ -1291,7 +1233,7 @@ with
                   v."createdAt" desc,
                   v."id" desc
               )
-            )[1]
+            ) [1]
           ) as "coverAssetId"
         from
           "album_asset" aa
@@ -1356,6 +1298,7 @@ select
       "family_member" m
     where
       m."familyId" = f."id"
+      and m."removedAt" is null
   ) as "members",
   (
     select

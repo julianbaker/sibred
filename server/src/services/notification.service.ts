@@ -22,6 +22,8 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
+import { isSignInLocked } from 'src/family/family-membership.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { EmailTemplate } from 'src/repositories/email.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -233,7 +235,11 @@ export class NotificationService extends BaseService {
   }
 
   @OnEvent({ name: 'AlbumUpdate' })
-  async onAlbumUpdate({ id, userIds, recipientIds }: ArgOf<'AlbumUpdate'>) {
+  async onAlbumUpdate({ id, userIds: allUserIds, recipientIds: allRecipientIds }: ArgOf<'AlbumUpdate'>) {
+    // family fork: a removed member stays on the album but hears nothing (no live update, no email)
+    const removed = await this.getRemovedUserIds([...allUserIds, ...allRecipientIds]);
+    const userIds = allUserIds.filter((userId) => !removed.has(userId));
+    const recipientIds = allRecipientIds.filter((userId) => !removed.has(userId));
     for (const userId of userIds) {
       this.websocketRepository.clientSend('on_album_update', userId, id);
     }
@@ -254,6 +260,10 @@ export class NotificationService extends BaseService {
 
   @OnEvent({ name: 'ClusterGroupRequest' })
   async onClusterGroupRequest({ clusterGroupId, userId, senderName }: ArgOf<'ClusterGroupRequest'>) {
+    // family fork: nothing goes to a removed member
+    if (await isSignInLocked(this.familyRepository, userId)) {
+      return;
+    }
     const item = await this.notificationRepository.create({
       userId,
       type: NotificationType.ClusterGroupRequest,
@@ -264,6 +274,10 @@ export class NotificationService extends BaseService {
     });
 
     this.websocketRepository.clientSend('on_notification', userId, mapNotification(item));
+  }
+
+  private async getRemovedUserIds(userIds: string[]): Promise<Set<string>> {
+    return isFamilyEnabled() ? this.familyRepository.getRemovedUserIds(userIds) : new Set();
   }
 
   @OnEvent({ name: 'SessionDelete' })
@@ -309,7 +323,8 @@ export class NotificationService extends BaseService {
   @OnJob({ name: JobName.NotifyUserSignup, queue: QueueName.Notification })
   async handleUserSignup({ id, password }: JobOf<JobName.NotifyUserSignup>) {
     const user = await this.userRepository.get(id, { withDeleted: false });
-    if (!user) {
+    // family fork: no welcome (it carries the password) for an account that was removed before this ran
+    if (!user || (await isSignInLocked(this.familyRepository, id))) {
       return JobStatus.Skipped;
     }
 
@@ -328,6 +343,7 @@ export class NotificationService extends BaseService {
     await this.jobRepository.queue({
       name: JobName.SendMail,
       data: {
+        recipientId: user.id,
         to: user.email,
         subject: 'Welcome to sibred',
         html,
@@ -346,7 +362,8 @@ export class NotificationService extends BaseService {
     }
 
     const recipient = await this.userRepository.get(recipientId, { withDeleted: false });
-    if (!recipient) {
+    // family fork: a removed member stays on albums but is told nothing (no email, no thumbnail)
+    if (!recipient || (await isSignInLocked(this.familyRepository, recipientId))) {
       return JobStatus.Skipped;
     }
 
@@ -377,6 +394,7 @@ export class NotificationService extends BaseService {
     await this.jobRepository.queue({
       name: JobName.SendMail,
       data: {
+        recipientId: recipient.id,
         to: recipient.email,
         subject: `You have been added to a shared album - ${album.albumName}`,
         html,
@@ -397,7 +415,8 @@ export class NotificationService extends BaseService {
     }
 
     const recipient = await this.userRepository.get(recipientId, { withDeleted: false });
-    if (!recipient) {
+    // family fork: a removed member stays on albums but is told nothing (no email, no thumbnail)
+    if (!recipient || (await isSignInLocked(this.familyRepository, recipientId))) {
       return JobStatus.Skipped;
     }
 
@@ -442,6 +461,7 @@ export class NotificationService extends BaseService {
     await this.jobRepository.queue({
       name: JobName.SendMail,
       data: {
+        recipientId: user.id,
         to: user.email,
         subject: `New media has been added to an album - ${album.albumName}`,
         html,
@@ -457,6 +477,11 @@ export class NotificationService extends BaseService {
   async handleSendEmail(data: JobOf<JobName.SendMail>): Promise<JobStatus> {
     const { notifications } = await this.getConfig({ withCache: false });
     if (!notifications.smtp.enabled) {
+      return JobStatus.Skipped;
+    }
+
+    // family fork: a mail queued before its recipient was removed from the family is dropped right before sending
+    if (data.recipientId && (await isSignInLocked(this.familyRepository, data.recipientId))) {
       return JobStatus.Skipped;
     }
 

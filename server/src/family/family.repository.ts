@@ -1,9 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { Insertable, Kysely, RawBuilder, Updateable, sql } from 'kysely';
+import { ExpressionBuilder, Insertable, Kysely, RawBuilder, Updateable, sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { AlbumUserRole, AssetFileType, AssetStatus, AssetType, AssetVisibility, SourceType } from 'src/enum.js';
+import {
+  AlbumUserRole,
+  AssetFileType,
+  AssetStatus,
+  AssetType,
+  AssetVisibility,
+  SourceType,
+  UserStatus,
+} from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
@@ -130,7 +138,89 @@ export class FamilyRepository {
       .innerJoin('family', 'family.id', 'family_member.familyId')
       .select(['family_member.familyId', 'family.clusterGroupId', 'family_member.role'])
       .where('family_member.userId', '=', userId)
+      .where('family_member.removedAt', 'is', null)
       .executeTakeFirst();
+  }
+
+  /**
+  True when a family admin removed this user: their sign-in is locked (password, passkey, session token, API key).
+  False for everyone else, including people who were never in a family.
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isSignInLocked(userId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('family_member')
+      .select('family_member.userId')
+      .where('family_member.userId', '=', userId)
+      .where('family_member.removedAt', 'is not', null)
+      .executeTakeFirst();
+    return !!row;
+  }
+
+  /**
+  True when this user may not sign in with a password, OAuth or a passkey: they were removed from the family (their
+  sign-in is locked), or a family exists and they belong to no family at all (an account whose join failed halfway
+  must not be usable until startup repairs it). Without a family nobody is refused, so a server that has not set
+  its family up yet works as stock Immich. Sessions and API keys that already exist are not touched by the second
+  case; only the removal locks those (`isSignInLocked`).
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isLoginRefused(userId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('user')
+      .select('user.id')
+      .where('user.id', '=', userId)
+      .where((eb) =>
+        eb.or([
+          eb.exists(
+            eb
+              .selectFrom('family_member')
+              .select(sql.lit(1).as('one'))
+              .whereRef('family_member.userId', '=', 'user.id')
+              .where('family_member.removedAt', 'is not', null),
+          ),
+          eb.and([
+            eb.exists(eb.selectFrom('family').select(sql.lit(1).as('one'))),
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('family_member')
+                  .select(sql.lit(1).as('one'))
+                  .whereRef('family_member.userId', '=', 'user.id'),
+              ),
+            ),
+          ]),
+        ]),
+      )
+      .executeTakeFirst();
+    return !!row;
+  }
+
+  /** Accounts that belong to no family (not even as a removed member), oldest first: what startup repairs. */
+  @GenerateSql()
+  getUnattachedUsers() {
+    return this.db
+      .selectFrom('user')
+      .select(['user.id', 'user.email'])
+      .where('user.deletedAt', 'is', null)
+      .where((eb) => eb.not(eb.exists(eb.selectFrom('family_member').whereRef('family_member.userId', '=', 'user.id'))))
+      .orderBy('user.createdAt', 'asc')
+      .execute();
+  }
+
+  /** Which of these users were removed from the family (their sign-in is locked). */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async getRemovedUserIds(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) {
+      return new Set();
+    }
+    const rows = await this.db
+      .selectFrom('family_member')
+      .select('userId')
+      .where('userId', '=', anyUuid(userIds))
+      .where('removedAt', 'is not', null)
+      .execute();
+    return new Set(rows.map(({ userId }) => userId));
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
@@ -172,18 +262,50 @@ export class FamilyRepository {
         'family_member.addedById',
         'user.name',
         'user.email',
+        'user.isAdmin',
       ])
       .where('family_member.familyId', '=', familyId)
+      .where('family_member.removedAt', 'is', null)
       .orderBy('family_member.createdAt', 'asc')
       .execute();
   }
 
+  /**
+  People a family admin removed (sign-in locked, photos still in the family), newest removal first, with whether an
+  account deletion is pending (Immich's delayed deletion: the user is soft-deleted until the server's delay passes).
+  */
   @GenerateSql({ params: [DummyValue.UUID] })
-  getMemberIds(familyId: string): Promise<string[]> {
+  getRemovedMembers(familyId: string) {
+    return this.db
+      .selectFrom('family_member')
+      .innerJoin('user', 'user.id', 'family_member.userId')
+      .select([
+        'family_member.userId',
+        'family_member.role',
+        'family_member.removedAt',
+        'user.name',
+        'user.email',
+        'user.deletedAt',
+        'user.isAdmin',
+        'user.status',
+      ])
+      .where('family_member.familyId', '=', familyId)
+      .where('family_member.removedAt', 'is not', null)
+      .orderBy('family_member.removedAt', 'desc')
+      .execute();
+  }
+
+  /**
+  The ids of the family's current members. Removed members are left out unless `includeRemoved` is set: that is
+  for "whose photos does the family hold" (their photos stay), never for "who is in the family now".
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getMemberIds(familyId: string, { includeRemoved = false }: { includeRemoved?: boolean } = {}): Promise<string[]> {
     return this.db
       .selectFrom('family_member')
       .select('userId')
       .where('familyId', '=', familyId)
+      .$if(!includeRemoved, (qb) => qb.where('removedAt', 'is', null))
       .execute()
       .then((rows) => rows.map(({ userId }) => userId));
   }
@@ -200,21 +322,19 @@ export class FamilyRepository {
     return this.db.insertInto('family_member').values(member).returningAll().executeTakeFirstOrThrow();
   }
 
-  updateRole(userId: string, role: FamilyRole) {
-    return this.db
-      .updateTable('family_member')
-      .set({ role })
-      .where('userId', '=', userId)
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
-
-  async removeMember(userId: string): Promise<void> {
-    await this.db.deleteFrom('family_member').where('userId', '=', userId).execute();
-  }
-
   private async lockFamily(trx: Kysely<DB>, familyId: string) {
     await trx.selectFrom('family').select('id').where('id', '=', familyId).forUpdate().executeTakeFirst();
+  }
+
+  /** The user's current (not removed) membership of the family, read inside a transaction that holds the family lock. */
+  private getActiveMember(trx: Kysely<DB>, familyId: string, userId: string) {
+    return trx
+      .selectFrom('family_member')
+      .select('role')
+      .where('familyId', '=', familyId)
+      .where('userId', '=', userId)
+      .where('removedAt', 'is', null)
+      .executeTakeFirst();
   }
 
   /** Users who share the family's cluster group without being members (the family's boundary is broken). */
@@ -305,6 +425,7 @@ export class FamilyRepository {
         .selectFrom('family_member')
         .select(['userId', 'role'])
         .where('familyId', '=', familyId)
+        .where('removedAt', 'is', null)
         .execute();
       const member = members.find((item) => item.userId === userId);
       if (!member) {
@@ -344,20 +465,21 @@ export class FamilyRepository {
   }
 
   /**
-  Removes a member in one transaction, with the family row locked (the last admin cannot go, even with
-  two removals at once): restores the sharing the family wrote for them, cuts what the albums and face
-  crops they shared with the rest of the family would still reveal, deletes the membership and records it.
-  `staleCrops` are the cached face crops that were cleared (files for the caller to delete). The caller
-  then moves the user to a cluster group of their own.
+  Removes a member in one transaction, with the family row locked (the last admin cannot go, even with two
+  removals at once). Removing locks the person's sign-in; it undoes none of the family's sharing, because their
+  photos stay in the family: the row stays with the role they had (for Restore) and is marked removed, their
+  sessions and API keys go, invites they made are revoked, requests they made are declined, and it is recorded.
+  Returns the ids of the sessions that were revoked, so open pages can be told.
   */
   async removeMemberChecked(
     familyId: string,
     userId: string,
     actorId: string,
   ): Promise<
-    | { result: 'removed'; role: FamilyRole; staleCrops: string[] }
+    | { result: 'removed'; role: FamilyRole; sessionIds: string[] }
     | { result: 'not-a-member' }
     | { result: 'last-admin' }
+    | { result: 'server-admin' }
   > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
@@ -365,6 +487,7 @@ export class FamilyRepository {
         .selectFrom('family_member')
         .select(['userId', 'role'])
         .where('familyId', '=', familyId)
+        .where('removedAt', 'is', null)
         .execute();
       const member = members.find((item) => item.userId === userId);
       if (!member) {
@@ -373,33 +496,273 @@ export class FamilyRepository {
       if (member.role === FamilyRole.Admin && members.filter((item) => item.role === FamilyRole.Admin).length === 1) {
         return { result: 'last-admin' as const };
       }
-      const otherIds = members.map((item) => item.userId).filter((id) => id !== userId);
-      await this.removePartnerMesh(userId, otherIds, trx);
-      await this.removeAlbumUsers(userId, otherIds, trx);
-      await this.removeCrossOwnerAlbumAccess(userId, otherIds, trx);
-      // the albums they own are no longer published to a family they are not in
+      // a server admin cannot be removed; checked on the locked user row, so a promotion in flight cannot slip past
+      const target = await trx
+        .selectFrom('user')
+        .select('isAdmin')
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (target?.isAdmin) {
+        return { result: 'server-admin' as const };
+      }
+
+      await trx
+        .updateTable('family_member')
+        .set({ removedAt: new Date(), removedById: actorId })
+        .where('userId', '=', userId)
+        .execute();
+
+      // sign-in is locked at every check; sessions and API keys also go now, so nothing stays signed in
+      const sessions = await trx.deleteFrom('session').where('userId', '=', userId).returning('id').execute();
+      await trx.deleteFrom('api_key').where('userId', '=', userId).execute();
+
+      // invites they made stop working; requests they made are declined (an approved link of theirs is revoked too)
+      const revokedInvites = await trx
+        .updateTable('family_invite')
+        .set({ revokedAt: new Date() })
+        .where('familyId', '=', familyId)
+        .where('revokedAt', 'is', null)
+        .where((eb) =>
+          eb.or([
+            eb('createdById', '=', userId),
+            // the link an admin made for a request of theirs is theirs to give out: it goes with them
+            eb(
+              'id',
+              'in',
+              eb
+                .selectFrom('family_invite_request')
+                .select('inviteId as id')
+                .where('requestedById', '=', userId)
+                .where('status', '=', FamilyInviteRequestStatus.Approved)
+                .where('inviteId', 'is not', null),
+            ),
+          ]),
+        )
+        .returning('id')
+        .execute();
+      if (revokedInvites.length > 0) {
+        await trx
+          .updateTable('family_invite_request')
+          .set({ inviteToken: null })
+          .where('inviteId', '=', anyUuid(revokedInvites.map(({ id }) => id)))
+          .execute();
+      }
+      const declinedRequests = await trx
+        .updateTable('family_invite_request')
+        .set({ status: FamilyInviteRequestStatus.Declined, decidedById: actorId, decidedAt: new Date() })
+        .where('familyId', '=', familyId)
+        .where('requestedById', '=', userId)
+        .where('status', '=', FamilyInviteRequestStatus.Pending)
+        .returning('id')
+        .execute();
+
+      await trx
+        .insertInto('family_history')
+        .values([
+          {
+            familyId,
+            userId: actorId,
+            action: FamilyHistoryAction.MemberRemove,
+            entityType: 'user',
+            entityId: userId,
+            before: { role: member.role },
+            after: null,
+          },
+          ...revokedInvites.map(({ id }) => ({
+            familyId,
+            userId: actorId,
+            action: FamilyHistoryAction.InviteRevoke,
+            entityType: 'invite',
+            entityId: id,
+            before: null,
+            after: { reason: 'creator or requester removed' },
+          })),
+          ...declinedRequests.map(({ id }) => ({
+            familyId,
+            userId: actorId,
+            action: FamilyHistoryAction.InviteRequestDecline,
+            entityType: 'invite-request',
+            entityId: id,
+            before: { status: FamilyInviteRequestStatus.Pending },
+            after: { status: FamilyInviteRequestStatus.Declined, reason: 'requester removed' },
+          })),
+        ])
+        .execute();
+      return { result: 'removed' as const, role: member.role as FamilyRole, sessionIds: sessions.map(({ id }) => id) };
+    });
+  }
+
+  /**
+  Brings a removed member back, with the role they had, and records it. Their sign-in works again with the same
+  password. Invites they made stay revoked and requests stay declined.
+
+  One transaction under the family lock, with the acting admin and the removal rechecked and the user row locked:
+  a pending account deletion is cancelled here (account and albums), and an account the purge job has already
+  claimed (status Removing) is refused, so a restore never half-succeeds against a delete in flight.
+  */
+  async restoreMemberChecked(
+    familyId: string,
+    userId: string,
+    actorId: string,
+  ): Promise<
+    | { result: 'restored'; role: FamilyRole; accountRestored: boolean }
+    | { result: 'not-removed' }
+    | { result: 'not-admin' }
+    | { result: 'purging' }
+  > {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      const actor = await this.getActiveMember(trx, familyId, actorId);
+      if (actor?.role !== FamilyRole.Admin) {
+        return { result: 'not-admin' as const };
+      }
+      const account = await trx
+        .selectFrom('user')
+        .select(['status', 'deletedAt'])
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      const member = await trx
+        .selectFrom('family_member')
+        .select('role')
+        .where('familyId', '=', familyId)
+        .where('userId', '=', userId)
+        .where('removedAt', 'is not', null)
+        .executeTakeFirst();
+      if (!account || !member) {
+        return { result: 'not-removed' as const };
+      }
+      if (account.status === UserStatus.Removing) {
+        return { result: 'purging' as const };
+      }
+
+      const accountRestored = !!account.deletedAt;
+      if (accountRestored) {
+        await trx.updateTable('album').set({ deletedAt: null }).where(this.isAlbumOwnedBy(userId)).execute();
+        await trx
+          .updateTable('user')
+          .set({ status: UserStatus.Active, deletedAt: null })
+          .where('id', '=', userId)
+          .execute();
+      }
+
+      await trx
+        .updateTable('family_member')
+        .set({ removedAt: null, removedById: null })
+        .where('userId', '=', userId)
+        .execute();
+      // anything that raced the removal (a session made as it happened) must not come back with them
+      await trx.deleteFrom('session').where('userId', '=', userId).execute();
+      await trx.deleteFrom('api_key').where('userId', '=', userId).execute();
+      // their own person rows catch up with what the family changed while they were away (names, birth dates and
+      // hidden flags are skipped for removed members)
       await sql`
-        update "family_album" fa set "publishedAt" = null, "publishedBy" = null
-        from "album_user" owner_row
-        where owner_row."albumId" = fa."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
-          and owner_row."userId" = ${userId}
+        update "person" set "isHidden" = fp."isHidden"
+        from "family_person" fp
+        where "person"."ownerId" = ${userId}
+          and "person"."personGroupId" = fp."personGroupId"
+          and fp."familyId" = ${familyId}
+          and "person"."isHidden" is distinct from fp."isHidden"
       `.execute(trx);
-      const staleCrops = await this.clearCrossOwnerFaces(userId, otherIds, trx);
-      await trx.deleteFrom('family_member').where('userId', '=', userId).execute();
       await trx
         .insertInto('family_history')
         .values({
           familyId,
           userId: actorId,
-          action: FamilyHistoryAction.MemberRemove,
+          action: FamilyHistoryAction.MemberRestore,
+          entityType: 'user',
+          entityId: userId,
+          before: null,
+          after: { role: member.role },
+        })
+        .execute();
+      return { result: 'restored' as const, role: member.role as FamilyRole, accountRestored };
+    });
+  }
+
+  /**
+  Starts Immich's delayed deletion of a removed member's account in one transaction under the family lock (the
+  same one Restore takes): the acting admin and the removal are rechecked and the user row is locked, so a
+  concurrent Restore, promotion to server admin or purge claim cannot interleave. The account is soft-deleted
+  (status Deleted) and its albums hidden, as Administration does; the purge job removes it after the server's delay.
+  */
+  async deleteRemovedAccountChecked(
+    familyId: string,
+    userId: string,
+    actorId: string,
+  ): Promise<
+    | { result: 'started'; role: FamilyRole }
+    | { result: 'not-removed' }
+    | { result: 'not-admin' }
+    | { result: 'server-admin' }
+    | { result: 'pending' }
+    | { result: 'purging' }
+  > {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      const actor = await this.getActiveMember(trx, familyId, actorId);
+      if (actor?.role !== FamilyRole.Admin) {
+        return { result: 'not-admin' as const };
+      }
+      const account = await trx
+        .selectFrom('user')
+        .select(['isAdmin', 'status', 'deletedAt'])
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      const member = await trx
+        .selectFrom('family_member')
+        .select('role')
+        .where('familyId', '=', familyId)
+        .where('userId', '=', userId)
+        .where('removedAt', 'is not', null)
+        .executeTakeFirst();
+      if (!account || !member) {
+        return { result: 'not-removed' as const };
+      }
+      if (account.isAdmin) {
+        return { result: 'server-admin' as const };
+      }
+      if (account.status === UserStatus.Removing) {
+        return { result: 'purging' as const };
+      }
+      if (account.deletedAt) {
+        return { result: 'pending' as const };
+      }
+
+      await trx
+        .updateTable('user')
+        .set({ status: UserStatus.Deleted, deletedAt: new Date() })
+        .where('id', '=', userId)
+        .execute();
+      await trx.updateTable('album').set({ deletedAt: new Date() }).where(this.isAlbumOwnedBy(userId)).execute();
+      await trx
+        .insertInto('family_history')
+        .values({
+          familyId,
+          userId: actorId,
+          action: FamilyHistoryAction.MemberDeleteAccount,
           entityType: 'user',
           entityId: userId,
           before: { role: member.role },
           after: null,
         })
         .execute();
-      return { result: 'removed' as const, role: member.role as FamilyRole, staleCrops };
+      return { result: 'started' as const, role: member.role as FamilyRole };
     });
+  }
+
+  /** Albums the user owns (the album's Owner row is theirs). */
+  private isAlbumOwnedBy(userId: string) {
+    return (eb: ExpressionBuilder<DB, 'album'>) =>
+      eb.exists(
+        eb
+          .selectFrom('album_user')
+          .whereRef('album_user.albumId', '=', 'album.id')
+          .where('album_user.role', '=', AlbumUserRole.Owner)
+          .where('album_user.userId', '=', userId),
+      );
   }
 
   /**
@@ -423,7 +786,8 @@ export class FamilyRepository {
       with desired as (
         select a."userId" as "sharedById", b."userId" as "sharedWithId"
         from "family_member" a
-        join "family_member" b on b."familyId" = a."familyId" and b."userId" != a."userId"
+        -- a removed member's photos stay shared (they are the owner side), but nothing is shared with them
+        join "family_member" b on b."familyId" = a."familyId" and b."userId" != a."userId" and b."removedAt" is null
         where a."familyId" = ${familyId}
       ),
       before as (
@@ -445,39 +809,6 @@ export class FamilyRepository {
     `.execute(db);
   }
 
-  /**
-  Puts the partner rows between a leaving member and the rest of the family back as they were: rows the
-  family created are deleted, rows it switched into the timeline are switched back, and sharing the
-  users set up themselves stays.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
-  async removePartnerMesh(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<void> {
-    if (otherIds.length === 0) {
-      return;
-    }
-
-    await sql`
-      with scope as (
-        select * from "family_partner_grant" g
-        where (g."sharedById" = ${userId} and g."sharedWithId" = ${anyUuid(otherIds)})
-          or (g."sharedWithId" = ${userId} and g."sharedById" = ${anyUuid(otherIds)})
-      ),
-      restored as (
-        update "partner" p set "inTimeline" = false
-        from scope s
-        where s."previousInTimeline" = false and p."sharedById" = s."sharedById" and p."sharedWithId" = s."sharedWithId"
-      ),
-      removed as (
-        delete from "partner" p
-        using scope s
-        where s."previousInTimeline" is null and p."sharedById" = s."sharedById" and p."sharedWithId" = s."sharedWithId"
-      )
-      delete from "family_partner_grant" g
-      using scope s
-      where g."sharedById" = s."sharedById" and g."sharedWithId" = s."sharedWithId"
-    `.execute(db);
-  }
-
   /** True when both users are members of the same family (the pair is part of the managed mesh). */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async isSameFamily(userA: string, userB: string): Promise<boolean> {
@@ -486,7 +817,9 @@ export class FamilyRepository {
       .innerJoin('family_member as b', 'b.familyId', 'a.familyId')
       .select('a.familyId')
       .where('a.userId', '=', userA)
+      .where('a.removedAt', 'is', null)
       .where('b.userId', '=', userB)
+      .where('b.removedAt', 'is', null)
       .executeTakeFirst();
     return !!row;
   }
@@ -516,7 +849,8 @@ export class FamilyRepository {
         join "family_album" fa on fa."albumId" = album."id" and fa."publishedAt" is not null
         join "album_user" owner_row on owner_row."albumId" = album."id" and owner_row."role" = ${AlbumUserRole.Owner}
         join "family_member" owner on owner."userId" = owner_row."userId" and owner."familyId" = ${familyId}
-        join "family_member" m on m."familyId" = ${familyId} and m."userId" != owner_row."userId"
+        -- albums of a removed owner stay published (owner side), but nobody removed is added to an album
+        join "family_member" m on m."familyId" = ${familyId} and m."userId" != owner_row."userId" and m."removedAt" is null
         where album."deletedAt" is null
         ${albumId ? sql`and album."id" = ${albumId}` : sql``}
       ),
@@ -582,6 +916,18 @@ export class FamilyRepository {
             .select(sql<string[]>`coalesce(array_agg(editor."userId"), '{}')`.as('ids'))
             .whereRef('editor.albumId', '=', 'album.id')
             .where('editor.role', '=', sql.lit(AlbumUserRole.Editor))
+            // a removed member's grant is kept for Restore but is not listed: nobody edits as them meanwhile
+            .where((eb) =>
+              eb.not(
+                eb.exists(
+                  eb
+                    .selectFrom('family_member as removed')
+                    .select(sql.lit(1).as('one'))
+                    .whereRef('removed.userId', '=', 'editor.userId')
+                    .where('removed.removedAt', 'is not', null),
+                ),
+              ),
+            )
             .as('editorIds'),
       ])
       .where('album.id', '=', albumId)
@@ -633,6 +979,7 @@ export class FamilyRepository {
       .selectFrom('family_member')
       .select(['userId', 'role'])
       .where('familyId', '=', familyId)
+      .where('removedAt', 'is', null)
       .where('userId', '=', anyUuid(userIds))
       .execute();
     return new Map(rows.map(({ userId, role }) => [userId, role as FamilyRole]));
@@ -701,6 +1048,43 @@ export class FamilyRepository {
     });
   }
 
+  /**
+  Takes the retained Editor grant of a removed member off a published album (they come back as a Viewer, as every
+  editor taken off does). The removed member is not listed as an editor, but their grant is kept for Restore until
+  the owner revokes it here. Returns false when the album is not published; nothing changes for anyone else.
+  */
+  async revokeRemovedEditor(familyId: string, albumId: string, userId: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      const row = await trx
+        .selectFrom('family_album')
+        .select('publishedAt')
+        .where('albumId', '=', albumId)
+        .executeTakeFirst();
+      if (!row?.publishedAt) {
+        return false;
+      }
+      await trx
+        .updateTable('album_user')
+        .set({ role: AlbumUserRole.Viewer })
+        .where('albumId', '=', albumId)
+        .where('userId', '=', userId)
+        .where('role', '=', AlbumUserRole.Editor)
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('family_member')
+              .select(sql.lit(1).as('one'))
+              .where('family_member.familyId', '=', familyId)
+              .where('family_member.userId', '=', userId)
+              .where('family_member.removedAt', 'is not', null),
+          ),
+        )
+        .execute();
+      return true;
+    });
+  }
+
   private async writeAlbumEditors(trx: Kysely<DB>, familyId: string, albumId: string, editorIds: string[]) {
     await sql`
       with target as (
@@ -708,7 +1092,7 @@ export class FamilyRepository {
           (case when au."userId" = any(${editorIds}::uuid[]) and m."role" != ${FamilyRole.Viewer}
             then ${AlbumUserRole.Editor} else ${AlbumUserRole.Viewer} end)::album_user_role_enum as "role"
         from "album_user" au
-        join "family_member" m on m."userId" = au."userId" and m."familyId" = ${familyId}
+        join "family_member" m on m."userId" = au."userId" and m."familyId" = ${familyId} and m."removedAt" is null
         where au."albumId" = ${albumId} and au."role" != ${AlbumUserRole.Owner}
       ),
       changed as (select * from target where "prev" != "role"),
@@ -793,6 +1177,7 @@ export class FamilyRepository {
       .selectFrom('family_member')
       .select('userId')
       .where('familyId', '=', owner.familyId)
+      .where('removedAt', 'is', null)
       .where('userId', '=', anyUuid(userIds))
       .execute();
     const inside = new Set(members.map(({ userId }) => userId));
@@ -835,123 +1220,10 @@ export class FamilyRepository {
       .select('member.userId')
       .where('owner.userId', '=', ownerId)
       .where('member.role', '=', FamilyRole.Viewer)
+      .where('member.removedAt', 'is', null)
       .where('member.userId', '=', anyUuid(userIds))
       .execute();
     return new Set(rows.map(({ userId }) => userId));
-  }
-
-  /**
-  Puts album sharing between a leaving member and the rest of the family back as it was: album users
-  the family added are removed, roles it changed are set back, and sharing the album owners set up
-  themselves stays.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
-  async removeAlbumUsers(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<void> {
-    if (otherIds.length === 0) {
-      return;
-    }
-
-    await sql`
-      with scope as (
-        select g.* from "family_album_grant" g
-        join "album_user" owner_row on owner_row."albumId" = g."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
-        where (g."userId" = ${userId} and owner_row."userId" = ${anyUuid(otherIds)})
-          or (owner_row."userId" = ${userId} and g."userId" = ${anyUuid(otherIds)})
-      ),
-      restored as (
-        update "album_user" au set "role" = s."previousRole"::album_user_role_enum
-        from scope s
-        where s."previousRole" is not null and au."albumId" = s."albumId" and au."userId" = s."userId"
-          and au."role" != ${AlbumUserRole.Owner}
-      ),
-      removed as (
-        delete from "album_user" au
-        using scope s
-        where s."previousRole" is null and au."albumId" = s."albumId" and au."userId" = s."userId"
-          and au."role" != ${AlbumUserRole.Owner}
-      )
-      delete from "family_album_grant" g
-      using scope s
-      where g."albumId" = s."albumId" and g."userId" = s."userId"
-    `.execute(db);
-  }
-
-  /**
-  A leaving member and the rest of the family stop reaching each other's photos through albums. Photos
-  of the remaining members are taken out of albums the leaver owns, and the leaver's photos out of the
-  remaining members' albums. The leaver also goes from remaining members' albums that still hold a
-  remaining member's photo (sharing the owner added by hand, which the grant records leave alone).
-  Only album-to-photo links and the leaver's share rows go, never an album or a photo. Done at removal
-  rather than in the access check: every path that opens a photo through an album (download, view,
-  search, sync) is then right without a new predicate on each of them, and nothing else about the
-  albums changes. An album thumbnail that was one of the removed photos is replaced by stock's
-  `updateThumbnails` the next time the album is read.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
-  async removeCrossOwnerAlbumAccess(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<void> {
-    if (otherIds.length === 0) {
-      return;
-    }
-
-    await sql`
-      delete from "album_asset" aa
-      using "album_user" owner_row, "asset" a
-      where owner_row."albumId" = aa."albumId" and owner_row."role" = ${AlbumUserRole.Owner} and a."id" = aa."assetId"
-        and ((owner_row."userId" = ${userId} and a."ownerId" = ${anyUuid(otherIds)})
-          or (owner_row."userId" = ${anyUuid(otherIds)} and a."ownerId" = ${userId}))
-    `.execute(db);
-
-    await sql`
-      delete from "album_user" au
-      using "album_user" owner_row
-      where owner_row."albumId" = au."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
-        and owner_row."userId" = ${anyUuid(otherIds)}
-        and au."userId" = ${userId} and au."role" != ${AlbumUserRole.Owner}
-        and exists (
-          select 1 from "album_asset" x join "asset" xa on xa."id" = x."assetId"
-          where x."albumId" = au."albumId" and xa."ownerId" = ${anyUuid(otherIds)}
-        )
-    `.execute(db);
-
-    // the grant records of the rows just deleted
-    await sql`
-      delete from "family_album_grant" g
-      where g."userId" = ${userId} and not exists (
-        select 1 from "album_user" au where au."albumId" = g."albumId" and au."userId" = g."userId"
-      )
-    `.execute(db);
-  }
-
-  /**
-  A face crop is cut from a photo, so a person copy whose cover face is on a photo of someone on the
-  other side of the removal (the leaver's copy on a remaining member's photo, or a remaining member's
-  copy on the leaver's photo) forgets the cover and its crop. Returns the crop files to delete. Covers on
-  photos the copy's owner owns are kept, and so are covers on third members' photos for the remaining
-  members (the family still shares those).
-  */
-  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
-  async clearCrossOwnerFaces(userId: string, otherIds: string[], db: Kysely<DB> = this.db): Promise<string[]> {
-    if (otherIds.length === 0) {
-      return [];
-    }
-
-    const { rows } = await sql<{ thumbnailPath: string }>`
-      with stale as (
-        select p."ownerId", p."personGroupId", p."thumbnailPath"
-        from "person" p
-        join "asset_face" f on f."id" = p."faceAssetId"
-        join "asset" a on a."id" = f."assetId"
-        where (p."ownerId" = ${userId} and a."ownerId" = ${anyUuid(otherIds)})
-          or (p."ownerId" = ${anyUuid(otherIds)} and a."ownerId" = ${userId})
-      ), cleared as (
-        update "person" set "faceAssetId" = null, "thumbnailPath" = ''
-        from stale
-        where "person"."ownerId" = stale."ownerId" and "person"."personGroupId" = stale."personGroupId"
-        returning 1
-      )
-      select "thumbnailPath" from stale where "thumbnailPath" != ''
-    `.execute(db);
-    return rows.map(({ thumbnailPath }) => thumbnailPath);
   }
 
   /** The owner of the photo a person copy's cover face is cut from (none when it has no cover face). */
@@ -1207,8 +1479,34 @@ export class FamilyRepository {
 
   // invites
 
-  createInvite(invite: Insertable<FamilyInviteTable>) {
-    return this.db.insertInto('family_invite').values(invite).returningAll().executeTakeFirstOrThrow();
+  /**
+  Creates an invite and records it in one transaction under the family lock, which removals also take: an admin
+  who was removed (or demoted) a moment ago cannot leave an invite behind. Returns nothing then.
+  */
+  async createInviteChecked(invite: Insertable<FamilyInviteTable>, history: Record<string, unknown>) {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, invite.familyId);
+      const actor = invite.createdById
+        ? await this.getActiveMember(trx, invite.familyId, invite.createdById)
+        : undefined;
+      if (actor?.role !== FamilyRole.Admin) {
+        return;
+      }
+      const created = await trx.insertInto('family_invite').values(invite).returningAll().executeTakeFirstOrThrow();
+      await trx
+        .insertInto('family_history')
+        .values({
+          familyId: invite.familyId,
+          userId: invite.createdById,
+          action: FamilyHistoryAction.InviteCreate,
+          entityType: 'invite',
+          entityId: created.id,
+          before: null,
+          after: { ...history, expiresAt: created.expiresAt },
+        })
+        .execute();
+      return created;
+    });
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
@@ -1313,8 +1611,36 @@ export class FamilyRepository {
 
   // invite requests
 
-  createInviteRequest(request: Insertable<FamilyInviteRequestTable>) {
-    return this.db.insertInto('family_invite_request').values(request).returningAll().executeTakeFirstOrThrow();
+  /**
+  Creates an invite request and records it, under the family lock removals take: a member removed a moment ago
+  (or turned into a Viewer) cannot leave a pending request behind. Returns nothing then.
+  */
+  async createInviteRequestChecked(request: Insertable<FamilyInviteRequestTable>) {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, request.familyId);
+      const requester = await this.getActiveMember(trx, request.familyId, request.requestedById);
+      if (!requester || requester.role === FamilyRole.Viewer) {
+        return;
+      }
+      const created = await trx
+        .insertInto('family_invite_request')
+        .values(request)
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      await trx
+        .insertInto('family_history')
+        .values({
+          familyId: request.familyId,
+          userId: request.requestedById,
+          action: FamilyHistoryAction.InviteRequestCreate,
+          entityType: 'invite-request',
+          entityId: created.id,
+          before: null,
+          after: { name: created.name, personId: created.personId },
+        })
+        .execute();
+      return created;
+    });
   }
 
   @GenerateSql({ params: [DummyValue.UUID, { requestedById: DummyValue.UUID }] })
@@ -1376,13 +1702,26 @@ export class FamilyRepository {
     decidedById: string,
   ) {
     return this.db.transaction().execute(async (trx) => {
+      // the family lock removals take: a removal of the approving admin or the requester finishes first, and
+      // then there is nothing pending to approve (or no admin to approve it)
+      await this.lockFamily(trx, familyId);
+      const approver = await this.getActiveMember(trx, familyId, decidedById);
+      if (approver?.role !== FamilyRole.Admin) {
+        return;
+      }
       const pending = await trx
         .selectFrom('family_invite_request')
-        .select('id')
-        .where('id', '=', id)
-        .where('familyId', '=', familyId)
-        .where('status', '=', FamilyInviteRequestStatus.Pending)
-        .forUpdate()
+        .innerJoin('family_member', (join) =>
+          join
+            .onRef('family_member.userId', '=', 'family_invite_request.requestedById')
+            .onRef('family_member.familyId', '=', 'family_invite_request.familyId'),
+        )
+        .select('family_invite_request.id')
+        .where('family_invite_request.id', '=', id)
+        .where('family_invite_request.familyId', '=', familyId)
+        .where('family_invite_request.status', '=', FamilyInviteRequestStatus.Pending)
+        .where('family_member.removedAt', 'is', null)
+        .forUpdate('family_invite_request')
         .executeTakeFirst();
       if (!pending) {
         return;
@@ -1471,7 +1810,7 @@ export class FamilyRepository {
         case when length(fp."birthDate") = 10 then fp."birthDate"::date end,
         fp."isHidden"
       from "family_person" fp
-      join "family_member" m on m."familyId" = fp."familyId"
+      join "family_member" m on m."familyId" = fp."familyId" and m."removedAt" is null
       where fp."familyId" = ${familyId}
       ${personGroupId ? sql`and fp."personGroupId" = ${personGroupId}` : sql``}
       on conflict ("ownerId", "personGroupId") do update
@@ -1494,7 +1833,7 @@ export class FamilyRepository {
     await sql`
       update "person" set "isHidden" = ${isHidden}
       where "personGroupId" = ${personGroupId}
-        and "ownerId" in (select "userId" from "family_member" where "familyId" = ${familyId})
+        and "ownerId" in (select "userId" from "family_member" where "familyId" = ${familyId} and "removedAt" is null)
     `.execute(this.db);
   }
 
@@ -2127,7 +2466,7 @@ export class FamilyRepository {
       select
         f."id" as "familyId",
         f."name" as "familyName",
-        (select count(*)::int from "family_member" m where m."familyId" = f."id") as "members",
+        (select count(*)::int from "family_member" m where m."familyId" = f."id" and m."removedAt" is null) as "members",
         (select count(*)::int from "asset" a join "family_member" m on m."userId" = a."ownerId"
           where m."familyId" = f."id" and a."deletedAt" is null) as "assets",
         (select count(*)::int from "family_person" fp where fp."familyId" = f."id") as "people",

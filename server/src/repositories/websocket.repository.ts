@@ -93,6 +93,10 @@ export class WebsocketRepository implements OnGatewayConnection, OnGatewayDiscon
       if (auth.session) {
         await client.join(auth.session.id);
       }
+      // family fork: authentication and joining the rooms are not atomic. A member removed in between had their
+      // sockets dropped before this one joined its rooms, so ask again now that it has: a socket that joined
+      // earlier is dropped by the removal itself
+      await this.authenticate(client);
       await this.eventRepository.emit('WebsocketConnect', { userId: auth.user.id });
     } catch (error: Error | any) {
       this.logger.error(`Websocket connection error: ${error}`, error?.stack);
@@ -109,6 +113,11 @@ export class WebsocketRepository implements OnGatewayConnection, OnGatewayDiscon
   // family fork: `room` may be a list, so family members hear about each other's uploads
   clientSend<T extends keyof ClientEventMap>(event: T, room: string | string[], ...data: ClientEventMap[T]) {
     this.server?.to(room).emit(event, ...data);
+  }
+
+  /** family fork: drops every open socket of a user (a removed family member), so nothing stays connected as them */
+  disconnectUser(userId: string) {
+    this.server?.in(userId).disconnectSockets(true);
   }
 
   clientBroadcast<T extends keyof ClientEventMap>(event: T, ...data: ClientEventMap[T]) {

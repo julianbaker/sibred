@@ -63,7 +63,11 @@ export class FamilyAlbumService extends BaseService {
   async addEditors(auth: AuthDto, albumId: string, dto: FamilyAlbumEditorsDto): Promise<FamilyAlbumResponseDto> {
     const { familyId } = await this.requireOwner(auth, albumId, CONTRIBUTOR_ROLES);
     const added = await this.validEditors(auth, familyId, dto.userIds);
-    if (!(await this.familyRepository.setAlbumEditors(familyId, albumId, (current) => [...new Set([...current, ...added])]))) {
+    if (
+      !(await this.familyRepository.setAlbumEditors(familyId, albumId, (current) => [
+        ...new Set([...current, ...added]),
+      ]))
+    ) {
       throw new BadRequestException('Only a Family album has editors');
     }
     return this.map(auth, albumId);
@@ -72,7 +76,14 @@ export class FamilyAlbumService extends BaseService {
   /** Takes one editor off a published album (they stay a viewer), leaving the others as they are. */
   async removeEditor(auth: AuthDto, albumId: string, userId: string): Promise<FamilyAlbumResponseDto> {
     const { familyId } = await this.requireOwner(auth, albumId, CONTRIBUTOR_ROLES);
-    if (!(await this.familyRepository.setAlbumEditors(familyId, albumId, (current) => current.filter((id) => id !== userId)))) {
+    // a removed member's grant is kept for Restore and not listed; this is how the owner takes it away
+    const removed = await this.familyRepository.getRemovedUserIds([userId]);
+    const changed = removed.has(userId)
+      ? await this.familyRepository.revokeRemovedEditor(familyId, albumId, userId)
+      : await this.familyRepository.setAlbumEditors(familyId, albumId, (current) =>
+          current.filter((id) => id !== userId),
+        );
+    if (!changed) {
       throw new BadRequestException('Only a Family album has editors');
     }
     return this.map(auth, albumId);

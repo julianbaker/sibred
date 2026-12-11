@@ -30,6 +30,16 @@ export class FamilyMemberTable {
   @ForeignKeyColumn(() => UserTable, { onDelete: 'SET NULL', onUpdate: 'CASCADE', nullable: true })
   addedById!: string | null;
 
+  /**
+  Set when a family admin removed the member: their sign-in is locked and they are out of the member lists, but
+  their photos stay in the family and the row (with the role they had) stays so Restore can bring them back.
+  */
+  @Column({ type: 'timestamp with time zone', nullable: true })
+  removedAt!: Timestamp | null;
+
+  @ForeignKeyColumn(() => UserTable, { onDelete: 'SET NULL', onUpdate: 'CASCADE', nullable: true })
+  removedById!: string | null;
+
   @CreateDateColumn()
   createdAt!: Generated<Timestamp>;
 

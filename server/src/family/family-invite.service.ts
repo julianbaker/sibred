@@ -182,22 +182,16 @@ export class FamilyInviteService extends BaseService {
     await this.requireServerAddress();
 
     const person = dto.personId ? await this.people().requireInvitablePerson(membership.familyId, dto.personId) : null;
-    const request = await this.familyRepository.createInviteRequest({
+    const request = await this.familyRepository.createInviteRequestChecked({
       familyId: membership.familyId,
       requestedById: auth.user.id,
       name: dto.name,
       note: dto.note || null,
       personId: person?.personGroupId ?? null,
     });
-    await this.familyRepository.addHistory({
-      familyId: membership.familyId,
-      userId: auth.user.id,
-      action: FamilyHistoryAction.InviteRequestCreate,
-      entityType: 'invite-request',
-      entityId: request.id,
-      before: null,
-      after: { name: dto.name, personId: request.personId },
-    });
+    if (!request) {
+      throw new ForbiddenException('You cannot ask for invites');
+    }
     await this.notifyAdmins(membership.familyId, auth.user.name, dto.name);
 
     return this.mapRequest({ ...request, requestedByName: auth.user.name, personName: person?.name ?? null }, null);
@@ -291,25 +285,23 @@ export class FamilyInviteService extends BaseService {
     personId: string | null = null,
   ) {
     const token = this.cryptoRepository.randomBytesAsText(24);
-    const invite = await this.familyRepository.createInvite({
-      familyId: membership.familyId,
-      tokenHash: this.cryptoRepository.hashSha256(token),
-      label,
-      role: options.role,
-      maxUses: options.maxUses,
-      expiresAt: new Date(Date.now() + options.expiresInDays * DAY_MS),
-      createdById,
-      personId,
-    });
-    await this.familyRepository.addHistory({
-      familyId: membership.familyId,
-      userId: createdById,
-      action: FamilyHistoryAction.InviteCreate,
-      entityType: 'invite',
-      entityId: invite.id,
-      before: null,
-      after: { role: options.role, maxUses: options.maxUses, expiresAt: invite.expiresAt, label, personId },
-    });
+    // created under the family lock removals take, with the admin's role rechecked there
+    const invite = await this.familyRepository.createInviteChecked(
+      {
+        familyId: membership.familyId,
+        tokenHash: this.cryptoRepository.hashSha256(token),
+        label,
+        role: options.role,
+        maxUses: options.maxUses,
+        expiresAt: new Date(Date.now() + options.expiresInDays * DAY_MS),
+        createdById,
+        personId,
+      },
+      { role: options.role, maxUses: options.maxUses, label, personId },
+    );
+    if (!invite) {
+      throw new ForbiddenException('Only a family admin can do this');
+    }
     return { invite, token };
   }
 

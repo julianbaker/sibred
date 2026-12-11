@@ -273,6 +273,19 @@ export class UserService extends BaseService {
       return;
     }
 
+    // Sibred: claim the account (status Removing) before deleting anything. A Restore at the same moment either
+    // got there first (nothing to claim, nothing is deleted) or is refused from now on. A forced delete is
+    // already Removing.
+    if (!force) {
+      const claimed = await this.userRepository.claimForDeletion(id, {
+        deletedBefore: DateTime.now().minus({ days: config.user.deleteDelay }).toJSDate(),
+      });
+      if (!claimed) {
+        this.logger.warn(`Skipped user that was restored before deletion: id=${id}`);
+        return;
+      }
+    }
+
     this.logger.log(`Deleting user: ${user.id}`);
 
     const folders = [

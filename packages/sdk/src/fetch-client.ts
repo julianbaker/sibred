@@ -1779,10 +1779,30 @@ export type FaceDto = {
 export type FamilyMemberResponseDto = {
     /** User email */
     email: string;
+    /** Whether the user is a server admin (they cannot be removed from the family) */
+    isAdmin: boolean;
     /** When the user joined the family */
     joinedAt: string;
     /** User name */
     name: string;
+    role: FamilyRole;
+    /** User ID */
+    userId: string;
+};
+export type FamilyRemovedMemberResponseDto = {
+    /** Whether Delete Account is allowed now; false for a server admin or when deletion is already under way */
+    canDeleteAccount: boolean;
+    /** Whether Restore is allowed now; false once the account is being purged and can no longer come back */
+    canRestore: boolean;
+    /** User email */
+    email: string;
+    /** User name */
+    name: string;
+    /** Whether deleting their account has been started (Restore cancels it) */
+    pendingDeletion: boolean;
+    /** When the member was removed */
+    removedAt: string;
+    /** The role they had when removed (Restore gives it back) */
     role: FamilyRole;
     /** User ID */
     userId: string;
@@ -1794,6 +1814,8 @@ export type FamilyResponseDto = {
     members: FamilyMemberResponseDto[];
     /** Family name */
     name: string;
+    /** Members a family admin removed (sign-in locked, photos kept); empty unless the caller is a family admin */
+    removedMembers: FamilyRemovedMemberResponseDto[];
     /** Role of the current user */
     role: FamilyRole;
     /** Custom website wordmark, or null for the default */
@@ -6544,6 +6566,34 @@ export function updateFamilyMember({ id, familyMemberUpdateDto }: {
         method: "PUT",
         body: familyMemberUpdateDto
     })));
+}
+/**
+ * Delete a removed member account
+ */
+export function deleteFamilyMemberAccount({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: FamilyResponseDto;
+    }>(`/family/members/${encodeURIComponent(id)}/account`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Restore a removed member
+ */
+export function restoreFamilyMember({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: FamilyResponseDto;
+    }>(`/family/members/${encodeURIComponent(id)}/restore`, {
+        ...opts,
+        method: "POST"
+    }));
 }
 /**
  * List family people

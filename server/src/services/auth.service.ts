@@ -24,8 +24,9 @@ import {
 import { SystemConfig, defaults } from 'src/dtos/config.dto.js';
 import { UserAdminResponseDto, mapUserAdmin } from 'src/dtos/user.dto.js';
 import { AuthType, ImmichCookie, ImmichHeader, ImmichQuery, JobName, Permission } from 'src/enum.js';
-import { OAuthConfig, OAuthRawProfile } from 'src/repositories/oauth.repository.js';
+import { isLoginRefused } from 'src/family/family-membership.js';
 import { familyRefuseSharedLinks } from 'src/family/family-owner-fields.js';
+import { OAuthConfig, OAuthRawProfile } from 'src/repositories/oauth.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { isGranted } from 'src/utils/access.js';
 import { generateProfileImage } from 'src/utils/profile-image.js';
@@ -65,11 +66,16 @@ export class AuthService extends BaseService {
     }
 
     const user = await this.userRepository.getByEmail(dto.email, { withPassword: true });
+    // family fork: a removed member is treated like an unknown email (same bcrypt work, same error)
+    const locked = !!user && (await isLoginRefused(this.familyRepository, user.id));
     // Always run bcrypt so response time is constant regardless of whether the email
     // is registered, preventing timing-based user enumeration.
-    const isAuthenticated = this.cryptoRepository.compareBcrypt(dto.password, user?.password ?? LOGIN_DUMMY_HASH);
+    const isAuthenticated = this.cryptoRepository.compareBcrypt(
+      dto.password,
+      (locked ? undefined : user?.password) ?? LOGIN_DUMMY_HASH,
+    );
 
-    if (!user || !user.password || !isAuthenticated) {
+    if (!user || locked || !user.password || !isAuthenticated) {
       this.logger.warn(`Failed login attempt for user ${dto.email} from ip address ${details.clientIp}`);
       throw new UnauthorizedException('Incorrect email or password');
     }
@@ -330,6 +336,10 @@ export class AuthService extends BaseService {
     const { autoRegister } = oauth;
     this.logger.debug(`Logging in with OAuth: ${JSON.stringify(profile)}`);
     let user: UserAdmin | undefined = await this.userRepository.getByOAuthId(profile.sub);
+    // family fork: a removed member cannot sign in, and nothing about them is changed (no link, no role sync)
+    if (user && (await isLoginRefused(this.familyRepository, user.id))) {
+      throw new BadRequestException('OAuth authentication failed');
+    }
 
     // link by email
     if (!user && profile.email) {
@@ -337,6 +347,9 @@ export class AuthService extends BaseService {
       if (emailUser) {
         if (emailUser.oauthId) {
           this.logger.debug('OAuth login conflict: email already linked to different account');
+          throw new BadRequestException('OAuth authentication failed');
+        }
+        if (await isLoginRefused(this.familyRepository, emailUser.id)) {
           throw new BadRequestException('OAuth authentication failed');
         }
         user = await this.userRepository.update(emailUser.id, { oauthId: profile.sub });

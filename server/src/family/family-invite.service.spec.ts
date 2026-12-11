@@ -105,7 +105,7 @@ describe(FamilyInviteService.name, () => {
     beforeEach(() => {
       mocks.crypto.randomBytesAsText.mockReturnValue('new-token');
       mocks.family.getFamilyPeople.mockResolvedValue([person()] as never);
-      mocks.family.createInvite.mockImplementation(
+      mocks.family.createInviteChecked.mockImplementation(
         (values) => Promise.resolve({ ...invite, ...values, id: newUuid(), label: values.label ?? null }) as never,
       );
     });
@@ -115,7 +115,10 @@ describe(FamilyInviteService.name, () => {
 
       const result = await sut.create(admin, { ...options, personId });
 
-      expect(mocks.family.createInvite).toHaveBeenCalledWith(expect.objectContaining({ personId }));
+      expect(mocks.family.createInviteChecked).toHaveBeenCalledWith(
+        expect.objectContaining({ personId }),
+        expect.anything(),
+      );
       expect(result).toEqual(
         expect.objectContaining({
           personId,
@@ -131,7 +134,7 @@ describe(FamilyInviteService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: 'data:text/plain,hi' } });
 
       await expect(sut.create(admin, options)).rejects.toThrow('Set the server address before creating invites');
-      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteChecked).not.toHaveBeenCalled();
     });
 
     it('creates an invite without a person as before', async () => {
@@ -139,7 +142,10 @@ describe(FamilyInviteService.name, () => {
 
       const result = await sut.create(admin, options);
 
-      expect(mocks.family.createInvite).toHaveBeenCalledWith(expect.objectContaining({ personId: null }));
+      expect(mocks.family.createInviteChecked).toHaveBeenCalledWith(
+        expect.objectContaining({ personId: null }),
+        expect.anything(),
+      );
       expect(mocks.family.getFamilyPeople).not.toHaveBeenCalled();
       expect(result).toEqual(expect.objectContaining({ personId: null, personName: null }));
     });
@@ -151,7 +157,7 @@ describe(FamilyInviteService.name, () => {
       await expect(sut.create(admin, { ...options, personId })).rejects.toThrow(
         'Ann Smith is already linked to an account',
       );
-      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteChecked).not.toHaveBeenCalled();
     });
 
     it('refuses a pet', async () => {
@@ -159,7 +165,7 @@ describe(FamilyInviteService.name, () => {
       mocks.family.getFamilyPeople.mockResolvedValue([person({ hasPetFaces: true })] as never);
 
       await expect(sut.create(admin, { ...options, personId })).rejects.toBeInstanceOf(BadRequestException);
-      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteChecked).not.toHaveBeenCalled();
     });
 
     it('refuses a person from outside the family', async () => {
@@ -174,7 +180,7 @@ describe(FamilyInviteService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: '' } });
 
       await expect(sut.create(admin, options)).rejects.toThrow('Set the server address before creating invites');
-      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteChecked).not.toHaveBeenCalled();
     });
 
     it('refuses a request for an invite while the server address is not set', async () => {
@@ -184,7 +190,7 @@ describe(FamilyInviteService.name, () => {
       await expect(sut.createRequest(member, { name: 'Ann Smith', personId })).rejects.toThrow(
         'Set the server address before creating invites',
       );
-      expect(mocks.family.createInviteRequest).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteRequestChecked).not.toHaveBeenCalled();
     });
 
     it('refuses to approve a request while the server address is not set', async () => {
@@ -205,7 +211,7 @@ describe(FamilyInviteService.name, () => {
 
     it('lets a member ask for an invite for the person', async () => {
       asRole(FamilyRole.Member);
-      mocks.family.createInviteRequest.mockImplementation(
+      mocks.family.createInviteRequestChecked.mockImplementation(
         (values) =>
           Promise.resolve({
             ...values,
@@ -220,7 +226,7 @@ describe(FamilyInviteService.name, () => {
 
       const result = await sut.createRequest(member, { name: 'Ann Smith', personId });
 
-      expect(mocks.family.createInviteRequest).toHaveBeenCalledWith(expect.objectContaining({ personId }));
+      expect(mocks.family.createInviteRequestChecked).toHaveBeenCalledWith(expect.objectContaining({ personId }));
       expect(result).toEqual(expect.objectContaining({ personId, personName: 'Ann Smith' }));
     });
 
@@ -231,7 +237,7 @@ describe(FamilyInviteService.name, () => {
       await expect(sut.createRequest(member, { name: 'Ann Smith', personId })).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(mocks.family.createInviteRequest).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteRequestChecked).not.toHaveBeenCalled();
     });
 
     it("doesn't let a viewer ask", async () => {
@@ -318,7 +324,7 @@ describe(FamilyInviteService.name, () => {
       mocks.family.approveInviteRequest.mockResolvedValue(void 0);
 
       await expect(sut.approveRequest(admin, newUuid(), options)).rejects.toThrow('already decided');
-      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+      expect(mocks.family.createInviteChecked).not.toHaveBeenCalled();
     });
 
     it('the preview says who the invite is for', async () => {

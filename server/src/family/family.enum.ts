@@ -13,6 +13,10 @@ export enum FamilyHistoryAction {
   MemberAdd = 'member.add',
   MemberRemove = 'member.remove',
   MemberRoleUpdate = 'member.role.update',
+  /** A removed member brought back with the role they had. */
+  MemberRestore = 'member.restore',
+  /** An admin started the delayed deletion of a removed member's account. */
+  MemberDeleteAccount = 'member.delete-account',
   AssetUpdate = 'asset.update',
   /** A family edit put back to its earlier value. */
   AssetRevert = 'asset.revert',

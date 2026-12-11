@@ -8971,7 +8971,7 @@
     },
     "/family/members/{id}": {
       "delete": {
-        "description": "Remove a member from the family (family admins only).",
+        "description": "Remove a member from the family (family admins only). Their sign-in is locked and their sessions and API keys are revoked; their photos stay in the family. Not allowed for yourself, a server admin or the last family admin.",
         "operationId": "removeFamilyMember",
         "parameters": [
           {
@@ -9061,6 +9061,108 @@
           }
         ],
         "summary": "Change a member role",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ]
+      }
+    },
+    "/family/members/{id}/account": {
+      "delete": {
+        "description": "Start Immich's delayed deletion of a removed member's account: the account and its photos are deleted after the server's delay (7 days by default). Until then Restore still works (family admins only).",
+        "operationId": "deleteFamilyMemberAccount",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete a removed member account",
+        "tags": [
+          "Family"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ]
+      }
+    },
+    "/family/members/{id}/restore": {
+      "post": {
+        "description": "Bring a removed member back with the role they had; their sign-in works again with the same password. Cancels a pending account deletion (family admins only).",
+        "operationId": "restoreFamilyMember",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyResponseDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Restore a removed member",
         "tags": [
           "Family"
         ],
@@ -26527,6 +26629,10 @@
             "description": "User email",
             "type": "string"
           },
+          "isAdmin": {
+            "description": "Whether the user is a server admin (they cannot be removed from the family)",
+            "type": "boolean"
+          },
           "joinedAt": {
             "description": "When the user joined the family",
             "example": "2024-01-01T00:00:00.000Z",
@@ -26550,6 +26656,7 @@
         },
         "required": [
           "email",
+          "isAdmin",
           "joinedAt",
           "name",
           "role",
@@ -26992,6 +27099,58 @@
         ],
         "type": "object"
       },
+      "FamilyRemovedMemberResponseDto": {
+        "properties": {
+          "canDeleteAccount": {
+            "description": "Whether Delete Account is allowed now; false for a server admin or when deletion is already under way",
+            "type": "boolean"
+          },
+          "canRestore": {
+            "description": "Whether Restore is allowed now; false once the account is being purged and can no longer come back",
+            "type": "boolean"
+          },
+          "email": {
+            "description": "User email",
+            "type": "string"
+          },
+          "name": {
+            "description": "User name",
+            "type": "string"
+          },
+          "pendingDeletion": {
+            "description": "Whether deleting their account has been started (Restore cancels it)",
+            "type": "boolean"
+          },
+          "removedAt": {
+            "description": "When the member was removed",
+            "example": "2024-01-01T00:00:00.000Z",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/FamilyRole",
+            "description": "The role they had when removed (Restore gives it back)"
+          },
+          "userId": {
+            "description": "User ID",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "canDeleteAccount",
+          "canRestore",
+          "email",
+          "name",
+          "pendingDeletion",
+          "removedAt",
+          "role",
+          "userId"
+        ],
+        "type": "object"
+      },
       "FamilyResponseDto": {
         "properties": {
           "id": {
@@ -27011,6 +27170,13 @@
             "description": "Family name",
             "type": "string"
           },
+          "removedMembers": {
+            "description": "Members a family admin removed (sign-in locked, photos kept); empty unless the caller is a family admin",
+            "items": {
+              "$ref": "#/components/schemas/FamilyRemovedMemberResponseDto"
+            },
+            "type": "array"
+          },
           "role": {
             "$ref": "#/components/schemas/FamilyRole",
             "description": "Role of the current user"
@@ -27025,6 +27191,7 @@
           "id",
           "members",
           "name",
+          "removedMembers",
           "role",
           "wordmark"
         ],

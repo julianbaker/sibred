@@ -271,6 +271,8 @@ export type EmailImageAttachment = {
 };
 
 export interface IEmailJob {
+  /** Sibred: the account the mail is for, so a send queued before a family removal is dropped right before sending */
+  recipientId?: string;
   to: string;
   subject: string;
   html: string;

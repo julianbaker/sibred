@@ -255,11 +255,38 @@ describe(UserService.name, () => {
       expect(mocks.user.delete).not.toHaveBeenCalled();
     });
 
+    it('should leave a user alone that was restored before the purge could claim them', async () => {
+      const user = { id: 'deleted-user', deletedAt: makeDeletedAt(10) } as UserAdmin;
+      mocks.user.get.mockResolvedValue(user);
+      mocks.user.claimForDeletion.mockResolvedValue(void 0);
+
+      await sut.handleUserDelete({ id: user.id });
+
+      expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
+      expect(mocks.album.deleteAll).not.toHaveBeenCalled();
+      expect(mocks.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('should claim the user before deleting anything, and not claim a forced delete', async () => {
+      const user = { id: 'deleted-user', deletedAt: makeDeletedAt(10) } as UserAdmin;
+      mocks.user.get.mockResolvedValue(user);
+      mocks.user.claimForDeletion.mockResolvedValue({ id: user.id });
+
+      await sut.handleUserDelete({ id: user.id });
+      expect(mocks.user.claimForDeletion).toHaveBeenCalledWith(user.id, { deletedBefore: expect.any(Date) });
+      expect(mocks.user.delete).toHaveBeenCalledWith(user, true);
+
+      mocks.user.claimForDeletion.mockClear();
+      await sut.handleUserDelete({ id: user.id, force: true });
+      expect(mocks.user.claimForDeletion).not.toHaveBeenCalled();
+    });
+
     it('should delete the user and associated assets', async () => {
       const user = { id: 'deleted-user', deletedAt: makeDeletedAt(10) } as UserAdmin;
       const options = { force: true, recursive: true };
 
       mocks.user.get.mockResolvedValue(user);
+      mocks.user.claimForDeletion.mockResolvedValue({ id: user.id });
 
       await sut.handleUserDelete({ id: user.id });
 
@@ -291,6 +318,7 @@ describe(UserService.name, () => {
       const user = { id: 'deleted-user', deletedAt: makeDeletedAt(10), storageLabel: 'admin' } as UserAdmin;
 
       mocks.user.get.mockResolvedValue(user);
+      mocks.user.claimForDeletion.mockResolvedValue({ id: user.id });
 
       await sut.handleUserDelete({ id: user.id });
 

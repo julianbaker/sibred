@@ -119,8 +119,12 @@ export class UserAdminService extends BaseService {
 
   async restore(auth: AuthDto, id: string): Promise<UserAdminResponseDto> {
     await this.findOrFail(id, { withDeleted: true });
+    // Sibred: an account the purge job has claimed (status Removing) is being deleted and cannot be restored
+    const user = await this.userRepository.restoreUnlessRemoving(id);
+    if (!user) {
+      throw new BadRequestException('This account is being deleted and cannot be restored');
+    }
     await this.albumRepository.restoreAll(id);
-    const user = await this.userRepository.restore(id);
     await this.eventRepository.emit('UserRestore', user);
     return mapUserAdmin(user);
   }

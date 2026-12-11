@@ -339,15 +339,34 @@ describe('albums in a family', () => {
       expect((await roles(album.id)).size).toBe(1);
     });
 
-    it('a member removed from the family leaves a published album', async () => {
+    it('a removed member stays on a published album (removing locks sign-in and cuts nothing)', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.annAuth);
       await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
+      const before = await roles(albumId);
 
       await s.sut.removeMember(f.adminAuth, f.bob.id);
 
-      expect((await roles(albumId)).has(f.bob.id)).toBe(false);
+      expect(await roles(albumId)).toEqual(before);
+    });
+
+    it("a member who joins after a removal is added to the removed member's published album, and the removed one to nothing new", async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const bobAlbum = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
+      await s.familyAlbums.publish(f.bobAuth, bobAlbum, { userIds: [] });
+      await s.sut.removeMember(f.adminAuth, f.bob.id);
+      const annAlbum = await createAlbum(s, f.annAuth);
+      await s.familyAlbums.publish(f.annAuth, annAlbum, { userIds: [] });
+      const { user: newcomer } = await s.ctx.newUser();
+
+      await s.sut.addMember(f.adminAuth, { userId: newcomer.id, role: FamilyRole.Member });
+
+      expect((await roles(bobAlbum)).get(newcomer.id)).toBe(AlbumUserRole.Viewer);
+      expect((await roles(annAlbum)).get(newcomer.id)).toBe(AlbumUserRole.Viewer);
+      // Ann published her album after Bob was removed: nothing is written for him
+      expect((await roles(annAlbum)).has(f.bob.id)).toBe(false);
     });
   });
 
@@ -599,7 +618,7 @@ describe('albums in a family', () => {
       expect(ids).toEqual([recent, old]);
     });
 
-    it('leaves out an album whose publisher left the family', async () => {
+    it('keeps an album whose publisher was removed: it stays published, with their photos', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
@@ -607,7 +626,7 @@ describe('albums in a family', () => {
 
       await s.sut.removeMember(f.adminAuth, f.bob.id);
 
-      expect(await feedAlbums(s, f.annAuth)).toEqual([]);
+      expect((await feedAlbums(s, f.annAuth)).map((item) => item.id)).toEqual([albumId]);
     });
   });
 
@@ -653,9 +672,9 @@ describe('albums in a family', () => {
       await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
 
       // a stale screen that never saw Bob added only adds the admin; Bob stays
-      expect((await s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.admin.id] })).editorIds.toSorted()).toEqual(
-        [f.admin.id, f.bob.id].toSorted(),
-      );
+      expect(
+        (await s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.admin.id] })).editorIds.toSorted(),
+      ).toEqual([f.admin.id, f.bob.id].toSorted());
       expect((await s.familyAlbums.removeEditor(f.annAuth, albumId, f.bob.id)).editorIds).toEqual([f.admin.id]);
       expect((await roles(albumId)).get(f.bob.id)).toBe(AlbumUserRole.Viewer);
       await expect(s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.viewer.id] })).rejects.toThrow();
@@ -679,12 +698,14 @@ describe('albums in a family', () => {
       expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(true);
 
       // no repair afterwards: the change itself must take the rights away
-      await s.ctx.get(FamilyRepository).changeMemberRole(
-        (await s.ctx.get(FamilyRepository).getMembership(f.admin.id))!.familyId,
-        f.bob.id,
-        FamilyRole.Viewer,
-        f.admin.id,
-      );
+      await s.ctx
+        .get(FamilyRepository)
+        .changeMemberRole(
+          (await s.ctx.get(FamilyRepository).getMembership(f.admin.id))!.familyId,
+          f.bob.id,
+          FamilyRole.Viewer,
+          f.admin.id,
+        );
 
       expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
       expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(true);
@@ -726,12 +747,15 @@ describe('albums in a family', () => {
     });
   });
 
-  describe('a member who leaves', () => {
-    it('takes their albums out of the family: they are private again', async () => {
+  describe('a member who is removed', () => {
+    it('leaves their albums published and the photos others added to them in place', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
-      await s.familyAlbums.publish(f.bobAuth, albumId, { userIds: [] });
+      await s.familyAlbums.publish(f.bobAuth, albumId, { userIds: [f.ann.id] });
+      const annPhoto = await photo(s, f.ann.id);
+      await s.ctx.database.insertInto('album_asset').values({ albumId, assetId: annPhoto }).execute();
+      const rolesBefore = await roles(albumId);
 
       await s.sut.removeMember(f.adminAuth, f.bob.id);
 
@@ -740,8 +764,15 @@ describe('albums in a family', () => {
         .selectAll()
         .where('albumId', '=', albumId)
         .executeTakeFirstOrThrow();
-      expect(row.publishedAt).toBeNull();
-      expect([...(await roles(albumId)).keys()]).toEqual([f.bob.id]);
+      expect(row.publishedAt).not.toBeNull();
+      expect(row.publishedBy).toBe(f.bob.id);
+      expect(await roles(albumId)).toEqual(rolesBefore);
+      const assets = await defaultDatabase
+        .selectFrom('album_asset')
+        .select('assetId')
+        .where('albumId', '=', albumId)
+        .execute();
+      expect(assets.map((item) => item.assetId)).toContain(annPhoto);
     });
   });
 

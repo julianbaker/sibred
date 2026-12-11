@@ -544,6 +544,29 @@ describe.skip(PasskeyService.name, () => {
       expect(mocks.session.create).not.toHaveBeenCalled();
     });
 
+    it('should reject the passkey of a removed family member, as an invalid passkey', async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      try {
+        const user = UserFactory.create();
+        const passkey = PasskeyFactory.create({ userId: user.id });
+        mocks.passkey.getByCredentialId.mockResolvedValue(passkey);
+        mocks.webAuthn.verifyAuthenticationResponse.mockResolvedValue(authenticationResult);
+        mocks.user.get.mockResolvedValue(user);
+        mocks.family.isSignInLocked.mockResolvedValue(true);
+
+        const error = await sut
+          .finishAuthentication({ response: newAuthenticationResponse(user.id) }, headers, loginDetails)
+          .catch((error_) => error_);
+
+        expect(error).toBeInstanceOf(UnauthorizedException);
+        expect(error.message).toBe('Invalid passkey');
+        expect(mocks.passkey.update).not.toHaveBeenCalled();
+        expect(mocks.session.create).not.toHaveBeenCalled();
+      } finally {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      }
+    });
+
     it('should log the user in', async () => {
       const user = UserFactory.create();
       const passkey = PasskeyFactory.create({ userId: user.id, counter: 4 });

@@ -46,10 +46,7 @@ const getPartners = (ctx: Ctx) =>
 
 /** Publishes an album to the family, as its owner does with FamilyAlbumService. */
 const publishAlbum = (ctx: Ctx, albumId: string, ownerId: string) =>
-  ctx.database
-    .insertInto('family_album')
-    .values({ albumId, publishedAt: new Date(), publishedBy: ownerId })
-    .execute();
+  ctx.database.insertInto('family_album').values({ albumId, publishedAt: new Date(), publishedBy: ownerId }).execute();
 
 const getAlbumRole = async (ctx: Ctx, albumId: string, userId: string) => {
   const row = await ctx.database
@@ -255,25 +252,99 @@ describe(FamilyService.name, () => {
   });
 
   describe('removeMember', () => {
-    it('stops sharing both ways and gives the user a cluster group of their own', async () => {
+    it('locks the person out but changes no sharing and leaves their cluster group alone', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
+      await publishAlbum(ctx.ctx, album.id, admin.id);
       const { user: member } = await ctx.ctx.newUser();
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
+      const partnersBefore = await getPartners(ctx.ctx);
+      const adminCluster = await clusterOf(ctx.ctx, admin.id);
 
       await ctx.sut.removeMember(adminAuth, member.id);
 
-      expect(await getPartners(ctx.ctx)).toEqual([]);
-      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBeUndefined();
-      expect(await clusterOf(ctx.ctx, member.id)).not.toBe(await clusterOf(ctx.ctx, admin.id));
+      expect(await getPartners(ctx.ctx)).toEqual(partnersBefore);
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Viewer);
+      expect(await clusterOf(ctx.ctx, member.id)).toBe(adminCluster);
+      // they are no longer a member: nothing of the family opens for them as a member
       await expect(ctx.sut.getMyFamily(factory.auth({ user: member }))).rejects.toThrow('not in a family');
+      const family = await ctx.sut.getMyFamily(adminAuth);
+      expect(family.members.map(({ userId }) => userId)).toEqual([admin.id]);
     });
 
-    it('keeps at least one admin', async () => {
+    it('lists the removed member for admins only, with their former role', async () => {
+      const ctx = setup();
+      const { adminAuth } = await newFamily(ctx);
+      const { user: member } = await ctx.ctx.newUser();
+      const { user: viewer } = await ctx.ctx.newUser();
+      await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
+      await ctx.sut.addMember(adminAuth, { userId: viewer.id, role: FamilyRole.Viewer });
+
+      await ctx.sut.removeMember(adminAuth, viewer.id);
+
+      const asAdmin = await ctx.sut.getMyFamily(adminAuth);
+      expect(asAdmin.removedMembers).toEqual([
+        {
+          userId: viewer.id,
+          name: viewer.name,
+          email: viewer.email,
+          role: FamilyRole.Viewer,
+          removedAt: expect.any(Date),
+          pendingDeletion: false,
+          canRestore: true,
+          canDeleteAccount: true,
+        },
+      ]);
+      const asMember = await ctx.sut.getMyFamily(factory.auth({ user: member }));
+      expect(asMember.removedMembers).toEqual([]);
+      expect(asMember.members.map(({ userId }) => userId)).not.toContain(viewer.id);
+    });
+
+    it('refuses removing yourself, a server admin, someone who is not a member, or someone already removed', async () => {
+      const ctx = setup();
+      const { adminAuth } = await newFamily(ctx);
+      const { user: serverAdmin } = await ctx.ctx.newUser({ isAdmin: true });
+      const { user: member } = await ctx.ctx.newUser();
+      const { user: outsider } = await ctx.ctx.newUser();
+      await ctx.sut.addMember(adminAuth, { userId: serverAdmin.id, role: FamilyRole.Member });
+      await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
+
+      await expect(ctx.sut.removeMember(adminAuth, adminAuth.user.id)).rejects.toThrow('cannot remove yourself');
+      await expect(ctx.sut.removeMember(adminAuth, serverAdmin.id)).rejects.toThrow('Take away their admin rights');
+      await expect(ctx.sut.removeMember(adminAuth, outsider.id)).rejects.toThrow('Not a member');
+      await ctx.sut.removeMember(adminAuth, member.id);
+      await expect(ctx.sut.removeMember(adminAuth, member.id)).rejects.toThrow('Not a member');
+    });
+
+    it('keeps at least one admin (decided under the family lock, even when the caller is not a member)', async () => {
+      const ctx = setup();
+      const { admin, family } = await newFamily(ctx);
+      const { user: other } = await ctx.ctx.newUser();
+
+      const result = await ctx.ctx.get(FamilyRepository).removeMemberChecked(family.id, admin.id, other.id);
+
+      expect(result).toEqual({ result: 'last-admin' });
+    });
+
+    it('records the removal in the history, with the former role', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
-      await expect(ctx.sut.removeMember(adminAuth, admin.id)).rejects.toThrow('at least one admin');
+      const { user: member } = await ctx.ctx.newUser();
+      await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Viewer });
+
+      await ctx.sut.removeMember(adminAuth, member.id);
+
+      const [latest] = await ctx.sut.getHistory(adminAuth, { take: 1, skip: 0 });
+      expect(latest).toEqual(
+        expect.objectContaining({
+          action: 'member.remove',
+          userId: admin.id,
+          entityId: member.id,
+          before: { role: 'viewer' },
+          after: null,
+        }),
+      );
     });
   });
 

@@ -175,9 +175,16 @@ describe(UserAdminService.name, () => {
 
     it('should restore an user', async () => {
       mocks.user.get.mockResolvedValue(userStub.user1);
-      mocks.user.restore.mockResolvedValue(userStub.user1);
+      mocks.user.restoreUnlessRemoving.mockResolvedValue(userStub.user1);
       await expect(sut.restore(authStub.admin, userStub.user1.id)).resolves.toEqual(mapUserAdmin(userStub.user1));
-      expect(mocks.user.restore).toHaveBeenCalledWith(userStub.user1.id);
+      expect(mocks.user.restoreUnlessRemoving).toHaveBeenCalledWith(userStub.user1.id);
+    });
+
+    it('should refuse an account the purge job has claimed', async () => {
+      mocks.user.get.mockResolvedValue(userStub.user1);
+      mocks.user.restoreUnlessRemoving.mockResolvedValue(void 0);
+      await expect(sut.restore(authStub.admin, userStub.user1.id)).rejects.toThrow('being deleted');
+      expect(mocks.album.restoreAll).not.toHaveBeenCalled();
     });
   });
 });

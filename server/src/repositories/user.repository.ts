@@ -156,6 +156,35 @@ export class UserRepository {
     return this.db.selectFrom('user').select(['id']).where('user.deletedAt', '<', target.toJSDate()).execute();
   }
 
+  /**
+  Sibred: the purge job claims a deleted account (status Removing) before it deletes anything, in one statement, so
+  a Restore at the same moment either wins (no claim) or is refused (see `restoreUnlessRemoving`). Re-claiming an
+  account already Removing succeeds: that is a retry of a purge that stopped halfway. Nothing when the account is
+  not deleted (or not yet old enough, when `deletedBefore` is given).
+  */
+  claimForDeletion(id: string, { deletedBefore }: { deletedBefore?: Date } = {}) {
+    return this.db
+      .updateTable('user')
+      .set({ status: UserStatus.Removing })
+      .where('user.id', '=', asUuid(id))
+      .where('user.deletedAt', 'is not', null)
+      .$if(!!deletedBefore, (qb) => qb.where('user.deletedAt', '<', deletedBefore!))
+      .returning('user.id')
+      .executeTakeFirst();
+  }
+
+  /** Sibred: like `restore`, but nothing happens to an account the purge job has claimed (status Removing). */
+  restoreUnlessRemoving(id: string) {
+    return this.db
+      .updateTable('user')
+      .set({ status: UserStatus.Active, deletedAt: null })
+      .where('user.id', '=', asUuid(id))
+      .where('user.status', '!=', UserStatus.Removing)
+      .returning(columns.userAdmin)
+      .returning(withMetadata)
+      .executeTakeFirst();
+  }
+
   @GenerateSql(
     { name: 'with deleted', params: [{ withDeleted: true }] },
     { name: 'without deleted', params: [{ withDeleted: false }] },
