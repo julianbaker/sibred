@@ -23,7 +23,7 @@ What a member may read: FAMILY_VISIBILITIES, plus the Hidden video half of a Liv
 still image in Timeline or Archive points at it (whoever sees the still sees the video). The video half of a
 Locked still stays Locked's: Hidden alone grants nothing. Locked is never readable by anyone but the uploader.
 */
-const readableVisibility = (eb: ExpressionBuilder<DB, 'asset'>) =>
+export const readableVisibility = (eb: ExpressionBuilder<DB, 'asset'>) =>
   eb.or([
     eb('asset.visibility', 'in', FAMILY_VISIBILITIES),
     eb.and([

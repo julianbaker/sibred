@@ -404,6 +404,7 @@ export const getMocks = () => {
   mocks.family.getViewersInOwnerFamily.mockResolvedValue(new Set());
   mocks.family.getRemovedUserIds.mockResolvedValue(new Set());
   mocks.family.getMemberIds.mockResolvedValue([]);
+  mocks.family.getFamilyUploadDuplicates.mockResolvedValue([]);
 
   return mocks;
 };

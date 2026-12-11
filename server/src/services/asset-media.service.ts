@@ -54,12 +54,27 @@ export class AssetMediaService extends BaseService {
 
     await this.requireAccess({ auth, permission: Permission.AssetUpload, ids: [auth.user.id] });
 
-    const assetId = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, fromChecksum(checksum));
+    const assetId = await this.findUploadDuplicate(auth.user.id, fromChecksum(checksum));
     if (!assetId) {
       return;
     }
 
     return { id: assetId, status: AssetMediaStatus.DUPLICATE };
+  }
+
+  /**
+  Family fork: the photo this file already is. The uploader's own photo first (stock Immich: a match in their own
+  trash counts too, the database refuses a second copy), then a photo of another member of their family, so a file
+  two members upload is one family photo and stays "uploaded by" the first (see getFamilyUploadDuplicates for which
+  photos count).
+  */
+  private async findUploadDuplicate(userId: string, checksum: Buffer): Promise<string | undefined> {
+    const own = await this.assetRepository.getUploadAssetIdByChecksum(userId, checksum);
+    if (own) {
+      return own;
+    }
+    const [family] = await this.familyRepository.getFamilyUploadDuplicates(userId, [checksum]);
+    return family?.id;
   }
 
   canUploadFile({ auth, fieldName, file, body }: UploadRequest): true {
@@ -143,9 +158,25 @@ export class AssetMediaService extends BaseService {
         ids: [auth.user.id],
       });
 
-      this.requireQuota(auth, file.size);
       // family fork: a member removed while this upload was in flight adds nothing to the family
       await requireNotRemoved(this.familyRepository, auth.user.id);
+
+      // family fork: a file another member already uploaded is that photo, not a second one: nothing is stored and
+      // the upload costs no quota (the first uploader's quota counts the one copy)
+      const [familyDuplicate] = await this.familyRepository.getFamilyUploadDuplicates(auth.user.id, [file.checksum]);
+      if (familyDuplicate) {
+        await this.jobRepository.queue({
+          name: JobName.FileDelete,
+          data: { files: [file.originalPath, sidecarFile?.originalPath] },
+        });
+        if (auth.sharedLink) {
+          await this.addToSharedLink(auth.sharedLink, familyDuplicate.id);
+        }
+        this.logger.debug(`Duplicate asset upload rejected: existing family asset ${familyDuplicate.id}`);
+        return { status: AssetMediaStatus.DUPLICATE, id: familyDuplicate.id };
+      }
+
+      this.requireQuota(auth, file.size);
       await requireNotLocked(this.familyRepository, auth, dto.visibility);
 
       if (dto.livePhotoVideoId) {
@@ -330,6 +361,13 @@ export class AssetMediaService extends BaseService {
     const results = await this.assetRepository.getByChecksums(auth.user.id, checksums);
     const checksumMap: Record<string, { id: string; isTrashed: boolean }> = {};
 
+    // family fork: a file another member of the family already uploaded counts as uploaded (the uploader's own
+    // copy, trashed or not, is reported first); the oldest family photo is the one named
+    for (const { id, checksum } of (
+      await this.familyRepository.getFamilyUploadDuplicates(auth.user.id, checksums)
+    ).toReversed()) {
+      checksumMap[checksum.toString('hex')] = { id, isTrashed: false };
+    }
     for (const { id, deletedAt, checksum } of results) {
       checksumMap[checksum.toString('hex')] = { id, isTrashed: !!deletedAt };
     }

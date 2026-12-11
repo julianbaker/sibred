@@ -12,7 +12,7 @@ import {
   SourceType,
   UserStatus,
 } from 'src/enum.js';
-import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
+import { FAMILY_VISIBILITIES, readableVisibility } from 'src/family/family-access.js';
 import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
 import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
@@ -168,6 +168,44 @@ export class FamilyRepository {
       .where('me.removedAt', 'is', null)
       .execute();
     return rows.map(({ userId }) => userId);
+  }
+
+  /**
+  The photos another member of the user's family already holds for these file checksums (SHA-1 of the file), oldest
+  first. This is what makes one file uploaded by two members one family photo: the second upload is answered as a
+  duplicate of the photo returned here. Only photos the family can read count: live (a photo in another member's
+  trash is theirs alone, so it is not a duplicate), never Locked, and a Hidden video half only while a readable
+  still points at it. The uploader may be a removed member or a closed account. The user's own photos are not
+  looked at here (stock Immich's own-duplicate check, trash included, stays in the asset repository). Someone
+  who is in no family has no one else's photos to match.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.BUFFER]] })
+  getFamilyUploadDuplicates(userId: string, checksums: Buffer[]) {
+    if (checksums.length === 0) {
+      return Promise.resolve([]);
+    }
+    return this.db
+      .selectFrom('asset')
+      .select(['asset.id', 'asset.checksum', 'asset.ownerId'])
+      .where('asset.checksum', 'in', checksums)
+      .where('asset.libraryId', 'is', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.ownerId', '!=', userId)
+      .where(readableVisibility)
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom('family_member as uploader')
+            .innerJoin('family_member as me', 'me.familyId', 'uploader.familyId')
+            .select(sql.lit(1).as('one'))
+            .whereRef('uploader.userId', '=', 'asset.ownerId')
+            .where('me.userId', '=', userId)
+            .where('me.removedAt', 'is', null),
+        ),
+      )
+      .orderBy('asset.createdAt', 'asc')
+      .orderBy('asset.id', 'asc')
+      .execute();
   }
 
   /**

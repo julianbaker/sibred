@@ -1,0 +1,347 @@
+/* eslint-disable unicorn/no-await-expression-member */
+import { Kysely } from 'kysely';
+import { randomBytes } from 'node:crypto';
+import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
+import { AssetVisibility, JobName } from 'src/enum.js';
+import { FamilyRole } from 'src/family/family.enum.js';
+import { FamilyRepository } from 'src/family/family.repository.js';
+import { FamilyService } from 'src/family/family.service.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { PersonRepository } from 'src/repositories/person.repository.js';
+import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
+import { DB } from 'src/schema/index.js';
+import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { mediumFactory, newMediumService } from 'test/medium.factory.js';
+import { factory } from 'test/small.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+/**
+The same file uploaded by two members is one family photo: the second upload is answered as a duplicate of the first
+member's photo and nothing is stored. Edge cases: the uploader's own trash still counts (stock Immich), another
+member's trash does not, Locked is never matched across members, and a removed member's photos still count.
+*/
+
+let defaultDatabase: Kysely<DB>;
+
+beforeAll(async () => {
+  defaultDatabase = await getKyselyDB();
+});
+
+beforeEach(async () => {
+  await defaultDatabase.deleteFrom('family').execute();
+});
+
+const setup = () => {
+  const family = newMediumService(FamilyService, {
+    database: defaultDatabase,
+    real: [
+      AccessRepository,
+      AlbumRepository,
+      ClusterGroupRepository,
+      FamilyRepository,
+      PersonRepository,
+      UserRepository,
+    ],
+    mock: [LoggingRepository, EventRepository, WebsocketRepository, JobRepository],
+  });
+  family.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  family.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
+  family.ctx.getMock(WebsocketRepository).disconnectUser.mockReturnValue();
+  const media = newMediumService(AssetMediaService, {
+    database: defaultDatabase,
+    real: [AccessRepository, AlbumRepository, AssetRepository, FamilyRepository, SharedLinkRepository, UserRepository],
+    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+  });
+  media.ctx.getMock(StorageRepository).utimes.mockResolvedValue();
+  media.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  media.ctx.getMock(JobRepository).queue.mockResolvedValue();
+  return { family: family.sut, familyCtx: family.ctx, sut: media.sut, ctx: media.ctx };
+};
+
+type Setup = ReturnType<typeof setup>;
+
+/** An admin and two members in one family, and a user who is in no family. */
+const newFamily = async (s: Setup) => {
+  const { user: admin } = await s.ctx.newUser({ isAdmin: true });
+  const { user: first } = await s.ctx.newUser();
+  const { user: second } = await s.ctx.newUser();
+  const { user: outsider } = await s.ctx.newUser();
+  const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } });
+  await s.family.create(adminAuth, {});
+  await s.family.addMember(adminAuth, { userId: first.id, role: FamilyRole.Member });
+  await s.family.addMember(adminAuth, { userId: second.id, role: FamilyRole.Member });
+  return {
+    admin,
+    adminAuth,
+    first,
+    second,
+    outsider,
+    firstAuth: factory.auth({ user: first }),
+    secondAuth: factory.auth({ user: second }),
+    outsiderAuth: factory.auth({ user: outsider }),
+  };
+};
+
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
+const upload = (s: Setup, auth: ReturnType<typeof factory.auth>, checksum: Buffer, size: number) =>
+  s.sut.uploadAsset(
+    auth,
+    { fileModifiedAt: new Date(), fileCreatedAt: new Date(), assetData: Buffer.from('some data') },
+    mediumFactory.uploadFile({ checksum, size }),
+  );
+
+const countWithChecksum = async (checksum: Buffer) =>
+  Number(
+    (
+      await defaultDatabase
+        .selectFrom('asset')
+        .select((eb) => eb.fn.countAll().as('count'))
+        .where('checksum', '=', checksum)
+        .executeTakeFirstOrThrow()
+    ).count,
+  );
+
+const bulkCheck = (s: Setup, auth: ReturnType<typeof factory.auth>, checksums: Buffer[]) =>
+  s.sut.bulkUploadCheck(auth, {
+    assets: checksums.map((checksum, index) => ({ id: `file-${index}`, checksum: checksum.toString('hex') })),
+  });
+
+describe('a file uploaded by two members', () => {
+  it('is answered as a duplicate of the first upload, stores nothing, and the first uploader stays "uploaded by"', async () => {
+    const s = setup();
+    const { firstAuth, secondAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+
+    const created = await upload(s, firstAuth, checksum, 12_345);
+    expect(created.status).toBe(AssetMediaStatus.CREATED);
+    s.ctx.getMock(EventRepository).emit.mockClear();
+    s.ctx.getMock(JobRepository).queue.mockClear();
+
+    const answer = await upload(s, secondAuth, checksum, 12_345);
+
+    expect(answer).toEqual({ id: created.id, status: AssetMediaStatus.DUPLICATE });
+    expect(await countWithChecksum(checksum)).toBe(1);
+    const row = await defaultDatabase
+      .selectFrom('asset')
+      .select('ownerId')
+      .where('id', '=', created.id)
+      .executeTakeFirstOrThrow();
+    expect(row.ownerId).toBe(first.id);
+    // the second member's file is thrown away and nothing is announced as a new photo
+    expect(s.ctx.getMock(EventRepository).emit).not.toHaveBeenCalledWith('AssetCreate', expect.anything());
+    expect(s.ctx.getMock(JobRepository).queue).toHaveBeenCalledWith({
+      name: JobName.FileDelete,
+      data: { files: ['/path/to/file.jpg', undefined] },
+    });
+  });
+
+  it('matches a photo in Archive and one uploaded by a removed member', async () => {
+    const s = setup();
+    const { adminAuth, firstAuth, secondAuth, first } = await newFamily(s);
+    const archived = randomBytes(20);
+    const fromRemoved = randomBytes(20);
+    const { asset: archivedAsset } = await s.ctx.newAsset({
+      ownerId: first.id,
+      checksum: archived,
+      visibility: AssetVisibility.Archive,
+    });
+    const { asset: removedAsset } = await s.ctx.newAsset({ ownerId: first.id, checksum: fromRemoved });
+    await s.family.removeMember(adminAuth, first.id);
+
+    await expect(upload(s, secondAuth, archived, 12_345)).resolves.toEqual({
+      id: archivedAsset.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    await expect(upload(s, secondAuth, fromRemoved, 12_345)).resolves.toEqual({
+      id: removedAsset.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    expect(firstAuth).toBeDefined();
+  });
+
+  it('is not a duplicate when the match is in another member’s trash: the new upload is stored', async () => {
+    const s = setup();
+    const { second, secondAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const { asset: trashed } = await s.ctx.newAsset({ ownerId: first.id, checksum, deletedAt: new Date() });
+
+    const answer = await upload(s, secondAuth, checksum, 12_345);
+
+    expect(answer.status).toBe(AssetMediaStatus.CREATED);
+    expect(answer.id).not.toBe(trashed.id);
+    expect(await countWithChecksum(checksum)).toBe(2);
+    const row = await defaultDatabase
+      .selectFrom('asset')
+      .select('ownerId')
+      .where('id', '=', answer.id)
+      .executeTakeFirstOrThrow();
+    expect(row.ownerId).toBe(second.id);
+  });
+
+  it('stays a duplicate when the match is in the uploader’s own trash (stock Immich)', async () => {
+    const s = setup();
+    const { second, secondAuth } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const { asset: own } = await s.ctx.newAsset({ ownerId: second.id, checksum, deletedAt: new Date() });
+
+    await expect(upload(s, secondAuth, checksum, 12_345)).resolves.toEqual({
+      id: own.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    expect(await countWithChecksum(checksum)).toBe(1);
+  });
+
+  it('never matches a Locked photo of another member: the upload is stored and the Locked photo is not revealed', async () => {
+    const s = setup();
+    const { secondAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const { asset: locked } = await s.ctx.newAsset({
+      ownerId: first.id,
+      checksum,
+      visibility: AssetVisibility.Locked,
+    });
+
+    const answer = await upload(s, secondAuth, checksum, 12_345);
+
+    expect(answer.status).toBe(AssetMediaStatus.CREATED);
+    expect(answer.id).not.toBe(locked.id);
+    expect(await countWithChecksum(checksum)).toBe(2);
+  });
+
+  it('does not match a Hidden video half that no readable still points at', async () => {
+    const s = setup();
+    const { secondAuth, first } = await newFamily(s);
+    const orphan = randomBytes(20);
+    const withStill = randomBytes(20);
+    await s.ctx.newAsset({ ownerId: first.id, checksum: orphan, visibility: AssetVisibility.Hidden });
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      checksum: withStill,
+      visibility: AssetVisibility.Hidden,
+    });
+    await s.ctx.newAsset({ ownerId: first.id, livePhotoVideoId: video.id });
+
+    expect((await upload(s, secondAuth, orphan, 12_345)).status).toBe(AssetMediaStatus.CREATED);
+    await expect(upload(s, secondAuth, withStill, 12_345)).resolves.toEqual({
+      id: video.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+  });
+
+  it('does not match anyone’s photo for an account outside the family', async () => {
+    const s = setup();
+    const { outsiderAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+    await s.ctx.newAsset({ ownerId: first.id, checksum });
+
+    expect((await upload(s, outsiderAuth, checksum, 12_345)).status).toBe(AssetMediaStatus.CREATED);
+    expect(await countWithChecksum(checksum)).toBe(2);
+  });
+
+  it('is found before the file is sent, by the checksum header', async () => {
+    const s = setup();
+    const { firstAuth, secondAuth } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const created = await upload(s, firstAuth, checksum, 12_345);
+
+    await expect(s.sut.getUploadAssetIdByChecksum(secondAuth, checksum.toString('hex'))).resolves.toEqual({
+      id: created.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    await expect(
+      s.sut.getUploadAssetIdByChecksum(secondAuth, randomBytes(20).toString('hex')),
+    ).resolves.toBeUndefined();
+  });
+
+  describe('bulk upload check', () => {
+    it('rejects what another member already uploaded and accepts the rest', async () => {
+      const s = setup();
+      const { secondAuth, first, second } = await newFamily(s);
+      const shared = randomBytes(20);
+      const sharedAsset = (await s.ctx.newAsset({ ownerId: first.id, checksum: shared })).asset;
+      const theirTrash = randomBytes(20);
+      await s.ctx.newAsset({ ownerId: first.id, checksum: theirTrash, deletedAt: new Date() });
+      const theirLocked = randomBytes(20);
+      await s.ctx.newAsset({ ownerId: first.id, checksum: theirLocked, visibility: AssetVisibility.Locked });
+      const ownTrash = randomBytes(20);
+      const ownTrashed = (await s.ctx.newAsset({ ownerId: second.id, checksum: ownTrash, deletedAt: new Date() }))
+        .asset;
+      const fresh = randomBytes(20);
+
+      const { results } = await bulkCheck(s, secondAuth, [shared, theirTrash, theirLocked, ownTrash, fresh]);
+
+      expect(results).toEqual([
+        {
+          id: 'file-0',
+          action: AssetUploadAction.REJECT,
+          reason: AssetRejectReason.DUPLICATE,
+          assetId: sharedAsset.id,
+          isTrashed: false,
+        },
+        { id: 'file-1', action: AssetUploadAction.ACCEPT },
+        { id: 'file-2', action: AssetUploadAction.ACCEPT },
+        {
+          id: 'file-3',
+          action: AssetUploadAction.REJECT,
+          reason: AssetRejectReason.DUPLICATE,
+          assetId: ownTrashed.id,
+          isTrashed: true,
+        },
+        { id: 'file-4', action: AssetUploadAction.ACCEPT },
+      ]);
+    });
+
+    it('names the uploader’s own copy when both members have the file', async () => {
+      const s = setup();
+      const { secondAuth, first, second } = await newFamily(s);
+      const checksum = randomBytes(20);
+      await s.ctx.newAsset({ ownerId: first.id, checksum });
+      const { asset: own } = await s.ctx.newAsset({ ownerId: second.id, checksum });
+
+      const { results } = await bulkCheck(s, secondAuth, [checksum]);
+
+      expect(results[0]).toMatchObject({ action: AssetUploadAction.REJECT, assetId: own.id });
+    });
+  });
+
+  describe('storage quota', () => {
+    it('is counted for the first uploader only, and a duplicate upload needs no room', async () => {
+      const s = setup();
+      const { first, second, firstAuth } = await newFamily(s);
+      // the second member has no room at all, which only a stored file would run into
+      await defaultDatabase.updateTable('user').set({ quotaSizeInBytes: 1 }).where('id', '=', second.id).execute();
+      const tight = factory.auth({ user: { ...second, quotaSizeInBytes: 1, quotaUsageInBytes: 0 } });
+      const checksum = randomBytes(20);
+      const created = await upload(s, firstAuth, checksum, 12_345);
+      await s.ctx.newExif({ assetId: created.id, fileSizeInByte: 12_345 });
+
+      await expect(upload(s, tight, checksum, 12_345)).resolves.toEqual({
+        id: created.id,
+        status: AssetMediaStatus.DUPLICATE,
+      });
+      // a different file does not fit
+      await expect(upload(s, tight, randomBytes(20), 12_345)).rejects.toThrow('Quota has been exceeded');
+
+      await s.ctx.get(UserRepository).syncUsage();
+      const usage = async (id: string) =>
+        (
+          await defaultDatabase
+            .selectFrom('user')
+            .select('quotaUsageInBytes')
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow()
+        ).quotaUsageInBytes;
+      expect(Number(await usage(first.id))).toBe(12_345);
+      expect(Number(await usage(second.id))).toBe(0);
+    });
+  });
+});
