@@ -62,7 +62,6 @@
   const options = $derived({
     visibility: AssetVisibility.Timeline,
     withStacked: true,
-    withPartners: true,
     ...(inFamily && {
       isFavorite: library.prefs.bookmarks || undefined,
       assetType: library.assetType,

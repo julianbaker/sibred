@@ -127,8 +127,6 @@
           visibility: AssetVisibility.Timeline,
           isFavorite: library.prefs.bookmarks || undefined,
           withStacked: true,
-          // the family's photos, as the pins are (not only your own)
-          withPartners: true,
           assetFilter: areaIds,
         }
       : undefined,

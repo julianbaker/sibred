@@ -37,7 +37,6 @@
   const options = $derived({
     visibility: AssetVisibility.Timeline,
     withStacked: true,
-    withPartners: true,
     isFavorite: library.prefs.bookmarks || undefined,
     assetType: library.assetType,
     order: library.prefs.order === 'asc' ? AssetOrder.Asc : AssetOrder.Desc,

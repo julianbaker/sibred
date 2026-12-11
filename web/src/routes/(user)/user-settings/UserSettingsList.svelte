@@ -162,7 +162,7 @@
   </SettingAccordion>
 {/if}
 
-<!-- family fork: the family shares everything; partner sharing is managed by the server -->
+<!-- family fork: the family shares everything (there is no partner sharing) -->
 {#if !familyState.inFamily}
   <SettingAccordion
     icon={mdiAccountGroupOutline}

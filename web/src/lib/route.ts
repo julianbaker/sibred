@@ -76,9 +76,6 @@ export const Route = {
   viewMemoryAsset: ({ id, assetId, ...params }: { id: string; assetId: string; isSaved?: boolean }) =>
     `/memories/${id}/photos/${assetId}` + asQueryString({ assetId, ...params }),
 
-  // partners
-  viewPartner: ({ id }: { id: string }) => `/partners/${id}`,
-
   // people
   people: () => '/people',
   viewPerson: ({ id }: { id: string }, params?: { previousRoute?: string; action?: 'merge' }) =>
