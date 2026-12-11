@@ -831,17 +831,26 @@ select
 from
   "asset_face_audit" as "asset_face_audit"
   inner join "asset" on "asset"."id" = "asset_face_audit"."assetId"
-  inner join "user" as "owner" on "owner"."id" = "asset"."ownerId"
 where
   "asset_face_audit"."id" < $1
   and "asset_face_audit"."id" > $2
-  and "owner"."clusterGroupId" = (
-    select
-      "user"."clusterGroupId"
-    from
-      "user"
-    where
-      "user"."id" = $3
+  and (
+    "asset"."ownerId" = $3
+    or "asset"."ownerId" in (
+      select
+        "uploader"."userId"
+      from
+        "family_member" as "uploader"
+      where
+        "uploader"."familyId" in (
+          select
+            "me"."familyId"
+          from
+            "family_member" as "me"
+          where
+            "me"."userId" = $4
+        )
+    )
   )
 order by
   "asset_face_audit"."id" asc
@@ -889,17 +898,26 @@ select
 from
   "asset_face" as "asset_face"
   inner join "asset" on "asset"."id" = "asset_face"."assetId"
-  inner join "user" as "owner" on "owner"."id" = "asset"."ownerId"
 where
   "asset_face"."updateId" < $1
   and "asset_face"."updateId" > $2
-  and "owner"."clusterGroupId" = (
-    select
-      "user"."clusterGroupId"
-    from
-      "user"
-    where
-      "user"."id" = $3
+  and (
+    "asset"."ownerId" = $3
+    or "asset"."ownerId" in (
+      select
+        "uploader"."userId"
+      from
+        "family_member" as "uploader"
+      where
+        "uploader"."familyId" in (
+          select
+            "me"."familyId"
+          from
+            "family_member" as "me"
+          where
+            "me"."userId" = $4
+        )
+    )
   )
 order by
   "asset_face"."updateId" asc

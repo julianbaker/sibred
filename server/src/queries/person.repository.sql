@@ -486,6 +486,7 @@ select
         select
           "asset"."ownerId",
           "asset"."visibility",
+          "asset"."deletedAt",
           "asset"."fileCreatedAt",
           "user"."clusterGroupId",
           "family_member"."familyId"
@@ -516,8 +517,17 @@ where
   "asset_face"."id" = $1
   and "asset_face"."deletedAt" is null
 
+-- PersonRepository.getFamilyIdOfPerson
+select
+  "family_person"."familyId"
+from
+  "family_person"
+where
+  "family_person"."personGroupId" = $1
+
 -- PersonRepository.getDataForThumbnailGenerationJob
 select
+  "family_person"."familyId",
   "family_person"."thumbnailPath",
   "asset_face"."boundingBoxX1" as "x1",
   "asset_face"."boundingBoxY1" as "y1",
@@ -546,6 +556,17 @@ from
 where
   "family_person"."personGroupId" = $1
   and "asset_face"."deletedAt" is null
+  and "asset_face"."isVisible" is true
+  and "asset_face"."assetVisibility" in ('timeline', 'archive')
+  and "asset_face"."assetDeletedAt" is null
+  and "asset_face"."ownerId" in (
+    select
+      "family_member"."userId"
+    from
+      "family_member"
+    where
+      "family_member"."familyId" = "family_person"."familyId"
+  )
 
 -- PersonRepository.reassignFace
 update "asset_face"
@@ -743,16 +764,6 @@ where
   "asset_face"."assetId" in ($2)
   and "asset_face"."personGroupId" in ($3)
   and "asset_face"."deletedAt" is null
-
--- PersonRepository.getRandomFace
-select
-  "asset_face".*
-from
-  "asset_face"
-where
-  "asset_face"."personGroupId" = $1
-  and "asset_face"."deletedAt" is null
-  and "asset_face"."isVisible" is true
 
 -- PersonRepository.getLatestFaceDate
 select

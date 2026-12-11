@@ -40,6 +40,14 @@ where
   "family_member"."userId" = $1
   and "family_member"."removedAt" is null
 
+-- FamilyRepository.getUploaderFamilyId
+select
+  "family_member"."familyId"
+from
+  "family_member"
+where
+  "family_member"."userId" = $1
+
 -- FamilyRepository.getFamilyUploaderIds
 select
   "uploader"."userId"
@@ -1147,6 +1155,15 @@ from
       and "asset_face"."isVisible" = $2
       and "asset"."deletedAt" is null
       and "asset"."visibility" in ('timeline', 'archive')
+      and ("asset_face"."sourceType"::text = 'pet') = exists (
+        select
+          1
+        from
+          "asset_face" pf
+        where
+          pf."personGroupId" = "family_person"."personGroupId"
+          and pf."sourceType"::text = 'pet'
+      )
     order by
       (
         "asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1"

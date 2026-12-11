@@ -574,8 +574,6 @@ export type UserLicense = {
 };
 export type UserAdminResponseDto = {
     avatarColor: UserAvatarColor;
-    /** Cluster group the user is a member of */
-    clusterGroupId: string;
     /** Creation date */
     createdAt: string;
     /** Deletion date */

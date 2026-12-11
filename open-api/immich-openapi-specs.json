@@ -36223,18 +36223,6 @@
           "avatarColor": {
             "$ref": "#/components/schemas/UserAvatarColor"
           },
-          "clusterGroupId": {
-            "description": "Cluster group the user is a member of",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string",
-            "x-immich-history": [
-              {
-                "version": "v3.2.0",
-                "state": "Added"
-              }
-            ]
-          },
           "createdAt": {
             "description": "Creation date",
             "example": "2024-01-01T00:00:00.000Z",
@@ -36327,7 +36315,6 @@
         },
         "required": [
           "avatarColor",
-          "clusterGroupId",
           "createdAt",
           "deletedAt",
           "email",
