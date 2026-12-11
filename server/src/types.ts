@@ -25,7 +25,6 @@ import {
   IntegrityReport,
   JobName,
   MemoryType,
-  PersonUpdateStrategy,
   QueueName,
   StorageFolder,
   SyncEntityType,
@@ -222,7 +221,6 @@ export interface IDelayedJob extends IBaseJob {
 
 export type JobSource = 'upload' | 'sidecar-write' | 'copy' | 'edit';
 export interface IPersonJob {
-  ownerId: string;
   personGroupId: string;
 }
 
@@ -329,9 +327,7 @@ export interface IIntegrityPathWithChecksumJob {
   items: { path: string; reportId: string | null; checksum?: string | null }[];
 }
 
-export interface IFacialRecognitionQueueAll extends INightlyJob {
-  clusterGroupId?: string;
-}
+export type IFacialRecognitionQueueAll = INightlyJob;
 
 export interface JobCounts {
   active: number;
@@ -368,7 +364,6 @@ export type JobItem =
   // Migration
   | { name: JobName.FileMigrationQueueAll; data?: IBaseJob }
   | { name: JobName.AssetFileMigration; data: IEntityJob }
-  | { name: JobName.PersonFileMigration; data: IPersonJob }
 
   // Metadata Extraction
   | { name: JobName.AssetExtractMetadataQueueAll; data: IBaseJob }
@@ -549,6 +544,7 @@ export type MediaLocation = { location: string };
 export interface SystemMetadata extends Record<SystemMetadataKey, Record<string, any>> {
   [SystemMetadataKey.AdminOnboarding]: { isOnboarded: boolean };
   [SystemMetadataKey.FacialRecognitionState]: { lastRun?: string };
+  [SystemMetadataKey.FamilyPersonFileCleanup]: { paths: string[] };
   [SystemMetadataKey.License]: { licenseKey: string; activationKey: string; activatedAt: Date };
   [SystemMetadataKey.MaintenanceMode]: MaintenanceModeState;
   [SystemMetadataKey.MediaLocation]: MediaLocation;
@@ -577,7 +573,6 @@ export type UserPreferences = {
     enabled: boolean;
     sidebarWeb: boolean;
     minimumFaces: number;
-    updateStrategy: PersonUpdateStrategy;
   };
   ratings: {
     enabled: boolean;

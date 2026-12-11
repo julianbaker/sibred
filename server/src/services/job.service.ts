@@ -123,8 +123,13 @@ export class JobService extends BaseService {
       }
 
       case JobName.PersonGenerateThumbnail: {
-        const { ownerId, personGroupId } = item.data;
-        this.websocketRepository.clientSend('on_person_thumbnail', ownerId, personGroupId);
+        const { personGroupId } = item.data;
+        // a person belongs to the whole family, so every member hears about the new picture
+        const family = await this.familyRepository.getAnyFamily();
+        const recipients = family ? await this.familyRepository.getMemberIds(family.id) : [];
+        for (const userId of recipients) {
+          this.websocketRepository.clientSend('on_person_thumbnail', userId, personGroupId);
+        }
         break;
       }
 

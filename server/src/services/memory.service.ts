@@ -94,7 +94,11 @@ export class MemoryService extends BaseService {
   }
 
   private async createBirthdayMemories(ownerId: string, target: DateTime) {
-    const people = await this.personRepository.forBirthdayMemories(ownerId, target);
+    const membership = await this.familyRepository.getMembership(ownerId);
+    if (!membership) {
+      return;
+    }
+    const people = await this.personRepository.forBirthdayMemories(membership.familyId, target);
     if (people.length === 0) {
       return;
     }

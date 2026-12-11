@@ -65,8 +65,6 @@ export class SyncRepository {
   memory: MemorySync;
   memoryToAsset: MemoryToAssetSync;
   partnerAudit: PartnerAuditSync;
-  person: PersonSync;
-  personGroup: PersonGroupSync;
   stack: StackSync;
   user: UserSync;
   userMetadata: UserMetadataSync;
@@ -87,8 +85,6 @@ export class SyncRepository {
     this.memory = new MemorySync(this.db);
     this.memoryToAsset = new MemoryToAssetSync(this.db);
     this.partnerAudit = new PartnerAuditSync(this.db);
-    this.person = new PersonSync(this.db);
-    this.personGroup = new PersonGroupSync(this.db);
     this.stack = new StackSync(this.db);
     this.user = new UserSync(this.db);
     this.userMetadata = new UserMetadataSync(this.db);
@@ -433,46 +429,6 @@ class AuthUserSync extends BaseSync {
       .select(['isAdmin', 'pinCode', 'oauthId', 'storageLabel', 'quotaSizeInBytes', 'quotaUsageInBytes'])
       .where('id', '=', options.userId)
       .stream();
-  }
-}
-
-class PersonSync extends BaseSync {
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletes(options: SyncQueryOptions) {
-    return this.auditQuery('person_audit', options)
-      .select(['id', 'personGroupId as personId'])
-      .where('ownerId', '=', options.userId)
-      .stream();
-  }
-
-  cleanupAuditTable(daysAgo: number) {
-    return this.auditCleanup('person_audit', daysAgo);
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions) {
-    return this.upsertQuery('person', options)
-      .select([
-        'personGroupId as id',
-        'createdAt',
-        'updatedAt',
-        'ownerId',
-        'name',
-        'birthDate',
-        'isHidden',
-        'isFavorite',
-        'color',
-        'updateId',
-        'faceAssetId',
-      ])
-      .where('ownerId', '=', options.userId)
-      .stream();
-  }
-}
-
-class PersonGroupSync extends BaseSync {
-  cleanupAuditTable(daysAgo: number) {
-    return this.auditCleanup('person_group_audit', daysAgo);
   }
 }
 

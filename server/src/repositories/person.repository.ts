@@ -10,34 +10,28 @@ import {
 } from 'kysely';
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
-import { AssetFace, PersonUser, columns } from 'src/database.js';
+import { AssetFace } from 'src/database.js';
 import { Chunked, ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.js';
-import { PersonUserRole } from 'src/dtos/person.dto.js';
-import { AssetFileType, AssetVisibility, SourceType, UserMetadataKey } from 'src/enum.js';
+import { AssetFileType, SourceType, UserMetadataKey } from 'src/enum.js';
+import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
+import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { type YearMonthDay } from 'src/repositories/asset.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
-import { PersonGroupTable } from 'src/schema/tables/person-group.table.js';
-import { PersonTable } from 'src/schema/tables/person.table.js';
-import { anyUuid, dummy, inSharedAlbum, removeUndefinedKeys, withFilePath } from 'src/utils/database.js';
+import { dummy, personColumns, withFilePath } from 'src/utils/database.js';
 import { isLeapDayObserved } from 'src/utils/date.js';
 import { paginationHelper, type PaginationOptions } from 'src/utils/pagination.js';
 
-export interface PersonFilterOptions {
-  sharedById?: string;
-  sharedWithId?: string;
-  isFavorite?: boolean;
-  isHidden?: boolean;
-  name?: string;
-}
-
-export interface PersonSearchOptions extends PersonFilterOptions {
-  partnerIds: string[];
+export interface PersonSearchOptions {
+  familyId: string;
   withHidden: boolean;
   closestFaceAssetId?: string;
   /** order by similarity to this person's face instead; takes precedence over closestFaceAssetId */
   closestPersonId?: string;
+  isFavorite?: boolean;
+  isHidden?: boolean;
+  name?: string;
 }
 
 export interface PersonNameSearchOptions {
@@ -54,16 +48,9 @@ export interface AssetFaceId {
   personGroupId: string;
 }
 
-export interface UpdateGroupIdData {
-  oldPersonGroupId: string;
-  ownerId: string;
-  newPersonGroupId: string;
-}
-
 export interface UpdateFacesData {
   oldPersonGroupId?: string;
   faceIds?: string[];
-  ownerId?: string;
   newPersonGroupId: string;
 }
 
@@ -76,7 +63,6 @@ export interface DeleteFacesOptions {
 }
 
 export interface GetAllPeopleOptions {
-  ownerId?: string;
   thumbnailPath?: string;
   faceAssetId?: string | null;
   isHidden?: boolean;
@@ -86,65 +72,22 @@ export interface GetAllFacesOptions {
   personGroupId?: string | null;
   assetId?: string;
   sourceType?: SourceType;
-  clusterGroupId?: string;
 }
 
-export type UnassignFacesOptions = DeleteFacesOptions & { clusterGroupId?: string };
+export type UnassignFacesOptions = DeleteFacesOptions;
 
 export type GetFacesOptions = WithPersonOptions & { isVisible?: boolean };
 
-/** a person is identified by its owner and the group it belongs to */
-export type PersonId = { ownerId: string; personGroupId: string };
-
-export type ReassignCluster = { userId: string; newClusterId: string };
-
 export type WithPersonOptions = {
-  /** whose version of the person to select */
+  /** whose stars to show: starring a person is personal, hiding is the family's */
   viewingUserId: string;
 };
 
-const withSharing = (userId: string) => (eb: ExpressionBuilder<DB, 'person'>) => [
-  jsonArrayFrom(
-    eb
-      .selectFrom('person as other')
-      .innerJoin('person_user', (join) =>
-        join
-          .onRef('person_user.personGroupId', '=', 'other.personGroupId')
-          .onRef('person_user.sharedById', '=', 'other.ownerId')
-          .on('person_user.sharedWithId', '=', userId),
-      )
-      .select(['person_user.sharedById', 'person_user.role', 'other.name', 'other.birthDate'])
-      .whereRef('other.personGroupId', '=', 'person.personGroupId'),
-  ).as('otherPeople'),
-  jsonArrayFrom(
-    eb
-      .selectFrom('person_user')
-      .innerJoin('user', (join) =>
-        join.onRef('user.id', '=', 'person_user.sharedById').on('user.deletedAt', 'is', null),
-      )
-      .select(columns.user)
-      .select('person_user.role')
-      .whereRef('person_user.personGroupId', '=', 'person.personGroupId')
-      .where('person_user.sharedWithId', '=', userId)
-      .orderBy('user.name'),
-  )
-    .$castTo<PersonUser[]>()
-    .as('sharedBy'),
-  jsonArrayFrom(
-    eb
-      .selectFrom('person_user')
-      .innerJoin('user', (join) =>
-        join.onRef('user.id', '=', 'person_user.sharedWithId').on('user.deletedAt', 'is', null),
-      )
-      .select(columns.user)
-      .select('person_user.role')
-      .whereRef('person_user.personGroupId', '=', 'person.personGroupId')
-      .where('person_user.sharedById', '=', userId)
-      .orderBy('user.name'),
-  )
-    .$castTo<PersonUser[]>()
-    .as('sharedWith'),
-];
+/** What a person is made of when created: the rest takes the column defaults. */
+export type NewPerson = Pick<
+  Insertable<FamilyPersonTable>,
+  'name' | 'birthDate' | 'isHidden' | 'color' | 'faceAssetId' | 'updatedById' | 'kind'
+>;
 
 // computing the operand as an initplan sets the threshold first while the index can still be used
 const unaccentWithThreshold = (name: string) =>
@@ -160,21 +103,27 @@ const minimumFaces = (userId: string) =>
     lit(3),
   );
 
-const visibleFaces = selectFrom('asset_face')
-  .where('asset_face.deletedAt', 'is', null)
-  .where('asset_face.isVisible', 'is', true)
-  .where('asset_face.assetVisibility', '=', sql.lit(AssetVisibility.Timeline))
-  .where('asset_face.assetDeletedAt', 'is', null);
+/**
+The faces the family sees a person in: on a live photo in the Timeline or Archive that a member of the family
+uploaded (a removed member's photos stay the family's).
+*/
+const familyFaces = (familyId: string) =>
+  selectFrom('asset_face')
+    .where('asset_face.deletedAt', 'is', null)
+    .where('asset_face.isVisible', 'is', true)
+    .where('asset_face.assetVisibility', 'in', FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)))
+    .where('asset_face.assetDeletedAt', 'is', null)
+    .where('asset_face.ownerId', 'in', (eb) =>
+      eb.selectFrom('family_member').select('family_member.userId').where('family_member.familyId', '=', familyId),
+    );
 
 const withPerson = ({ viewingUserId }: WithPersonOptions) => {
   return (eb: ExpressionBuilder<DB, 'asset_face'>) =>
     jsonObjectFrom(
       eb
-        .selectFrom('person')
-        .selectAll('person')
-        .select(withSharing(viewingUserId))
-        .whereRef('person.personGroupId', '=', 'asset_face.personGroupId')
-        .where('person.ownerId', '=', viewingUserId),
+        .selectFrom('family_person')
+        .select(personColumns(viewingUserId))
+        .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId'),
     ).as('person');
 };
 
@@ -189,119 +138,83 @@ export class PersonRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
   @GenerateSql({ params: [{ oldPersonGroupId: DummyValue.UUID, newPersonGroupId: DummyValue.UUID }] })
-  async reassignFaces({ oldPersonGroupId, faceIds, ownerId, newPersonGroupId }: UpdateFacesData): Promise<number> {
+  async reassignFaces({ oldPersonGroupId, faceIds, newPersonGroupId }: UpdateFacesData): Promise<number> {
     const result = await this.db
       .updateTable('asset_face')
-      .from('asset')
-      .whereRef('asset_face.assetId', '=', 'asset.id')
       .set({ personGroupId: newPersonGroupId })
       .$if(!!oldPersonGroupId, (qb) => qb.where('asset_face.personGroupId', '=', oldPersonGroupId!))
       .$if(!!faceIds, (qb) => qb.where('asset_face.id', 'in', faceIds!))
-      .$if(!!ownerId, (qb) => qb.where('asset.ownerId', '=', ownerId!))
       .executeTakeFirst();
 
     return Number(result.numUpdatedRows ?? 0);
   }
 
-  @GenerateSql({ params: [{ oldPersonGroupId: DummyValue.UUID, newPersonGroupId: DummyValue.UUID }] })
-  updateGroupId({ oldPersonGroupId, ownerId, newPersonGroupId }: UpdateGroupIdData) {
-    return this.db.transaction().execute(async (trx) => {
-      await trx
-        .updateTable('asset_face')
-        .from('asset')
-        .whereRef('asset_face.assetId', '=', 'asset.id')
-        .set({ personGroupId: newPersonGroupId })
-        .where('asset_face.personGroupId', '=', oldPersonGroupId)
-        .where('asset.ownerId', '=', ownerId)
-        .executeTakeFirst();
-
-      return trx
-        .updateTable('person')
-        .set({ personGroupId: newPersonGroupId })
-        .where('person.personGroupId', '=', oldPersonGroupId)
-        .where('person.ownerId', '=', ownerId)
-        .returningAll()
-        .executeTakeFirstOrThrow();
-    });
+  @GenerateSql({ params: [{ sourceType: SourceType.MachineLearning }] })
+  async unassignFaces({ sourceType }: UnassignFacesOptions): Promise<void> {
+    await this.db.updateTable('asset_face').set({ personGroupId: null }).where('asset_face.sourceType', '=', sourceType).execute();
   }
 
-  @GenerateSql({ params: [{ sourceType: SourceType.MachineLearning, clusterGroupId: DummyValue.UUID }] })
-  async unassignFaces({ sourceType, clusterGroupId }: UnassignFacesOptions): Promise<void> {
-    await this.db
-      .updateTable('asset_face')
-      .set({ personGroupId: null })
-      .from('asset')
-      .whereRef('asset_face.assetId', '=', 'asset.id')
-      .where('asset_face.sourceType', '=', sourceType)
-      .$if(!!clusterGroupId, (qb) =>
-        qb.innerJoin('user', 'user.id', 'asset.ownerId').where('user.clusterGroupId', '=', clusterGroupId!),
-      )
-      .execute();
-  }
-
-  @GenerateSql({ params: [[DummyValue.UUID], DummyValue.UUID] })
+  /** Deletes people (their person group, relations and stars go with them); returns the picture files to remove. */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
   @Chunked()
-  async delete(personGroupIds: string[], ownerId?: string) {
+  async delete(personGroupIds: string[]): Promise<{ personGroupId: string; thumbnailPath: string }[]> {
     if (personGroupIds.length === 0) {
       return [];
     }
 
-    return this.db
-      .deleteFrom('person')
-      .$if(!!ownerId, (qb) => qb.where('ownerId', '=', ownerId!))
-      .where('person.personGroupId', 'in', personGroupIds)
-      .returning(['personGroupId', 'ownerId', 'thumbnailPath'])
+    const people = await this.db
+      .selectFrom('family_person')
+      .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+      .where('family_person.personGroupId', 'in', personGroupIds)
       .execute();
+    await this.db.deleteFrom('person_group').where('person_group.id', 'in', personGroupIds).execute();
+    return people;
   }
 
-  @GenerateSql({ params: [[DummyValue.UUID]] })
-  @Chunked()
-  async deleteGroups(ids: string[]): Promise<void> {
-    if (ids.length === 0) {
-      return;
-    }
-
-    await this.db.deleteFrom('person_group').where('person_group.id', 'in', ids).execute();
-  }
-
+  /**
+  People nobody needs any more: no face on any photo, and nothing the family wrote down (a name, dates, a note, a
+  link to an account, a relation). A person the family only knows by recognition goes when their faces do.
+  */
   @GenerateSql()
-  async deleteEmptyGroups(): Promise<number> {
-    const result = await this.db
-      .deleteFrom('person_group')
-      .where(({ not, exists, selectFrom }) =>
-        not(
-          exists(
-            selectFrom('person')
-              .whereRef('person.personGroupId', '=', 'person_group.id')
-              .select('person.personGroupId'),
+  getAllWithoutFaces() {
+    return this.db
+      .selectFrom('family_person')
+      .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+      .where('family_person.name', '=', '')
+      .where('family_person.birthDate', 'is', null)
+      .where('family_person.deathDate', 'is', null)
+      .where('family_person.gender', 'is', null)
+      .where('family_person.kind', 'is', null)
+      .where('family_person.bio', 'is', null)
+      .where('family_person.linkedUserId', 'is', null)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('asset_face')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+              .where('asset_face.deletedAt', 'is', null)
+              .where('asset_face.isVisible', 'is', true),
           ),
         ),
       )
-      // family fork: a family person's group goes only with its family record (cascade deletes relations)
-      .where(({ not, exists, selectFrom }) =>
-        not(
-          exists(
-            selectFrom('family_person')
-              .whereRef('family_person.personGroupId', '=', 'person_group.id')
-              .select('family_person.personGroupId'),
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('family_relation')
+              .select(sql.lit(1).as('one'))
+              .where((eb) =>
+                eb.or([
+                  eb('family_relation.personGroupId', '=', eb.ref('family_person.personGroupId')),
+                  eb('family_relation.relatedPersonGroupId', '=', eb.ref('family_person.personGroupId')),
+                ]),
+              ),
           ),
         ),
       )
-      .executeTakeFirst();
-
-    return Number(result.numDeletedRows);
-  }
-
-  @GenerateSql()
-  async deleteOrphanedClusterGroups(): Promise<number> {
-    const result = await this.db
-      .deleteFrom('cluster_group')
-      .where(({ not, exists, selectFrom }) =>
-        not(exists(selectFrom('user').whereRef('user.clusterGroupId', '=', 'cluster_group.id').select('user.id'))),
-      )
-      .executeTakeFirst();
-
-    return Number(result.numDeletedRows);
+      .execute();
   }
 
   async deleteFaces({ sourceType }: DeleteFacesOptions): Promise<void> {
@@ -309,7 +222,7 @@ export class PersonRepository {
   }
 
   @GenerateSql({
-    params: [{ personGroupId: null, sourceType: SourceType.MachineLearning, clusterGroupId: DummyValue.UUID }],
+    params: [{ personGroupId: null, sourceType: SourceType.MachineLearning }],
     stream: true,
   })
   getAllFaces(options: GetAllFacesOptions = {}) {
@@ -320,12 +233,6 @@ export class PersonRepository {
       .$if(!!options.personGroupId, (qb) => qb.where('asset_face.personGroupId', '=', options.personGroupId!))
       .$if(!!options.sourceType, (qb) => qb.where('asset_face.sourceType', '=', options.sourceType!))
       .$if(!!options.assetId, (qb) => qb.where('asset_face.assetId', '=', options.assetId!))
-      .$if(!!options.clusterGroupId, (qb) =>
-        qb
-          .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-          .innerJoin('user', 'user.id', 'asset.ownerId')
-          .where('user.clusterGroupId', '=', options.clusterGroupId!),
-      )
       .where('asset_face.deletedAt', 'is', null)
       .where('asset_face.isVisible', 'is', true)
       .stream();
@@ -333,13 +240,14 @@ export class PersonRepository {
 
   getAll(options: GetAllPeopleOptions = {}) {
     return this.db
-      .selectFrom('person')
-      .selectAll('person')
-      .$if(!!options.ownerId, (qb) => qb.where('person.ownerId', '=', options.ownerId!))
-      .$if(options.thumbnailPath !== undefined, (qb) => qb.where('person.thumbnailPath', '=', options.thumbnailPath!))
-      .$if(options.faceAssetId === null, (qb) => qb.where('person.faceAssetId', 'is', null))
-      .$if(!!options.faceAssetId, (qb) => qb.where('person.faceAssetId', '=', options.faceAssetId!))
-      .$if(options.isHidden !== undefined, (qb) => qb.where('person.isHidden', '=', options.isHidden!))
+      .selectFrom('family_person')
+      .select(['family_person.personGroupId', 'family_person.faceAssetId', 'family_person.thumbnailPath'])
+      .$if(options.thumbnailPath !== undefined, (qb) =>
+        qb.where('family_person.thumbnailPath', '=', options.thumbnailPath!),
+      )
+      .$if(options.faceAssetId === null, (qb) => qb.where('family_person.faceAssetId', 'is', null))
+      .$if(!!options.faceAssetId, (qb) => qb.where('family_person.faceAssetId', '=', options.faceAssetId!))
+      .$if(options.isHidden !== undefined, (qb) => qb.where('family_person.isHidden', '=', options.isHidden!))
       .stream();
   }
 
@@ -347,29 +255,28 @@ export class PersonRepository {
     { params: [DummyValue.UUID, { year: 2025, month: 1, day: 1 }] },
     { name: 'leap day fallback', params: [DummyValue.UUID, { year: 2025, month: 2, day: 28 }] },
   )
-  async forBirthdayMemories(ownerId: string, { year, month, day }: YearMonthDay) {
+  async forBirthdayMemories(familyId: string, { year, month, day }: YearMonthDay) {
     const isLeapDayBirthday = isLeapDayObserved({ year, month, day });
+    // only a whole birth date has a birthday
+    const born = sql`"family_person"."birthDate"::date`;
 
     const people = await this.db
-      .selectFrom('person')
-      .select(['person.personGroupId', 'person.name'])
-      .select(sql<number>`date_part('year', person."birthDate")::int`.as('birthYear'))
-      .select(sql<number>`date_part('month', person."birthDate")::int`.as('birthMonth'))
-      .select(sql<number>`date_part('day', person."birthDate")::int`.as('birthDay'))
-      .where('person.ownerId', '=', ownerId)
-      .where('person.isHidden', '=', false)
-      .where('person.name', '!=', '')
-      .where('person.birthDate', 'is not', null)
+      .selectFrom('family_person')
+      .select(['family_person.personGroupId', 'family_person.name'])
+      .select(sql<number>`date_part('year', ${born})::int`.as('birthYear'))
+      .select(sql<number>`date_part('month', ${born})::int`.as('birthMonth'))
+      .select(sql<number>`date_part('day', ${born})::int`.as('birthDay'))
+      .where('family_person.familyId', '=', familyId)
+      .where('family_person.isHidden', '=', false)
+      .where('family_person.name', '!=', '')
+      .where(sql<SqlBool>`length("family_person"."birthDate") = 10`)
       .where((eb) => {
         const bornOn = (month: number, day: number) =>
-          eb.and([
-            eb(sql`date_part('month', person."birthDate")::int`, '=', month),
-            eb(sql`date_part('day', person."birthDate")::int`, '=', day),
-          ]);
+          eb.and([eb(sql`date_part('month', ${born})::int`, '=', month), eb(sql`date_part('day', ${born})::int`, '=', day)]);
 
         return isLeapDayBirthday ? eb.or([bornOn(month, day), bornOn(2, 29)]) : bornOn(month, day);
       })
-      .where(sql`date_part('year', person."birthDate")::int`, '<', year)
+      .where(sql`date_part('year', ${born})::int`, '<', year)
       .execute();
 
     return people.map(({ personGroupId, name, birthYear, birthMonth, birthDay }) => ({
@@ -382,77 +289,60 @@ export class PersonRepository {
   @GenerateSql()
   getFileSamples() {
     return this.db
-      .selectFrom('person')
-      .select(['ownerId', 'personGroupId', 'thumbnailPath'])
+      .selectFrom('family_person')
+      .select(['personGroupId', 'thumbnailPath'])
       .where('thumbnailPath', '!=', sql.lit(''))
       .limit(sql.lit(3))
       .execute();
   }
 
   @GenerateSql(
-    { params: [{ take: 1, skip: 0 }, DummyValue.UUID, { withHidden: false, partnerIds: [DummyValue.UUID] }] },
+    { params: [{ take: 1, skip: 0 }, DummyValue.UUID, { familyId: DummyValue.UUID, withHidden: false }] },
     {
       name: 'closest person',
       params: [
         { take: 1, skip: 0 },
         DummyValue.UUID,
-        { withHidden: false, partnerIds: [], closestPersonId: DummyValue.UUID },
+        { familyId: DummyValue.UUID, withHidden: false, closestPersonId: DummyValue.UUID },
       ],
     },
   )
-  async getAllForUser(pagination: PaginationOptions, userId: string, options: PersonSearchOptions) {
-    const ownerIds = anyUuid([userId, ...options.partnerIds]);
-    const groupFaces = visibleFaces
-      .select('asset_face.personGroupId')
-      .where('asset_face.personGroupId', 'in', (eb) =>
-        eb.selectFrom('person').select('person.personGroupId').where('person.ownerId', '=', userId),
-      );
-
+  async getAllForFamily(pagination: PaginationOptions, userId: string, options: PersonSearchOptions) {
     const { people, total, hidden } = await this.db
       .with('faces', (db) =>
         db
-          .selectFrom(
-            groupFaces
-              .where('asset_face.ownerId', '=', ownerIds)
-              .unionAll(
-                groupFaces
-                  .where((eb) => eb.not(eb('asset_face.ownerId', '=', ownerIds)))
-                  .where(inSharedAlbum(userId, 'asset_face.assetId')),
-              )
-              .as('visible'),
-          )
+          .selectFrom(familyFaces(options.familyId).select('asset_face.personGroupId').as('visible'))
           .select('visible.personGroupId')
           .select((eb) => eb.fn.countAll<number>().as('faceCount'))
           .groupBy('visible.personGroupId'),
       )
       .with('people', (db) =>
         db
-          .selectFrom('person')
-          .innerJoin('faces', 'faces.personGroupId', 'person.personGroupId')
-          .selectAll('person')
+          .selectFrom('family_person')
+          .innerJoin('faces', 'faces.personGroupId', 'family_person.personGroupId')
+          .select(personColumns(userId))
           .select('faces.faceCount')
-          .where('person.ownerId', '=', userId)
-          .where((eb) => eb.or([eb('person.name', '!=', ''), eb('faces.faceCount', '>=', minimumFaces(userId))]))
-          .$if(!!options.sharedById || !!options.sharedWithId, (qb) =>
-            qb.where((eb) =>
-              eb.exists(
-                eb
-                  .selectFrom('person_user')
-                  .whereRef('person_user.personGroupId', '=', 'person.personGroupId')
-                  .where((eb) =>
-                    eb.or([eb('person_user.sharedById', '=', userId), eb('person_user.sharedWithId', '=', userId)]),
-                  )
-                  .$if(!!options.sharedById, (qb) => qb.where('person_user.sharedById', '=', options.sharedById!))
-                  .$if(!!options.sharedWithId, (qb) =>
-                    qb.where('person_user.sharedWithId', '=', options.sharedWithId!),
-                  ),
-              ),
-            ),
+          .where('family_person.familyId', '=', options.familyId)
+          .where((eb) =>
+            eb.or([eb('family_person.name', '!=', ''), eb('faces.faceCount', '>=', minimumFaces(userId))]),
           )
-          .$if(options.isFavorite !== undefined, (qb) => qb.where('person.isFavorite', '=', options.isFavorite!))
-          .$if(options.isHidden !== undefined, (qb) => qb.where('person.isHidden', '=', options.isHidden!))
+          .$if(options.isFavorite !== undefined, (qb) =>
+            qb.where((eb) => {
+              const starred = eb.exists(
+                eb
+                  .selectFrom('family_person_favorite')
+                  .select(sql.lit(1).as('one'))
+                  .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId')
+                  .where('family_person_favorite.userId', '=', userId),
+              );
+              return options.isFavorite ? starred : eb.not(starred);
+            }),
+          )
+          .$if(options.isHidden !== undefined, (qb) =>
+            qb.where('family_person.isHidden', '=', options.isHidden!),
+          )
           .$if(options.name !== undefined, (qb) =>
-            qb.where(sql<SqlBool>`f_unaccent("person"."name") %> ${unaccentWithThreshold(options.name!)}`),
+            qb.where(sql<SqlBool>`f_unaccent("family_person"."name") %> ${unaccentWithThreshold(options.name!)}`),
           ),
       )
       .with('page', (db) =>
@@ -470,8 +360,7 @@ export class PersonRepository {
                 '<=>',
                 options.closestPersonId
                   ? embedding
-                      .innerJoin('person as closest', 'closest.faceAssetId', 'face_search.faceId')
-                      .where('closest.ownerId', '=', userId)
+                      .innerJoin('family_person as closest', 'closest.faceAssetId', 'face_search.faceId')
                       .where('closest.personGroupId', '=', options.closestPersonId)
                   : embedding.where('face_search.faceId', '=', options.closestFaceAssetId!),
               );
@@ -495,25 +384,10 @@ export class PersonRepository {
           .as('counts'),
       )
       .select(['counts.total', 'counts.hidden'])
-      .select((eb) =>
-        jsonArrayFrom(eb.selectFrom('page as person').selectAll('person').select(withSharing(userId))).as('people'),
-      )
+      .select((eb) => jsonArrayFrom(eb.selectFrom('page as person').selectAll('person')).as('people'))
       .executeTakeFirstOrThrow();
 
     return { ...paginationHelper(people, pagination.take), total, hidden };
-  }
-
-  @GenerateSql()
-  getAllWithoutFaces() {
-    return this.db
-      .selectFrom('person')
-      .selectAll('person')
-      .leftJoin('asset_face', 'asset_face.personGroupId', 'person.personGroupId')
-      .where('asset_face.deletedAt', 'is', null)
-      .where((eb) => eb.or([eb('asset_face.isVisible', 'is', null), eb('asset_face.isVisible', '=', true)]))
-      .having((eb) => eb.fn.count('asset_face.assetId'), '=', 0)
-      .groupBy(['person.ownerId', 'person.personGroupId'])
-      .execute();
   }
 
   @GenerateSql({ params: [DummyValue.UUID, { viewingUserId: DummyValue.UUID, isVisible: true }] })
@@ -543,6 +417,7 @@ export class PersonRepository {
       .executeTakeFirstOrThrow();
   }
 
+  /** The face to recognize, with the photo's owner and the family that owner belongs to (a removed member still does). */
   @GenerateSql({ params: [DummyValue.UUID] })
   getFaceForFacialRecognitionJob(id: string) {
     return this.db
@@ -553,7 +428,14 @@ export class PersonRepository {
           eb
             .selectFrom('asset')
             .innerJoin('user', 'user.id', 'asset.ownerId')
-            .select(['asset.ownerId', 'asset.visibility', 'asset.fileCreatedAt', 'user.clusterGroupId'])
+            .leftJoin('family_member', 'family_member.userId', 'asset.ownerId')
+            .select([
+              'asset.ownerId',
+              'asset.visibility',
+              'asset.fileCreatedAt',
+              'user.clusterGroupId',
+              'family_member.familyId',
+            ])
             .whereRef('asset.id', '=', 'asset_face.assetId'),
         ).as('asset'),
       )
@@ -563,15 +445,15 @@ export class PersonRepository {
       .executeTakeFirst();
   }
 
-  @GenerateSql({ params: [{ ownerId: DummyValue.UUID, personGroupId: DummyValue.UUID }] })
-  getDataForThumbnailGenerationJob({ ownerId, personGroupId }: PersonId) {
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getDataForThumbnailGenerationJob(personGroupId: string) {
     return this.db
-      .selectFrom('person')
-      .innerJoin('asset_face', 'asset_face.id', 'person.faceAssetId')
+      .selectFrom('family_person')
+      .innerJoin('asset_face', 'asset_face.id', 'family_person.faceAssetId')
       .innerJoin('asset', 'asset_face.assetId', 'asset.id')
       .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
       .select([
-        'person.ownerId',
+        'family_person.thumbnailPath',
         'asset_face.boundingBoxX1 as x1',
         'asset_face.boundingBoxY1 as y1',
         'asset_face.boundingBoxX2 as x2',
@@ -583,8 +465,7 @@ export class PersonRepository {
         'asset_exif.orientation as exifOrientation',
       ])
       .select((eb) => withFilePath(eb, AssetFileType.Preview).as('previewPath'))
-      .where('person.ownerId', '=', ownerId)
-      .where('person.personGroupId', '=', personGroupId)
+      .where('family_person.personGroupId', '=', personGroupId)
       .where('asset_face.deletedAt', 'is', null)
       .executeTakeFirst();
   }
@@ -600,220 +481,102 @@ export class PersonRepository {
     return Number(result.numChangedRows ?? 0);
   }
 
-  @GenerateSql({ params: [{ ownerId: DummyValue.UUID, personGroupId: DummyValue.UUID }] })
-  getByGroupId({ ownerId, personGroupId }: PersonId) {
+  /** One person as the stock screens show them, with the viewer's own star. */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getByGroupId(personGroupId: string, viewingUserId: string) {
     return this.db
-      .selectFrom('person')
-      .selectAll('person')
-      .select(withSharing(ownerId))
-      .where('person.personGroupId', '=', personGroupId)
-      .where('person.ownerId', '=', ownerId)
+      .selectFrom('family_person')
+      .select(personColumns(viewingUserId))
+      .where('family_person.personGroupId', '=', personGroupId)
       .executeTakeFirst();
   }
 
-  @GenerateSql({ params: [{ ownerId: DummyValue.UUID, personGroupId: DummyValue.UUID }] })
-  getForThumbnail({ ownerId, personGroupId }: PersonId) {
+  /** The family's one picture of a person. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getThumbnailPath(personGroupId: string) {
     return this.db
-      .selectFrom('person_group')
-      .select(({ selectFrom }) => [
-        // TODO-DANIEL I would've done a left join of person_user and sorted by person.ownerId = ownerId desc.
-        // should probably discuss with Mert which approach is more efficient.
-        selectFrom('person')
-          .select('person.thumbnailPath')
-          .whereRef('person.personGroupId', '=', 'person_group.id')
-          .where('person.ownerId', '=', ownerId)
-          .as('thumbnailPath'),
-        selectFrom('person')
-          .innerJoin('person_user', (join) =>
-            join
-              .onRef('person_user.personGroupId', '=', 'person.personGroupId')
-              .onRef('person_user.sharedById', '=', 'person.ownerId')
-              .on('person_user.sharedWithId', '=', ownerId),
-          )
-          .select('person.thumbnailPath')
-          .whereRef('person.personGroupId', '=', 'person_group.id')
-          .where('person.thumbnailPath', '!=', '')
-          .limit(1)
-          .as('sharedThumbnailPath'),
-      ])
-      .where('person_group.id', '=', personGroupId)
+      .selectFrom('family_person')
+      .select('family_person.thumbnailPath')
+      .where('family_person.personGroupId', '=', personGroupId)
       .executeTakeFirst();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.STRING, { withHidden: true }] })
-  getByName(userId: string, personName: string, { withHidden }: PersonNameSearchOptions) {
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING, { withHidden: true }] })
+  getByName(familyId: string, viewingUserId: string, personName: string, { withHidden }: PersonNameSearchOptions) {
     return this.db
-      .selectFrom('person')
-      .selectAll('person')
-      .select(withSharing(userId))
-      .where('person.ownerId', '=', userId)
-      .where(sql<SqlBool>`f_unaccent("person"."name") %> ${unaccentWithThreshold(personName)}`)
-      .orderBy(sql`f_unaccent("person"."name") <->>> f_unaccent(${personName})`)
+      .selectFrom('family_person')
+      .select(personColumns(viewingUserId))
+      .where('family_person.familyId', '=', familyId)
+      .where(sql<SqlBool>`f_unaccent("family_person"."name") %> ${unaccentWithThreshold(personName)}`)
+      .orderBy(sql`f_unaccent("family_person"."name") <->>> f_unaccent(${personName})`)
       .limit(100)
-      .$if(!withHidden, (qb) => qb.where('person.isHidden', '=', false))
+      .$if(!withHidden, (qb) => qb.where('family_person.isHidden', '=', false))
       .execute();
   }
 
   @GenerateSql({ params: [DummyValue.UUID, { withHidden: true }] })
-  getDistinctNames(userId: string, { withHidden }: PersonNameSearchOptions): Promise<PersonNameResponse[]> {
+  getDistinctNames(familyId: string, { withHidden }: PersonNameSearchOptions): Promise<PersonNameResponse[]> {
     return this.db
-      .selectFrom('person')
-      .select(['person.personGroupId', 'person.name'])
-      .distinctOn((eb) => eb.fn('lower', ['person.name']))
-      .where((eb) => eb.and([eb('person.ownerId', '=', userId), eb('person.name', '!=', '')]))
-      .$if(!withHidden, (qb) => qb.where('person.isHidden', '=', false))
+      .selectFrom('family_person')
+      .select(['family_person.personGroupId', 'family_person.name'])
+      .distinctOn((eb) => eb.fn('lower', ['family_person.name']))
+      .where((eb) => eb.and([eb('family_person.familyId', '=', familyId), eb('family_person.name', '!=', '')]))
+      .$if(!withHidden, (qb) => qb.where('family_person.isHidden', '=', false))
       .execute();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, { ownerId: DummyValue.UUID, partnerIds: [DummyValue.UUID] }] })
-  getStatistics(
-    personGroupId: string,
-    { ownerId, partnerIds }: { ownerId: string; partnerIds: string[] },
-  ): Promise<PersonStatistics> {
-    const ownerIds = anyUuid([ownerId, ...partnerIds]);
-    const groupFaces = visibleFaces.select('asset_face.assetId').where('asset_face.personGroupId', '=', personGroupId);
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getStatistics(personGroupId: string, familyId: string): Promise<PersonStatistics> {
     return this.db
       .selectFrom(
-        groupFaces
-          .where('asset_face.ownerId', '=', ownerIds)
-          .unionAll(
-            groupFaces
-              .where((eb) => eb.not(eb('asset_face.ownerId', '=', ownerIds)))
-              .where(inSharedAlbum(ownerId, 'asset_face.assetId')),
-          )
-          .as('visible'),
+        familyFaces(familyId).select('asset_face.assetId').where('asset_face.personGroupId', '=', personGroupId).as('visible'),
       )
       .select((eb) => eb.fn.count<number>('visible.assetId').distinct().as('assets'))
       .executeTakeFirstOrThrow();
   }
 
-  create(person: Insertable<PersonTable>) {
-    return this.db
-      .insertInto('person')
-      .values(person)
-      .returningAll()
-      .returning(withSharing(person.ownerId))
-      .executeTakeFirstOrThrow();
-  }
-
-  async createAll(people: Insertable<PersonTable>[]) {
-    if (people.length === 0) {
-      return [];
-    }
-
-    return this.db.insertInto('person').values(people).returningAll().execute();
-  }
-
-  @GenerateSql({ params: [DummyValue.UUID] })
-  createGroup(ownerId: string) {
-    return this.db
-      .insertInto('person_group')
-      .columns(['clusterGroupId'])
-      .expression((eb) => eb.selectFrom('user').select('user.clusterGroupId').where('user.id', '=', ownerId))
-      .returningAll()
-      .executeTakeFirstOrThrow();
-  }
-
-  @GenerateSql({ params: [{ userId: DummyValue.UUID, newClusterId: DummyValue.UUID }] })
-  async reassignCluster({ userId, newClusterId }: ReassignCluster): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
-      // a group nobody else has people in moves across as it is
+  /**
+  A new person: their person group (in the family's one recognition scope) and the family's record, together.
+  Returns the new person group id.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, { name: DummyValue.STRING }] })
+  createPerson(familyId: string, person: NewPerson): Promise<string> {
+    return this.db.transaction().execute(async (trx) => {
+      const group = await trx
+        .insertInto('person_group')
+        .columns(['clusterGroupId'])
+        .expression((eb) => eb.selectFrom('family').select('family.clusterGroupId').where('family.id', '=', familyId))
+        .returning('id')
+        .executeTakeFirstOrThrow();
       await trx
-        .updateTable('person_group')
-        .set({ clusterGroupId: newClusterId })
-        .where('person_group.id', 'in', (eb) =>
-          eb.selectFrom('person').select('person.personGroupId').where('person.ownerId', '=', userId),
-        )
-        .where(({ not, exists, selectFrom }) =>
-          not(
-            exists(
-              selectFrom('person')
-                .select('person.personGroupId')
-                .whereRef('person.personGroupId', '=', 'person_group.id')
-                .where('person.ownerId', '!=', userId),
-            ),
-          ),
-        )
+        .insertInto('family_person')
+        .values({ ...person, personGroupId: group.id, familyId })
         .execute();
-
-      // the rest is shared with someone else, so this user gets a group of their own for each
-      const mapping = await trx
-        .with('shared', (db) =>
-          db
-            .selectFrom('person')
-            .select('person.personGroupId as oldId')
-            .distinct()
-            .where('person.ownerId', '=', userId)
-            .where(({ exists, selectFrom }) =>
-              exists(
-                selectFrom('person as other')
-                  .select('other.personGroupId')
-                  .whereRef('other.personGroupId', '=', 'person.personGroupId')
-                  .where('other.ownerId', '!=', userId),
-              ),
-            ),
-        )
-        .with(
-          (cte) => cte('mapping').materialized(),
-          (db) => db.selectFrom('shared').select(['shared.oldId', sql<string>`uuid_generate_v4()`.as('newId')]),
-        )
-        .with('created', (db) =>
-          db
-            .insertInto('person_group')
-            .columns(['id', 'clusterGroupId'])
-            .expression((eb) =>
-              eb.selectFrom('mapping').select(['mapping.newId', sql.val(newClusterId).as('clusterGroupId')]),
-            ),
-        )
-        .selectFrom('mapping')
-        .select(['mapping.oldId', 'mapping.newId'])
-        .execute();
-
-      if (mapping.length === 0) {
-        return;
-      }
-
-      const oldIds = mapping.map(({ oldId }) => oldId);
-      const newIds = mapping.map(({ newId }) => newId);
-      const remapped = sql<{
-        oldId: string;
-        newId: string;
-      }>`(select unnest(${`{${oldIds}}`}::uuid[]) as "oldId", unnest(${`{${newIds}}`}::uuid[]) as "newId")`.as(
-        'mapping',
-      );
-
-      await trx
-        .updateTable('person')
-        .from(remapped)
-        .set((eb) => ({ personGroupId: eb.ref('mapping.newId') }))
-        .whereRef('person.personGroupId', '=', 'mapping.oldId')
-        .where('person.ownerId', '=', userId)
-        .execute();
-
-      await trx
-        .updateTable('asset_face')
-        .from(remapped)
-        .set((eb) => ({ personGroupId: eb.ref('mapping.newId') }))
-        .whereRef('asset_face.personGroupId', '=', 'mapping.oldId')
-        .where(({ exists, selectFrom }) =>
-          exists(
-            selectFrom('asset')
-              .select('asset.id')
-              .whereRef('asset.id', '=', 'asset_face.assetId')
-              .where('asset.ownerId', '=', userId),
-          ),
-        )
-        .execute();
+      return group.id;
     });
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, 2] })
-  async createGroups(personGroups: Insertable<PersonGroupTable>[]) {
-    if (personGroups.length === 0) {
-      return [];
+  /** Several new people at once, each with the person group id it was given (imported face regions). */
+  async createPeople(familyId: string, people: (NewPerson & { personGroupId: string })[]): Promise<void> {
+    if (people.length === 0) {
+      return;
     }
 
-    return this.db.insertInto('person_group').values(personGroups).returningAll().execute();
+    await this.db.transaction().execute(async (trx) => {
+      const family = await trx
+        .selectFrom('family')
+        .select('family.clusterGroupId')
+        .where('family.id', '=', familyId)
+        .executeTakeFirstOrThrow();
+      await trx
+        .insertInto('person_group')
+        .values(people.map(({ personGroupId }) => ({ id: personGroupId, clusterGroupId: family.clusterGroupId })))
+        .execute();
+      await trx
+        .insertInto('family_person')
+        .values(people.map((person) => ({ ...person, familyId })))
+        .execute();
+    });
   }
 
   @GenerateSql({ params: [[], [], [{ faceId: DummyValue.UUID, embedding: DummyValue.VECTOR }]] })
@@ -844,62 +607,30 @@ export class PersonRepository {
     await query.selectFrom(dummy).execute();
   }
 
-  async update(person: Updateable<PersonTable> & PersonId) {
+  /** Changes the family's record of a person (name, dates, hidden, cover, picture, color). */
+  async update(personGroupId: string, values: Updateable<FamilyPersonTable>) {
     return this.db
-      .updateTable('person')
-      .set(person)
-      .where('person.ownerId', '=', person.ownerId)
-      .where('person.personGroupId', '=', person.personGroupId)
-      .returningAll()
-      .returning(withSharing(person.ownerId))
+      .updateTable('family_person')
+      .set(values)
+      .where('family_person.personGroupId', '=', personGroupId)
+      .returning('family_person.personGroupId')
       .executeTakeFirstOrThrow();
   }
 
-  @GenerateSql({ params: [{ userId: DummyValue.UUID, personGroupId: DummyValue.UUID }, { name: DummyValue.STRING }] })
-  async updateForWritableOwners(
-    { userId, personGroupId }: { userId: string; personGroupId: string },
-    person: Pick<Updateable<PersonTable>, 'name' | 'birthDate'>,
-  ): Promise<void> {
-    await this.db
-      .updateTable('person')
-      .set(person)
-      .where('person.personGroupId', '=', personGroupId)
-      .where('person.ownerId', 'in', (eb) =>
-        eb
-          .selectFrom('person_user')
-          .select('person_user.sharedById')
-          .where('person_user.personGroupId', '=', personGroupId)
-          .where('person_user.sharedWithId', '=', userId)
-          .where('person_user.role', 'in', [PersonUserRole.Write, PersonUserRole.Admin]),
-      )
-      .execute();
-  }
-
-  async updateAll(people: Insertable<PersonTable>[]): Promise<void> {
-    if (people.length === 0) {
-      return;
-    }
-
-    await this.db
-      .insertInto('person')
-      .values(people)
-      .onConflict((oc) =>
-        oc.columns(['ownerId', 'personGroupId']).doUpdateSet((eb) =>
-          removeUndefinedKeys(
-            {
-              name: eb.ref('excluded.name'),
-              birthDate: eb.ref('excluded.birthDate'),
-              thumbnailPath: eb.ref('excluded.thumbnailPath'),
-              faceAssetId: eb.ref('excluded.faceAssetId'),
-              isHidden: eb.ref('excluded.isHidden'),
-              isFavorite: eb.ref('excluded.isFavorite'),
-              color: eb.ref('excluded.color'),
-            },
-            people[0],
-          ),
-        ),
-      )
-      .execute();
+  /** Stars (or un-stars) a person for one member; nobody else sees it. */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, true] })
+  async setFavorite(userId: string, personGroupId: string, isFavorite: boolean): Promise<void> {
+    await (isFavorite
+      ? this.db
+          .insertInto('family_person_favorite')
+          .values({ userId, personGroupId })
+          .onConflict((oc) => oc.doNothing())
+          .execute()
+      : this.db
+          .deleteFrom('family_person_favorite')
+          .where('userId', '=', userId)
+          .where('personGroupId', '=', personGroupId)
+          .execute());
   }
 
   @GenerateSql({
@@ -1006,14 +737,5 @@ export class PersonRepository {
       .where('asset_face.deletedAt', 'is', null)
       .innerJoin('asset', (join) => join.onRef('asset.id', '=', 'asset_face.assetId').on('asset.isOffline', '=', false))
       .executeTakeFirst();
-  }
-
-  @GenerateSql({ params: [[DummyValue.UUID]] })
-  getForMergePerson(personGroupIds: string[]) {
-    return this.db
-      .selectFrom('person')
-      .selectAll('person')
-      .where('person.personGroupId', 'in', personGroupIds)
-      .execute();
   }
 }

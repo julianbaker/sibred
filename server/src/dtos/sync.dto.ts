@@ -324,25 +324,6 @@ const SyncStackDeleteV1Schema = z
   .object({ stackId: z.uuidv4().describe('Stack ID') })
   .meta({ id: 'SyncStackDeleteV1' });
 
-const SyncPersonV1Schema = z
-  .object({
-    id: z.uuidv4().describe('Person ID'),
-    createdAt: isoDatetimeToDate.describe('Created at'),
-    updatedAt: isoDatetimeToDate.describe('Updated at'),
-    ownerId: z.uuidv4().describe('Owner ID'),
-    name: z.string().describe('Person name'),
-    birthDate: isoDatetimeToDate.nullable().describe('Birth date'),
-    isHidden: z.boolean().describe('Is hidden'),
-    isFavorite: z.boolean().describe('Is favorite'),
-    color: z.string().nullable().describe('Color'),
-    faceAssetId: z.string().nullable().describe('Face asset ID'),
-  })
-  .meta({ id: 'SyncPersonV1' });
-
-const SyncPersonDeleteV1Schema = z
-  .object({ personId: z.uuidv4().describe('Person ID') })
-  .meta({ id: 'SyncPersonDeleteV1' });
-
 const SyncAssetFaceV1Schema = z
   .object({
     id: z.uuidv4().describe('Asset face ID'),
@@ -437,9 +418,7 @@ class SyncStackV1 extends createZodDto(SyncStackV1Schema) {}
 @ExtraModel()
 class SyncStackDeleteV1 extends createZodDto(SyncStackDeleteV1Schema) {}
 @ExtraModel()
-class SyncPersonV1 extends createZodDto(SyncPersonV1Schema) {}
 @ExtraModel()
-class SyncPersonDeleteV1 extends createZodDto(SyncPersonDeleteV1Schema) {}
 @ExtraModel()
 class SyncAssetFaceV1 extends createZodDto(SyncAssetFaceV1Schema) {}
 @ExtraModel()
@@ -494,8 +473,6 @@ export type SyncItem = {
   [SyncEntityType.MemoryToAssetDeleteV1]: SyncMemoryAssetDeleteV1;
   [SyncEntityType.StackV1]: SyncStackV1;
   [SyncEntityType.StackDeleteV1]: SyncStackDeleteV1;
-  [SyncEntityType.PersonV1]: SyncPersonV1;
-  [SyncEntityType.PersonDeleteV1]: SyncPersonDeleteV1;
   [SyncEntityType.AssetFaceV1]: SyncAssetFaceV1;
   [SyncEntityType.AssetFaceV2]: SyncAssetFaceV3;
   [SyncEntityType.AssetFaceV3]: SyncAssetFaceV3;

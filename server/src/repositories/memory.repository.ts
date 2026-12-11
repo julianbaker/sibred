@@ -94,14 +94,10 @@ export class MemoryRepository implements IBulkAsset {
                 eb.exists(
                   eb
                     .selectFrom('asset_face')
-                    .innerJoin('person', (join) =>
-                      join
-                        .onRef('person.personGroupId', '=', 'asset_face.personGroupId')
-                        .onRef('person.ownerId', '=', 'asset.ownerId'),
-                    )
+                    .innerJoin('family_person', 'family_person.personGroupId', 'asset_face.personGroupId')
                     .select((eb) => eb.val(1).as('one'))
                     .whereRef('asset_face.assetId', '=', 'asset.id')
-                    .where('person.isHidden', '=', true),
+                    .where('family_person.isHidden', '=', true),
                 ),
               ),
             )

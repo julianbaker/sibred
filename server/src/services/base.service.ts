@@ -41,7 +41,6 @@ import { NotificationRepository } from 'src/repositories/notification.repository
 import { OAuthRepository } from 'src/repositories/oauth.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
-import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { PluginRepository } from 'src/repositories/plugin.repository.js';
 import { ProcessRepository } from 'src/repositories/process.repository.js';
@@ -114,7 +113,6 @@ export const BASE_SERVICE_DEPENDENCIES = [
   OcrRepository,
   PasskeyRepository,
   PersonRepository,
-  PersonUserRepository,
   PluginRepository,
   ProcessRepository,
   SearchRepository,
@@ -181,7 +179,6 @@ export class BaseService {
     protected ocrRepository: OcrRepository,
     protected passkeyRepository: PasskeyRepository,
     protected personRepository: PersonRepository,
-    protected personUserRepository: PersonUserRepository,
     protected pluginRepository: PluginRepository,
     protected processRepository: ProcessRepository,
     protected searchRepository: SearchRepository,
@@ -213,7 +210,6 @@ export class BaseService {
       configRepository,
       cryptoRepository,
       moveRepository,
-      personRepository,
       storageRepository,
       systemMetadataRepository,
       this.logger,
@@ -257,7 +253,6 @@ export class BaseService {
       ctx.ocrRepository,
       ctx.passkeyRepository,
       ctx.personRepository,
-      ctx.personUserRepository,
       ctx.pluginRepository,
       ctx.processRepository,
       ctx.searchRepository,
@@ -357,8 +352,9 @@ export class BaseService {
       payload.storageLabel = sanitize(payload.storageLabel);
     }
 
-    const clusterGroup = await this.clusterGroupRepository.create();
-    const user = await this.userRepository.create({ ...payload, clusterGroupId: clusterGroup.id });
+    // family fork: every account joins the server's one recognition scope; nobody gets a scope of their own
+    const clusterGroupId = await this.clusterGroupRepository.getOrCreateScope();
+    const user = await this.userRepository.create({ ...payload, clusterGroupId });
 
     await this.eventRepository.emit('UserCreate', user);
 

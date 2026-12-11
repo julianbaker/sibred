@@ -354,18 +354,6 @@ export class FamilyRepository {
       .executeTakeFirst();
   }
 
-  /** Users who share the family's cluster group without being members (the family's boundary is broken). */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  getClusterOutsiders(clusterGroupId: string) {
-    return this.db
-      .selectFrom('user')
-      .select(['user.id', 'user.email', 'user.name'])
-      .where('user.clusterGroupId', '=', clusterGroupId)
-      .where('user.deletedAt', 'is', null)
-      .where((eb) => eb.not(eb.exists(eb.selectFrom('family_member').whereRef('family_member.userId', '=', 'user.id'))))
-      .execute();
-  }
-
   /** Creates the family, its first admin and the history entry in one transaction: all or nothing. */
   async createFamilyWithAdmin(clusterGroupId: string, name: string | undefined, userId: string) {
     return this.db.transaction().execute(async (trx) => {
@@ -377,6 +365,25 @@ export class FamilyRepository {
       await trx
         .insertInto('family_member')
         .values({ userId, familyId: family.id, role: FamilyRole.Admin, addedById: userId })
+        .execute();
+      // everyone recognized before the family existed is the family's now
+      await trx
+        .insertInto('family_person')
+        .columns(['personGroupId', 'familyId'])
+        .expression((eb) =>
+          eb
+            .selectFrom('person_group')
+            .select(['person_group.id', sql.val(family.id).as('familyId')])
+            .where(({ not, exists, selectFrom }) =>
+              not(
+                exists(
+                  selectFrom('family_person')
+                    .select('family_person.personGroupId')
+                    .whereRef('family_person.personGroupId', '=', 'person_group.id'),
+                ),
+              ),
+            ),
+        )
         .execute();
       await trx
         .insertInto('family_history')
@@ -673,16 +680,6 @@ export class FamilyRepository {
       // anything that raced the removal (a session made as it happened) must not come back with them
       await trx.deleteFrom('session').where('userId', '=', userId).execute();
       await trx.deleteFrom('api_key').where('userId', '=', userId).execute();
-      // their own person rows catch up with what the family changed while they were away (names, birth dates and
-      // hidden flags are skipped for removed members)
-      await sql`
-        update "person" set "isHidden" = fp."isHidden"
-        from "family_person" fp
-        where "person"."ownerId" = ${userId}
-          and "person"."personGroupId" = fp."personGroupId"
-          and fp."familyId" = ${familyId}
-          and "person"."isHidden" is distinct from fp."isHidden"
-      `.execute(trx);
       await trx
         .insertInto('family_history')
         .values({
@@ -1161,19 +1158,6 @@ export class FamilyRepository {
     return new Set(rows.map(({ userId }) => userId));
   }
 
-  /** The owner of the photo a person copy's cover face is cut from (none when it has no cover face). */
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  getCoverSource(ownerId: string, personGroupId: string) {
-    return this.db
-      .selectFrom('person')
-      .innerJoin('asset_face', 'asset_face.id', 'person.faceAssetId')
-      .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-      .select(['asset.id as assetId', 'asset.ownerId'])
-      .where('person.ownerId', '=', ownerId)
-      .where('person.personGroupId', '=', personGroupId)
-      .executeTakeFirst();
-  }
-
   /** Personal favorites: which of these photos this user has marked. */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   async getFavoriteAssetIds(userId: string, assetIds: string[]): Promise<Set<string>> {
@@ -1245,12 +1229,6 @@ export class FamilyRepository {
       .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)])
       .execute();
     return new Set(rows.map(({ id }) => id));
-  }
-
-  /** The family whose cluster group this is, if any. */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  getFamilyByClusterGroup(clusterGroupId: string) {
-    return this.db.selectFrom('family').selectAll().where('clusterGroupId', '=', clusterGroupId).executeTakeFirst();
   }
 
   async addHistory(entry: Insertable<FamilyHistoryTable>): Promise<void> {
@@ -1667,69 +1645,6 @@ export class FamilyRepository {
 
   // people
 
-  /**
-  Creates the family's shared record for every person group in the family's cluster group that has
-  none yet, taking the name and birth date from the members' own copies (never a non-member's: a group
-  that only a non-member has a copy of is not imported): a named copy first, a family
-  admin's first, one with a birth date first.
-  */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async seedFamilyPeople(familyId: string): Promise<void> {
-    await sql`
-      insert into "family_person" ("personGroupId", "familyId", "name", "birthDate")
-      select distinct on (p."personGroupId") p."personGroupId", f."id", p."name", to_char(p."birthDate", 'YYYY-MM-DD')
-      from "person" p
-      join "person_group" pg on pg."id" = p."personGroupId"
-      join "family" f on f."clusterGroupId" = pg."clusterGroupId" and f."id" = ${familyId}
-      join "family_member" m on m."userId" = p."ownerId" and m."familyId" = f."id"
-      where not exists (select 1 from "family_person" fp where fp."personGroupId" = p."personGroupId")
-      order by p."personGroupId", p."name" = '', m."role" = 'admin' desc, p."birthDate" is null
-      on conflict ("personGroupId") do nothing
-    `.execute(this.db);
-  }
-
-  /**
-  Copies the family's names and birth dates into every member's own person rows, creating the rows
-  members don't have yet. Stock screens, name search and the mobile sync read those rows.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  async mirrorFamilyPeople(familyId: string, personGroupId?: string): Promise<void> {
-    await sql`
-      insert into "person" ("ownerId", "personGroupId", "name", "birthDate", "isHidden")
-      -- only an exact birth date goes to the stock records (they have no idea of "just the year");
-      -- a new row starts hidden when the family hid the person, so a later joiner doesn't see them in People.
-      -- Existing rows keep their own isHidden: it's only synced when the family changes it (mirrorHidden)
-      select m."userId", fp."personGroupId", fp."name",
-        case when length(fp."birthDate") = 10 then fp."birthDate"::date end,
-        fp."isHidden"
-      from "family_person" fp
-      join "family_member" m on m."familyId" = fp."familyId" and m."removedAt" is null
-      where fp."familyId" = ${familyId}
-      ${personGroupId ? sql`and fp."personGroupId" = ${personGroupId}` : sql``}
-      on conflict ("ownerId", "personGroupId") do update
-        set "name" = excluded."name", "birthDate" = excluded."birthDate"
-        where "person"."name" is distinct from excluded."name"
-          or "person"."birthDate" is distinct from excluded."birthDate"
-    `.execute(this.db);
-  }
-
-  /**
-  Hides (or shows) a person on every member's own People lists, the website's included.
-
-  This overwrites every member's own flag, personal hides included: the family's flag is the one that
-  counts for a family person. So showing someone again shows them for everyone, even a member who had
-  hidden them for themselves before the family did. Telling the two apart would need the family hide
-  tracked per member; not worth a column for a rare case.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, true] })
-  async mirrorHidden(familyId: string, personGroupId: string, isHidden: boolean): Promise<void> {
-    await sql`
-      update "person" set "isHidden" = ${isHidden}
-      where "personGroupId" = ${personGroupId}
-        and "ownerId" in (select "userId" from "family_member" where "familyId" = ${familyId} and "removedAt" is null)
-    `.execute(this.db);
-  }
-
   @GenerateSql({ params: [DummyValue.UUID] })
   getFamilyPeople(familyId: string, db: Kysely<DB> = this.db) {
     return (
@@ -1778,15 +1693,6 @@ export class FamilyRepository {
               ),
             ])
             .as('hasPetFaces'),
-        )
-        // when anyone's copy last changed (its picture is rewritten by the thumbnail job): apps use it
-        // to know a cached picture is out of date
-        .select((eb) =>
-          eb
-            .selectFrom('person')
-            .select((eb) => eb.fn.max('person.updatedAt').as('pictureAt'))
-            .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
-            .as('pictureAt'),
         )
         .where('family_person.familyId', '=', familyId)
         .orderBy('family_person.name', 'asc')
@@ -1891,15 +1797,14 @@ export class FamilyRepository {
   }
 
   /**
-  Finishes a family-wide merge, once the stock merge has run. In one transaction: finds the sources whose
-  copies are all gone (merged into the target), asks `build` for the combined details and the relations to
-  add (it sees the family's people and relations under the graph lock, plus those source ids), then lets the
-  target take the details and relations, frees the "this is me" links of those sources and drops their
-  family records, so the stock cleanup can delete their empty person groups (and the relations they had).
-  A source whose copies did not all merge is left exactly as it was. `build` returns undefined to change
-  nothing. Returns the sources that were folded in.
+  Merges people into a target, all or nothing, in one transaction under the family's graph lock: asks `build` for
+  the combined details and the relations to add (it sees the family's people and relations as they are under the
+  lock, plus the ids being merged; it throws to refuse), then moves the sources' faces and stars to the target,
+  lets the target take the details and relations (and a cover when it has none), frees the sources' "this is me"
+  links and deletes the sources with their person groups (their old relations go with them). Returns the sources
+  that were merged and the picture files that are no longer wanted.
   */
-  async completeFamilyMerge(
+  async mergeFamilyPeople(
     familyId: string,
     targetId: string,
     sourceIds: string[],
@@ -1907,55 +1812,53 @@ export class FamilyRepository {
       people: Awaited<ReturnType<FamilyRepository['getFamilyPeople']>>,
       relations: Awaited<ReturnType<FamilyRepository['getRelations']>>,
       mergedIds: string[],
-    ) =>
-      | { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] }
-      | undefined,
-  ): Promise<string[]> {
+    ) => { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] },
+  ): Promise<{ mergedIds: string[]; files: string[] }> {
     if (sourceIds.length === 0) {
-      return [];
+      return { mergedIds: [], files: [] };
     }
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
-      const merged = (
-        await trx
-          .selectFrom('family_person')
-          .select('personGroupId')
-          .where('familyId', '=', familyId)
-          .where('personGroupId', '=', anyUuid(sourceIds))
-          .where((eb) =>
-            eb.not(
-              eb.exists(
-                eb
-                  .selectFrom('person')
-                  .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
-                  .select('person.ownerId'),
-              ),
-            ),
-          )
-          .execute()
-      ).map((row) => row.personGroupId);
-      if (merged.length === 0) {
-        return [];
+      const sources = await trx
+        .selectFrom('family_person')
+        .select(['personGroupId', 'faceAssetId', 'thumbnailPath'])
+        .where('familyId', '=', familyId)
+        .where('personGroupId', '=', anyUuid(sourceIds))
+        .where('personGroupId', '!=', targetId)
+        .execute();
+      const mergedIds = sources.map((source) => source.personGroupId);
+      if (mergedIds.length === 0) {
+        return { mergedIds: [], files: [] };
       }
+      const target = await trx
+        .selectFrom('family_person')
+        .select(['faceAssetId', 'thumbnailPath'])
+        .where('familyId', '=', familyId)
+        .where('personGroupId', '=', targetId)
+        .executeTakeFirstOrThrow();
       const [people, relations] = await Promise.all([
         this.getFamilyPeople(familyId, trx),
         this.getRelations(familyId, trx),
       ]);
-      const built = build(people, relations, merged);
-      if (!built) {
-        return [];
-      }
+      const built = build(people, relations, mergedIds);
+
       // "this is me" is unique: free it on the sources before the target takes it
       await trx
         .updateTable('family_person')
         .set({ linkedUserId: null })
         .where('familyId', '=', familyId)
-        .where('personGroupId', '=', anyUuid(merged))
+        .where('personGroupId', '=', anyUuid(mergedIds))
         .execute();
-      if (Object.keys(built.values).length > 0) {
+      // the target keeps its own cover; with none it takes the first source's, picture file and all
+      const adopted = target.faceAssetId ? undefined : sources.find((source) => source.faceAssetId);
+      const values: Updateable<FamilyPersonTable> = {
+        ...built.values,
+        ...(adopted && { faceAssetId: adopted.faceAssetId, thumbnailPath: adopted.thumbnailPath }),
+      };
+      if (Object.keys(values).length > 0) {
         await trx
           .updateTable('family_person')
-          .set(built.values)
+          .set(values)
           .where('familyId', '=', familyId)
           .where('personGroupId', '=', targetId)
           .execute();
@@ -1968,35 +1871,46 @@ export class FamilyRepository {
           .execute();
       }
       await trx
-        .deleteFrom('family_person')
-        .where('familyId', '=', familyId)
-        .where('personGroupId', '=', anyUuid(merged))
+        .updateTable('asset_face')
+        .set({ personGroupId: targetId })
+        .where('personGroupId', '=', anyUuid(mergedIds))
         .execute();
-      return merged;
+      await trx
+        .insertInto('family_person_favorite')
+        .columns(['userId', 'personGroupId'])
+        .expression((eb) =>
+          eb
+            .selectFrom('family_person_favorite')
+            .select(['family_person_favorite.userId', sql.val(targetId).as('personGroupId')])
+            .where('family_person_favorite.personGroupId', '=', anyUuid(mergedIds)),
+        )
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+      await trx.deleteFrom('family_person').where('familyId', '=', familyId).where('personGroupId', '=', anyUuid(mergedIds)).execute();
+      await trx.deleteFrom('person_group').where('id', '=', anyUuid(mergedIds)).execute();
+      const files = sources
+        .filter((source) => source.thumbnailPath && source !== adopted)
+        .map((source) => source.thumbnailPath);
+      return { mergedIds, files };
     });
   }
 
-  /**
-  A face thumbnail for a family person from any member's copy. Members' copies made by the mirroring
-  have no face crop of their own, so the stock lookup (the viewer's own copy, or one shared with
-  them) finds nothing for people whose faces are in someone else's photos.
-  */
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  async getFamilyThumbnailPath(familyId: string, personGroupId: string): Promise<string | undefined> {
-    const row = await this.db
-      .selectFrom('person')
-      .innerJoin('family_member', 'family_member.userId', 'person.ownerId')
-      .innerJoin('family_person', 'family_person.personGroupId', 'person.personGroupId')
-      .select('person.thumbnailPath')
-      .where('family_member.familyId', '=', familyId)
-      .where('family_person.familyId', '=', familyId)
-      .where('person.personGroupId', '=', personGroupId)
-      .where('person.thumbnailPath', '!=', '')
-      // a crop is the family's to see only while the face it was cut from is on a photo the family shares
-      .where(() => this.shareableFace(familyId, sql.ref('person.faceAssetId'), sql.ref('person.personGroupId')))
-      .limit(1)
-      .executeTakeFirst();
-    return row?.thumbnailPath;
+  /** The upgrade's fold report rows not yet written to the server log; marks them written. */
+  async takeUnloggedFoldReport() {
+    return this.db
+      .updateTable('family_person_fold_report')
+      .set({ loggedAt: new Date() })
+      .where('loggedAt', 'is', null)
+      .returning([
+        'action',
+        'keptPersonGroupId',
+        'otherPersonGroupId',
+        'name',
+        'birthDate',
+        'facesMoved',
+        'detail',
+      ])
+      .execute();
   }
 
   // relations
@@ -2394,26 +2308,25 @@ export class FamilyRepository {
   }
 
   /**
-  Forgets the cover (and its cached crop) of every family person's record whose cover face is no longer on a
-  photo the family shares: the photo was locked, trashed or deleted, or the face was removed or moved. Without
-  this the crop stays on disk and in the record, and is served to members even when there is no other face to
-  replace it. Returns the crop files that are no longer wanted.
+  Forgets the cover (and its cached picture) of every person whose cover face is no longer on a photo the family
+  shares: the photo was locked, trashed or deleted, or the face was removed or moved. Without this the picture stays
+  on disk and in the record, and is served to members even when there is no other face to replace it. Returns the
+  picture files that are no longer wanted.
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   async clearPrivateCovers(familyId: string, personGroupId?: string): Promise<string[]> {
     const { rows } = await sql<{ thumbnailPath: string }>`
       with stale as (
-        select p."ownerId", p."personGroupId", p."thumbnailPath"
-        from "person" p
-        join "family_member" pm on pm."userId" = p."ownerId" and pm."familyId" = ${familyId}
-        join "family_person" fp on fp."personGroupId" = p."personGroupId" and fp."familyId" = ${familyId}
-        where (p."faceAssetId" is not null or p."thumbnailPath" != '')
+        select p."personGroupId", p."thumbnailPath"
+        from "family_person" p
+        where p."familyId" = ${familyId}
+          and (p."faceAssetId" is not null or p."thumbnailPath" != '')
           ${personGroupId ? sql`and p."personGroupId" = ${personGroupId}` : sql``}
           and not ${this.shareableFace(familyId, sql.ref('p.faceAssetId'), sql.ref('p.personGroupId'))}
       ), cleared as (
-        update "person" set "faceAssetId" = null, "thumbnailPath" = ''
+        update "family_person" set "faceAssetId" = null, "thumbnailPath" = ''
         from stale
-        where "person"."ownerId" = stale."ownerId" and "person"."personGroupId" = stale."personGroupId"
+        where "family_person"."personGroupId" = stale."personGroupId"
         returning 1
       )
       select "thumbnailPath" from stale where "thumbnailPath" != ''
@@ -2422,63 +2335,52 @@ export class FamilyRepository {
   }
 
   /**
-  Members' records of people who have no picture anyone may see: nobody's cover is a shareable face
-  (a merge kept a photo-less duplicate, a cover's photo was locked or trashed, its face was moved to
-  someone else, or its owner left the family). Each comes with the face to use: the largest shareable one.
+  People who have no picture anyone may see: no cover face on a shareable photo (a merge kept a photo-less
+  duplicate, a cover's photo was locked or trashed, its face was moved to someone else), or a cover whose picture
+  was never cut. Each comes with the face to use: their cover when it is still shareable, else the largest
+  shareable face.
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   getPeopleWithoutCover(familyId: string, personGroupId?: string) {
-    return (
-      this.db
-        .selectFrom('person')
-        .innerJoin('family_person', 'family_person.personGroupId', 'person.personGroupId')
-        .innerJoinLateral(
-          (eb) =>
-            eb
-              .selectFrom('asset_face')
-              .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-              .innerJoin('family_member', (join) =>
-                join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
-              )
-              .select('asset_face.id as faceId')
-              .whereRef('asset_face.personGroupId', '=', 'person.personGroupId')
-              .where('asset_face.deletedAt', 'is', null)
-              .where('asset_face.isVisible', '=', true)
-              .where('asset.deletedAt', 'is', null)
-              .where(
-                'asset.visibility',
-                'in',
-                FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
-              )
-              .orderBy(
-                sql`("asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1") * ("asset_face"."boundingBoxY2" - "asset_face"."boundingBoxY1")`,
-                'desc',
-              )
-              .orderBy('asset_face.id')
-              .limit(1)
-              .as('cover'),
-          (join) => join.onTrue(),
-        )
-        .select(['person.ownerId', 'person.personGroupId', 'cover.faceId'])
-        .where('family_person.familyId', '=', familyId)
-        .$if(!!personGroupId, (qb) => qb.where('person.personGroupId', '=', personGroupId!))
-        // members' copies without a cover borrow anyone's picture (by design): only a group where no
-        // copy has a shareable cover needs one
-        .where((eb) =>
-          eb.not(
-            eb.exists(
-              eb
-                .selectFrom('person as covered')
-                .whereRef('covered.personGroupId', '=', 'person.personGroupId')
-                .where('covered.faceAssetId', 'is not', null)
-                .where(() =>
-                  this.shareableFace(familyId, sql.ref('covered.faceAssetId'), sql.ref('covered.personGroupId')),
-                ),
-            ),
-          ),
-        )
-        .execute()
-    );
+    return this.db
+      .selectFrom('family_person')
+      .innerJoinLateral(
+        (eb) =>
+          eb
+            .selectFrom('asset_face')
+            .innerJoin('asset', 'asset.id', 'asset_face.assetId')
+            .innerJoin('family_member', (join) =>
+              join.onRef('family_member.userId', '=', 'asset.ownerId').on('family_member.familyId', '=', familyId),
+            )
+            .select('asset_face.id as faceId')
+            .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+            .where('asset_face.deletedAt', 'is', null)
+            .where('asset_face.isVisible', '=', true)
+            .where('asset.deletedAt', 'is', null)
+            .where(
+              'asset.visibility',
+              'in',
+              FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
+            )
+            .orderBy(
+              sql`("asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1") * ("asset_face"."boundingBoxY2" - "asset_face"."boundingBoxY1")`,
+              'desc',
+            )
+            .orderBy('asset_face.id')
+            .limit(1)
+            .as('cover'),
+        (join) => join.onTrue(),
+      )
+      .select(['family_person.personGroupId', 'family_person.faceAssetId', 'family_person.thumbnailPath', 'cover.faceId'])
+      .where('family_person.familyId', '=', familyId)
+      .$if(!!personGroupId, (qb) => qb.where('family_person.personGroupId', '=', personGroupId!))
+      .where((eb) =>
+        eb.or([
+          eb('family_person.faceAssetId', 'is', null),
+          eb('family_person.thumbnailPath', '=', ''),
+        ]),
+      )
+      .execute();
   }
 
   /** The person's clearest shareable face in a photo, if they're in it and the family may see it. */
@@ -2499,22 +2401,12 @@ export class FamilyRepository {
       .executeTakeFirst();
   }
 
-  /** Every member's copy of a person gets the same cover face; returns whose copies changed. */
-  setGroupCover(personGroupId: string, faceId: string) {
+  /** Sets the person's cover face; its picture is cut again by the thumbnail job. */
+  setPersonCover(personGroupId: string, faceId: string) {
     return this.db
-      .updateTable('person')
+      .updateTable('family_person')
       .set({ faceAssetId: faceId })
-      .where('person.personGroupId', '=', personGroupId)
-      .returning('person.ownerId')
-      .execute();
-  }
-
-  setPersonCover(ownerId: string, personGroupId: string, faceId: string) {
-    return this.db
-      .updateTable('person')
-      .set({ faceAssetId: faceId })
-      .where('person.ownerId', '=', ownerId)
-      .where('person.personGroupId', '=', personGroupId)
+      .where('family_person.personGroupId', '=', personGroupId)
       .execute();
   }
 
@@ -2665,10 +2557,12 @@ export class FamilyRepository {
       .innerJoin('asset', 'asset.id', 'asset_face.assetId')
       .innerJoin('user', 'user.id', 'asset.ownerId')
       .innerJoin('face_search', 'face_search.faceId', 'asset_face.id')
+      .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
       .select([
         'asset_face.id',
         'asset_face.personGroupId',
         'asset.ownerId',
+        'family_member.familyId',
         'user.clusterGroupId',
         'face_search.embedding',
       ])

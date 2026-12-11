@@ -53,7 +53,6 @@ export const overlap = (
 };
 
 const BATCH = 25;
-const RECONCILE_DELAY_MS = 15_000;
 const CATCH_UP_EVERY_MS = 6 * 60 * 60 * 1000;
 const IDLE_RELEASE_MS = 10 * 60 * 1000;
 /** Wait before trying again after the models failed to load or there is no family yet; doubles up to the maximum. */
@@ -69,7 +68,6 @@ export class FamilyPetService extends BaseService {
   private pending = new Set<string>();
   private running?: Promise<void>;
   private catchUpTimer?: NodeJS.Timeout;
-  private reconcileTimer?: NodeJS.Timeout;
   private idleTimer?: NodeJS.Timeout;
   private retryTimer?: NodeJS.Timeout;
   /** Zero when all is well; else how long the next retry waits. While it is set, nothing else starts a pass. */
@@ -107,7 +105,6 @@ export class FamilyPetService extends BaseService {
   onShutdown() {
     this.stopped = true;
     clearInterval(this.catchUpTimer);
-    clearTimeout(this.reconcileTimer);
     clearTimeout(this.idleTimer);
     clearTimeout(this.retryTimer);
   }
@@ -221,9 +218,6 @@ export class FamilyPetService extends BaseService {
     }
     // animals seen too few times to start a pet of their own may have enough company now
     changed = (await this.groupLeftovers(family.id)) || changed;
-    if (changed) {
-      this.reconcileSoon(family.id);
-    }
     return 'done';
   }
 
@@ -317,19 +311,12 @@ export class FamilyPetService extends BaseService {
       if (similar.length < minPhotos) {
         return false;
       }
-      const group = await this.personRepository.createGroup(face.ownerId);
-      personGroupId = group.id;
+      // a new pet is a family person straight away, with this face as its cover
+      personGroupId = await this.personRepository.createPerson(face.familyId, { faceAssetId: face.id });
+      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
       this.logger.log(`New pet ${personGroupId}, first seen in face ${faceId}`);
     }
 
-    const person = await this.personRepository.getByGroupId({ ownerId: face.ownerId, personGroupId });
-    if (!person) {
-      await this.personRepository.create({ ownerId: face.ownerId, faceAssetId: face.id, personGroupId });
-      await this.jobRepository.queue({
-        name: JobName.PersonGenerateThumbnail,
-        data: { ownerId: face.ownerId, personGroupId },
-      });
-    }
     await this.personRepository.reassignFaces({ faceIds: [faceId], newPersonGroupId: personGroupId });
     return true;
   }
@@ -351,19 +338,6 @@ export class FamilyPetService extends BaseService {
         return any;
       }
     }
-  }
-
-  /** New pets become family people (shared with every member) shortly after, once per burst. */
-  private reconcileSoon(familyId: string) {
-    if (this.reconcileTimer) {
-      return;
-    }
-    this.reconcileTimer = setTimeout(() => {
-      this.reconcileTimer = undefined;
-      void BaseService.create(FamilyPeopleService, this)
-        .reconcile(familyId)
-        .catch((error) => this.logger.error(`Family people reconcile after pets failed: ${error}`));
-    }, RECONCILE_DELAY_MS);
   }
 }
 

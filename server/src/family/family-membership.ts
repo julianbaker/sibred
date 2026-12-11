@@ -60,31 +60,6 @@ export const requireNotRemoved = async (family: FamilyRepository, userId: string
 
 export const CONTRIBUTOR_ROLES = [FamilyRole.Admin, FamilyRole.Member];
 
-/**
-Stock cluster-group changes (a request to join, accepting one, leaving) must not cross the family's
-boundary: members stay in the family's face-recognition group until an admin removes them, and nobody
-joins that group except by joining the family. Otherwise a nonmember would share the family's people.
-*/
-export const requireNoFamilyClusterChange = async (
-  family: FamilyRepository,
-  userId: string,
-  joinClusterGroupId?: string,
-) => {
-  if (!isFamilyEnabled()) {
-    return;
-  }
-  // a removed member keeps their row (and their place in the family's group): leaving or being pulled out would
-  // break the boundary just as it would for a current member
-  if ((await family.getMembership(userId)) || (await family.isSignInLocked(userId))) {
-    throw new BadRequestException(
-      "Family members stay in the family's face-recognition group; a family admin can remove someone from the family",
-    );
-  }
-  if (joinClusterGroupId && (await family.getFamilyByClusterGroup(joinClusterGroupId))) {
-    throw new BadRequestException('That group belongs to the family; people join the family by invitation');
-  }
-};
-
 /** The Locked Folder isn't part of the family product: refuse locking a photo for anyone in a family. */
 export const requireNotLocked = async (
   family: FamilyRepository,
@@ -97,25 +72,6 @@ export const requireNotLocked = async (
   await requireNotRemoved(family, auth.user.id);
   if (await family.getMembership(auth.user.id)) {
     throw new BadRequestException("Locked Folder isn't available in a family");
-  }
-};
-
-/**
-Admin-level actions on a cluster group (resetting face recognition clears assignments for everyone in it).
-The stock check is plain membership; for a group a family manages, only a family admin passes.
-Groups no family manages keep the stock rule.
-*/
-export const requireFamilyAdminForClusterGroup = async (
-  family: FamilyRepository,
-  auth: AuthDto,
-  clusterGroupId: string,
-) => {
-  if (!isFamilyEnabled() || !(await family.getFamilyByClusterGroup(clusterGroupId))) {
-    return;
-  }
-  const membership = await family.getMembership(auth.user.id);
-  if (membership?.clusterGroupId !== clusterGroupId || membership.role !== FamilyRole.Admin) {
-    throw new ForbiddenException('Only a family admin can do this');
   }
 };
 

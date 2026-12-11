@@ -59,21 +59,9 @@ export class FamilyService extends BaseService {
       throw new BadRequestException('User not found');
     }
 
-    // the family reuses the admin's cluster group, so everyone in it must be going into the family:
-    // stop with a diagnostic instead of importing a non-member's people
-    const outsiders = await this.familyRepository.getClusterOutsiders(user.clusterGroupId);
-    const others = outsiders.filter((outsider) => outsider.id !== user.id);
-    if (others.length > 0) {
-      throw new BadRequestException(
-        `The face-recognition group of ${user.email} is shared with ${others.map((outsider) => outsider.email).join(', ')}, who would not be in the family. ` +
-          `Ask them to leave the group (People, Leave group) or add them to the family, then set up the family again.`,
-      );
-    }
-
-    // family, first admin and history in one transaction: a failure leaves nothing that blocks a retry
+    // family, first admin and history in one transaction: a failure leaves nothing that blocks a retry. The
+    // server's one face-recognition scope becomes the family's, and every person recognized so far is the family's.
     const family = await this.familyRepository.createFamilyWithAdmin(user.clusterGroupId, dto.name, user.id);
-    // the admin's named people (names, birth dates) become the family's; repeated at startup and by setup
-    await this.reconcileSharing(family.id);
 
     return this.mapFamily({ familyId: family.id, clusterGroupId: family.clusterGroupId, role: FamilyRole.Admin });
   }
@@ -100,8 +88,6 @@ export class FamilyService extends BaseService {
     if (!membership) {
       throw new BadRequestException('The family could not be created');
     }
-    await this.familyRepository.seedFamilyPeople(membership.familyId);
-    await this.familyRepository.mirrorFamilyPeople(membership.familyId);
     return this.familyRepository.getReport(membership.familyId);
   }
 
@@ -147,9 +133,6 @@ export class FamilyService extends BaseService {
     }
     if (change.result === 'last-admin') {
       throw new BadRequestException('The family needs at least one admin');
-    }
-    if (change.result === 'changed') {
-      await this.reconcileSharing(membership.familyId);
     }
 
     // the caller may have changed their own role
@@ -212,8 +195,6 @@ export class FamilyService extends BaseService {
       }
     }
 
-    // sharing with them was skipped while they were removed
-    await this.reconcileSharing(membership.familyId);
     return this.mapFamily(membership);
   }
 
@@ -287,9 +268,9 @@ export class FamilyService extends BaseService {
   }
 
   /**
-  Adds an existing user to the family: moves them into the family's cluster group (so faces cluster
-  across everyone), shares every member's library and albums with them, and theirs with everyone.
-  Invite acceptance uses this too.
+  Adds an existing user to the family: they see everything the family has and their photos join it. Nothing is
+  copied or moved (people belong to the family, not to anyone), so adding someone twice, or removing and restoring
+  them, cannot make duplicates. Invite acceptance uses this too.
   */
   async addUserToFamily(membership: FamilyMembership, userId: string, role: FamilyRole, actor: Actor) {
     this.requireEnabled();
@@ -303,13 +284,7 @@ export class FamilyService extends BaseService {
       throw new BadRequestException('User not found');
     }
 
-    if (user.clusterGroupId !== membership.clusterGroupId) {
-      await this.personRepository.reassignCluster({ userId, newClusterId: membership.clusterGroupId });
-      await this.userRepository.update(userId, { clusterGroupId: membership.clusterGroupId });
-    }
-
-    // membership and history in one transaction, as the last step that can fail: whatever happens
-    // before it can simply be retried, and what follows is repaired by `reconcileSharing`
+    // membership and history in one transaction
     const added = await this.familyRepository.addMemberWithHistory(
       { userId, familyId: membership.familyId, role, addedById: actor.userId },
       actor.userId,
@@ -317,28 +292,6 @@ export class FamilyService extends BaseService {
     if (!added) {
       throw new BadRequestException('User is already in a family');
     }
-    await this.reconcileSharing(membership.familyId);
-  }
-
-  /**
-  Brings the shared people up to date with the members. Every step is repeatable, a
-  failure is logged and does not undo the membership change, and startup runs it again.
-  */
-  private async reconcileSharing(familyId: string) {
-    try {
-      // new members' people join the family's, and they get the family's names
-      await this.familyRepository.seedFamilyPeople(familyId);
-      await this.familyRepository.mirrorFamilyPeople(familyId);
-    } catch (error) {
-      this.logger.error(`Family people could not be brought up to date (it is retried at startup): ${error}`);
-    }
-  }
-
-  /** Gives a user who is no longer a member a cluster group of their own, with their people. */
-  private async isolateUser(userId: string) {
-    const clusterGroup = await this.clusterGroupRepository.create();
-    await this.personRepository.reassignCluster({ userId, newClusterId: clusterGroup.id });
-    await this.userRepository.update(userId, { clusterGroupId: clusterGroup.id });
   }
 
   /**
@@ -370,7 +323,7 @@ export class FamilyService extends BaseService {
     }
   }
 
-  /** Repairs the managed sharing at startup, e.g. after a restore or a partner row removed by hand. */
+  /** Joins accounts that belong to no family at startup. */
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
   async onBootstrap() {
     if (!isFamilyEnabled()) {
@@ -398,13 +351,6 @@ export class FamilyService extends BaseService {
       }
     }
 
-    await this.reconcileSharing(family.id);
-
-    // anyone left in the family's cluster group without being a member (a removal that stopped halfway)
-    for (const outsider of await this.familyRepository.getClusterOutsiders(family.clusterGroupId)) {
-      this.logger.warn(`Moving ${outsider.email} out of the family's face-recognition group`);
-      await this.isolateUser(outsider.id);
-    }
   }
 
   private requireEnabled() {

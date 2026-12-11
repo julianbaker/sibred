@@ -266,8 +266,37 @@ export function withFilePath(eb: ExpressionBuilder<DB, 'asset'>, type: AssetFile
     .where('asset_file.isEdited', '=', sql.lit(isEdited));
 }
 
+// a stock screen's birth date is a whole day; a family date known only to the year or month shows as none
+const stockBirthDate = sql<string | null>`case when length("family_person"."birthDate") = 10 then "family_person"."birthDate" end`;
+
+
+/**
+The columns of a person as the stock screens know them, read from the family's one record. `isFavorite` is the
+viewer's own star; without a viewer nobody has starred anyone.
+*/
+export const personColumns = (viewingUserId?: string) =>
+  [
+    'family_person.personGroupId',
+    'family_person.createdAt',
+    'family_person.updatedAt',
+    'family_person.updateId',
+    'family_person.name',
+    stockBirthDate.as('birthDate'),
+    'family_person.thumbnailPath',
+    'family_person.isHidden',
+    'family_person.color',
+    'family_person.faceAssetId',
+    viewingUserId
+      ? sql<boolean>`exists (
+          select 1 from "family_person_favorite"
+          where "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+            and "family_person_favorite"."userId" = ${viewingUserId}
+        )`.as('isFavorite')
+      : sql<boolean>`false`.as('isFavorite'),
+  ] as const;
+
 export type WithFacesAndPeopleOptions = {
-  /** whose version of the person to select */
+  /** whose stars to show (starring is personal; the rest of a person is the family's) */
   viewingUserId?: string;
   withHidden?: boolean;
   withDeletedFace?: boolean;
@@ -281,11 +310,9 @@ export function withFacesAndPeople({ viewingUserId, withHidden, withDeletedFace 
         .leftJoinLateral(
           (eb) =>
             eb
-              .selectFrom('person')
-              .selectAll('person')
-              .whereRef('person.personGroupId', '=', 'asset_face.personGroupId')
-              .$if(!viewingUserId, (qb) => qb.whereRef('person.ownerId', '=', 'asset.ownerId'))
-              .$if(!!viewingUserId, (qb) => qb.where('person.ownerId', '=', viewingUserId!))
+              .selectFrom('family_person')
+              .select(personColumns(viewingUserId))
+              .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId')
               .as('person'),
           (join) => join.onTrue(),
         )

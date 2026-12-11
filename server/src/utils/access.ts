@@ -1,11 +1,9 @@
 import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthSharedLink } from 'src/database.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { PersonUserRole } from 'src/dtos/person.dto.js';
 import { AlbumUserRole, Permission } from 'src/enum.js';
 import { withFamilyAccess, withoutFamilyAlbums } from 'src/family/family-access.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
-import { PersonId } from 'src/repositories/person.repository.js';
 
 export type GrantedRequest = {
   requested: Permission[];
@@ -46,7 +44,7 @@ export type AccessRequest = {
 export type AccessPersonRequest = {
   auth: AuthDto;
   permission: Permission;
-  ids: Set<PersonId> | PersonId[];
+  ids: Set<string> | string[];
 };
 
 type SharedLinkAccessRequest = { sharedLink: AuthSharedLink; permission: Permission; ids: Set<string> };
@@ -111,50 +109,41 @@ export const requireAccess = async (access: AccessRepository, request: AccessReq
   throw new BadRequestException(`Not found or no ${request.permission} access`);
 };
 
-const PERSON_READ_ROLES = [PersonUserRole.Read, PersonUserRole.Write, PersonUserRole.Admin];
-const PERSON_WRITE_ROLES = [PersonUserRole.Write, PersonUserRole.Admin];
-const PERSON_ADMIN_ROLES = [PersonUserRole.Admin];
-
-const asStringSet = (source: Set<PersonId>): Set<string> =>
-  new Set(source.values().map((item) => `${item.personGroupId}/$${item.ownerId}`));
-
 export const requirePersonAccess = async (access: AccessRepository, request: AccessPersonRequest) => {
   const allowedIds = await checkPersonAccess(access, request);
-  if (!areSetsEqual(asStringSet(new Set(request.ids)), asStringSet(allowedIds))) {
+  if (!areSetsEqual(new Set(request.ids), allowedIds)) {
     throw new BadRequestException(`Not found or no ${request.permission} access`);
   }
 };
 
+/**
+People are the family's: every current member reaches every person, and a Viewer only reads. What a member may
+change is the same for everyone who may write (Admin and Member), so there is no per-person role.
+*/
 export const checkPersonAccess = async (
   access: AccessRepository,
   { ids, auth, permission }: AccessPersonRequest,
-): Promise<Set<PersonId>> => {
-  const idSet = Array.isArray(ids) ? new Set(ids) : ids;
+): Promise<Set<string>> => {
+  const idSet = new Set(ids);
   if (idSet.size === 0) {
-    return new Set<PersonId>();
+    return new Set<string>();
   }
 
   // family fork: Viewers change nothing
   if (VIEWER_BLOCKED_PERMISSIONS.has(permission) && (await access.family.isViewer(auth.user.id))) {
-    return new Set<PersonId>();
+    return new Set<string>();
   }
 
   switch (permission) {
-    case Permission.PersonRead: {
-      return access.person.checkAccess(auth.user.id, idSet, PERSON_READ_ROLES);
-    }
-
-    case Permission.PersonUpdate: {
-      return access.person.checkAccess(auth.user.id, idSet, PERSON_WRITE_ROLES);
-    }
-
+    case Permission.PersonRead:
+    case Permission.PersonUpdate:
     case Permission.PersonDelete:
     case Permission.PersonMerge: {
-      return access.person.checkAccess(auth.user.id, idSet, PERSON_ADMIN_ROLES);
+      return access.person.checkFamilyAccess(auth.user.id, idSet);
     }
 
     default: {
-      return new Set();
+      return new Set<string>();
     }
   }
 };
@@ -496,31 +485,6 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
       return withFamilyAccess(await access.person.checkFaceOwnerAccess(auth.user.id, ids), ids, (rest) =>
         access.family.checkFaceEditAccess(auth.user.id, rest),
       );
-    }
-
-    case Permission.ClusterGroupAdmin: {
-      return access.clusterGroup.checkOwnerAccess(auth.user.id, ids);
-    }
-
-    case Permission.ClusterGroupRead: {
-      const isMember = await access.clusterGroup.checkOwnerAccess(auth.user.id, ids);
-      const isInvited = await access.clusterGroup.checkInviteAccess(auth.user.id, ids.difference(isMember));
-      return isMember.union(isInvited);
-    }
-
-    case Permission.ClusterGroupLeave:
-    case Permission.ClusterGroupRequestCreate: {
-      return access.clusterGroup.checkOwnerAccess(auth.user.id, ids);
-    }
-
-    case Permission.ClusterGroupRequestDelete: {
-      const isOwner = await access.clusterGroupRequest.checkOwnerAccess(auth.user.id, ids);
-      const isGroupMember = await access.clusterGroupRequest.checkGroupAccess(auth.user.id, ids);
-      return isOwner.union(isGroupMember);
-    }
-
-    case Permission.ClusterGroupRequestRead: {
-      return access.clusterGroupRequest.checkOwnerAccess(auth.user.id, ids);
     }
 
     case Permission.PasskeyRead:

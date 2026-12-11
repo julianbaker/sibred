@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/com
 import { Selectable, Updateable } from 'kysely';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { ImmichWorker, JobName, Permission } from 'src/enum.js';
+import { ImmichWorker, JobName, SystemMetadataKey } from 'src/enum.js';
 import { CONTRIBUTOR_ROLES, requireFamilyRole } from 'src/family/family-membership.js';
 import {
   FamilyAssetPersonResponseDto,
@@ -44,7 +44,6 @@ import { BaseService } from 'src/services/base.service.js';
 type PersonRow = Selectable<FamilyPersonTable> & {
   faceCount?: number | string | null;
   hasPetFaces?: boolean | number | null;
-  pictureAt?: Date | string | null;
 };
 
 /** 'YYYY-MM-DD' from a date column, whatever form the driver returns it in. */
@@ -76,12 +75,8 @@ export type FamilyMergePlan = {
   sourceIds: string[];
 };
 
-const RECONCILE_DELAY_MS = 15_000;
-
 @Injectable()
 export class FamilyPeopleService extends BaseService {
-  private reconcileTimer?: NodeJS.Timeout;
-
   async getAll(auth: AuthDto): Promise<FamilyPersonResponseDto[]> {
     const membership = await requireFamilyRole(this.familyRepository, auth);
     const [people, graph] = await Promise.all([
@@ -116,7 +111,6 @@ export class FamilyPeopleService extends BaseService {
         updatedById: auth.user.id,
       },
     );
-    await this.familyRepository.mirrorFamilyPeople(membership.familyId, person.personGroupId);
     await this.recordHistory(membership, auth, FamilyHistoryAction.PersonCreate, person.personGroupId, null, {
       name: person.name,
     });
@@ -186,12 +180,6 @@ export class FamilyPeopleService extends BaseService {
         },
       );
     }
-    if (dto.name !== undefined || dto.birthDate !== undefined) {
-      await this.familyRepository.mirrorFamilyPeople(membership.familyId, id);
-    }
-    if (dto.isHidden !== undefined && dto.isHidden !== before.isHidden) {
-      await this.familyRepository.mirrorHidden(membership.familyId, id, dto.isHidden);
-    }
 
     const previous = Object.fromEntries(
       Object.keys(changes).map((key) => {
@@ -245,92 +233,59 @@ export class FamilyPeopleService extends BaseService {
   }
 
   /**
-  Called after the stock "update person" endpoint changed a name or birth date: makes that the family's
-  value and copies it to every member, so edits from stock screens and the mobile app are shared too.
+  Merges people into the first one, family-wide and all at once: faces, stars, relations, details and cover move to
+  the target. Refused (nothing changes) when the merged family would not be valid: more than two parents, someone
+  their own ancestor, a pet with anyone but its companions. Returns the people that were merged in.
   */
-  async onStockPersonUpdate(auth: AuthDto, id: string, values: { name?: string; birthDate?: Date | string | null }) {
-    if (!isFamilyEnabled()) {
-      return;
-    }
-    const membership = await this.familyRepository.getMembership(auth.user.id);
-    if (!membership || membership.role === FamilyRole.Viewer) {
-      return;
-    }
-    const before = await this.familyRepository.getFamilyPerson(membership.familyId, id);
-    if (!before) {
-      return;
-    }
+  async merge(auth: AuthDto, targetId: string, sourceIds: string[]): Promise<string[]> {
+    const membership = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
+    await this.requirePerson(membership, targetId);
 
-    const changes: { name?: string; birthDate?: string | null } = {};
-    if (values.name !== undefined && values.name !== before.name) {
-      changes.name = values.name;
-    }
-    if (values.birthDate !== undefined) {
-      // the stock screens set an exact day
-      const birthDate = stockBirthDateChange(toDateString(values.birthDate), before.birthDate);
-      if (birthDate !== undefined) {
-        changes.birthDate = birthDate;
-      }
-    }
-    if (Object.keys(changes).length === 0) {
-      return;
-    }
-
-    await this.familyRepository.updateFamilyPerson(id, { ...changes, updatedById: auth.user.id });
-    await this.familyRepository.mirrorFamilyPeople(membership.familyId, id);
-    await this.recordHistory(
-      membership,
-      auth,
-      FamilyHistoryAction.PersonUpdate,
-      id,
-      { name: before.name, birthDate: before.birthDate },
-      changes,
-    );
-  }
-
-  /**
-  Called by the stock merge before it runs. In a family every member has a copy of each person (a
-  mirror of the family's record), so a merge is a family-wide change: the stock code must merge every
-  member's copy, not stop at the first name clash between two mirrors. This checks that the merged family
-  would still be valid (at most two parents, nobody their own ancestor, pets with their companions only;
-  otherwise it refuses the whole merge before anything changes). It writes nothing: the family's details,
-  links and relations move in `afterStockMerge`, once the stock merge has succeeded, so a merge that fails
-  leaves them as they were. Returns what `afterStockMerge` needs, or undefined when the merge is not
-  family-wide.
-  */
-  async beforeStockMerge(auth: AuthDto, targetId: string, sourceIds: string[]): Promise<FamilyMergePlan | undefined> {
-    if (!isFamilyEnabled() || sourceIds.length === 0) {
-      return undefined;
-    }
-    const membership = await this.familyRepository.getMembership(auth.user.id);
-    if (!membership || !CONTRIBUTOR_ROLES.includes(membership.role)) {
-      return undefined;
-    }
-    const target = await this.familyRepository.getFamilyPerson(membership.familyId, targetId);
-    const found = await Promise.all(
-      sourceIds.map((id) => this.familyRepository.getFamilyPerson(membership.familyId, id)),
-    );
-    const sources = found.filter((person) => person !== undefined);
-    if (!target || sources.length === 0) {
-      return undefined;
-    }
-
-    const sourceGroupIds = sources.map((person) => person.personGroupId);
-    // refuse now, before the stock merge touches anything; nothing of the family's is written until it is done
-    const [people, relations] = await Promise.all([
-      this.familyRepository.getFamilyPeople(membership.familyId),
-      this.familyRepository.getRelations(membership.familyId),
-    ]);
-    const plan = planMergedRelations(
-      this.toGraphPeople(people),
-      relations.map((relation) => this.toStored(relation)),
+    let merged: { personGroupId: string; name: string }[] = [];
+    let values: Updateable<FamilyPersonTable> = {};
+    const result = await this.familyRepository.mergeFamilyPeople(
+      membership.familyId,
       targetId,
-      sourceGroupIds,
+      sourceIds,
+      (people, relations, ids) => {
+        const target = people.find((person) => person.personGroupId === targetId);
+        if (!target) {
+          throw new BadRequestException('Person not found in the family');
+        }
+        const sources = people.filter((person) => ids.includes(person.personGroupId));
+        const planned = planMergedRelations(
+          this.toGraphPeople(people),
+          relations.map((relation) => this.toStored(relation)),
+          targetId,
+          ids,
+        );
+        if (planned.error) {
+          throw new BadRequestException(`These people cannot be merged: ${planned.error}`);
+        }
+        merged = sources.map(({ personGroupId, name }) => ({ personGroupId, name }));
+        values = this.mergedValues(auth, target, sources);
+        return {
+          values,
+          relations: planned.added.map((relation) => ({
+            personGroupId: relation.personId,
+            relatedPersonGroupId: relation.relatedPersonId,
+            type: relation.type,
+            qualifier: relation.qualifier,
+            label: relation.label,
+            createdById: auth.user.id,
+          })),
+        };
+      },
     );
-    if (plan.error) {
-      throw new BadRequestException(`These people cannot be merged: ${plan.error}`);
+    if (result.mergedIds.length === 0) {
+      return [];
     }
-    return { familyId: membership.familyId, sourceIds: sourceGroupIds };
+    if (result.files.length > 0) {
+      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: result.files } });
+    }
+    await this.recordHistory(membership, auth, FamilyHistoryAction.PersonMerge, targetId, { merged }, values);
+    await this.repairCovers(membership.familyId, targetId);
+    return result.mergedIds;
   }
 
   /** The target's own details win; a source only fills what the target lacks. */
@@ -375,109 +330,8 @@ export class FamilyPeopleService extends BaseService {
   }
 
   /**
-  Called by the stock person cleanup, which deletes every person without faces. Family people
-  without photos (ancestors, relatives added by name) are kept on purpose: deleting them would also
-  delete their relations. Returns the person groups the cleanup must leave alone. Deliberately not
-  tied to the feature flag: a restart with the family feature off must not let the stock cleanup
-  delete persisted family people, since their relations would go with them for good.
-  */
-  async getPeopleToKeep(personGroupIds: string[]): Promise<Set<string>> {
-    return this.familyRepository.getFamilyPersonGroupIds(personGroupIds);
-  }
-
-  /**
-  Called by the stock thumbnail endpoint before it serves the requester's own stored crop. A crop cut
-  from a photo the requester neither owns nor can still open (they left the family, or the photo's
-  owner did) is not served, whatever the record still says. Crops from their own photos, or from photos
-  they can still open, are kept.
-  */
-  async canServeOwnThumbnail(auth: AuthDto, personGroupId: string): Promise<boolean> {
-    if (!isFamilyEnabled()) {
-      return true;
-    }
-    const source = await this.familyRepository.getCoverSource(auth.user.id, personGroupId);
-    if (!source || source.ownerId === auth.user.id) {
-      return true;
-    }
-    const allowed = await this.checkAccess({ auth, permission: Permission.AssetRead, ids: [source.assetId] });
-    return allowed.has(source.assetId);
-  }
-
-  /** Called by the stock thumbnail endpoint when the viewer's own copy has no face crop. */
-  async getThumbnailFallback(auth: AuthDto, personGroupId: string): Promise<string | undefined> {
-    if (!isFamilyEnabled()) {
-      return undefined;
-    }
-    const membership = await this.familyRepository.getMembership(auth.user.id);
-    return membership ? this.familyRepository.getFamilyThumbnailPath(membership.familyId, personGroupId) : undefined;
-  }
-
-  /**
-  Called by the stock merge when it has finished the person copies, before it deletes empty person
-  groups. This is where the family's records change, in one transaction: each source whose copies are all
-  merged is folded into the target (it fills the target's missing details, its relations move over, its
-  "this is me" link is freed) and loses its family record, so its group can go. A source that did not fully
-  merge stays exactly as it was, with its link, details and relations. The merge is recorded in the
-  history for the sources that were folded in. Then the merged person is copied to every member.
-  */
-  async afterStockMerge(auth: AuthDto, targetId: string, plan: FamilyMergePlan) {
-    let merged: { personGroupId: string; name: string }[] = [];
-    let values: Updateable<FamilyPersonTable> = {};
-    const mergedIds = await this.familyRepository.completeFamilyMerge(
-      plan.familyId,
-      targetId,
-      plan.sourceIds,
-      (people, relations, ids) => {
-        const target = people.find((person) => person.personGroupId === targetId);
-        if (!target) {
-          return;
-        }
-        const sources = people.filter((person) => ids.includes(person.personGroupId));
-        const planned = planMergedRelations(
-          this.toGraphPeople(people),
-          relations.map((relation) => this.toStored(relation)),
-          targetId,
-          ids,
-        );
-        if (planned.error) {
-          // the family changed since the check; keep the sources as they are rather than break the tree
-          this.logger.error(`Merge into ${targetId} left the family's records alone: ${planned.error}`);
-          return;
-        }
-        merged = sources.map(({ personGroupId, name }) => ({ personGroupId, name }));
-        values = this.mergedValues(auth, target, sources);
-        return {
-          values,
-          relations: planned.added.map((relation) => ({
-            personGroupId: relation.personId,
-            relatedPersonGroupId: relation.relatedPersonId,
-            type: relation.type,
-            qualifier: relation.qualifier,
-            label: relation.label,
-            createdById: auth.user.id,
-          })),
-        };
-      },
-    );
-    if (mergedIds.length < plan.sourceIds.length) {
-      this.logger.warn(
-        `Merge into ${targetId} did not complete for ${plan.sourceIds.length - mergedIds.length} people`,
-      );
-    }
-    if (mergedIds.length > 0) {
-      const membership = await this.familyRepository.getMembership(auth.user.id);
-      if (membership) {
-        await this.recordHistory(membership, auth, FamilyHistoryAction.PersonMerge, targetId, { merged }, values);
-      }
-    }
-
-    await this.familyRepository.mirrorFamilyPeople(plan.familyId, targetId);
-    await this.repairCovers(plan.familyId, targetId);
-  }
-
-  /**
-  The family's choice of someone's picture: their clearest face in one photo, on every member's copy
-  (the family shares one picture of each person). The photo must be one the family may see.
+  The family's choice of someone's picture: their clearest face in one photo (the family shares one picture of
+  each person). The photo must be one the family may see.
   */
   async setCover(auth: AuthDto, id: string, dto: FamilyPersonCoverDto): Promise<FamilyPersonResponseDto> {
     const membership = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
@@ -486,18 +340,16 @@ export class FamilyPeopleService extends BaseService {
     if (!face) {
       throw new BadRequestException('They are not recognised in a photo the family can see');
     }
-    const owners = await this.familyRepository.setGroupCover(id, face.id);
+    await this.familyRepository.setPersonCover(id, face.id);
     // the picture's version (updatedAt) changes again when the job has written the new picture
-    for (const { ownerId } of owners) {
-      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId: id } });
-    }
+    await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId: id } });
     await this.recordHistory(membership, auth, FamilyHistoryAction.PersonUpdate, id, null, { cover: dto.assetId });
     return this.get(auth, id);
   }
 
   /**
   Gives a shareable picture to anyone who has none: a merge kept a photo-less duplicate, the cover's photo
-  was locked or trashed, its face was moved to someone else, or its owner left the family.
+  was locked or trashed, its face was moved to someone else, or it was never cut.
   */
   async repairCovers(familyId: string, personGroupId?: string) {
     // first forget covers (and their cached crops) that are no longer on a photo the family shares, even
@@ -507,15 +359,18 @@ export class FamilyPeopleService extends BaseService {
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: stale } });
     }
     const missing = await this.familyRepository.getPeopleWithoutCover(familyId, personGroupId);
-    for (const { ownerId, personGroupId: groupId, faceId } of missing) {
-      await this.familyRepository.setPersonCover(ownerId, groupId, faceId);
+    for (const person of missing) {
+      // a cover that is still shareable only lacks its picture; anyone else gets their clearest face
+      if (!person.faceAssetId) {
+        await this.familyRepository.setPersonCover(person.personGroupId, person.faceId);
+      }
       await this.jobRepository.queue({
         name: JobName.PersonGenerateThumbnail,
-        data: { ownerId, personGroupId: groupId },
+        data: { personGroupId: person.personGroupId },
       });
     }
     if (missing.length > 0) {
-      this.logger.log(`Gave ${missing.length} family people records a cover face`);
+      this.logger.log(`Gave ${missing.length} family people a picture`);
     }
   }
 
@@ -747,7 +602,6 @@ export class FamilyPeopleService extends BaseService {
     );
     const relativeId = newId ?? dto.existingId!;
     if (newId) {
-      await this.familyRepository.mirrorFamilyPeople(membership.familyId, newId);
       await this.recordHistory(membership, auth, FamilyHistoryAction.PersonCreate, newId, null, { name: dto.newName });
     }
     for (const relation of relations) {
@@ -892,13 +746,11 @@ export class FamilyPeopleService extends BaseService {
     );
   }
 
-  /** Brings shared people up to date: new people from face recognition, new members, a restore. */
-  async reconcile(familyId: string) {
-    await this.familyRepository.seedFamilyPeople(familyId);
-    await this.familyRepository.mirrorFamilyPeople(familyId);
-    await this.repairCovers(familyId);
-  }
-
+  /**
+  At startup, finishes what the upgrade to one person record left for the server to do: writes the upgrade's fold
+  report to the log, deletes the picture files of the old per-member copies (a job, never the migration), and gives
+  anyone without a picture one.
+  */
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
   async onBootstrap() {
     const warning = familyFlagWarning();
@@ -908,10 +760,41 @@ export class FamilyPeopleService extends BaseService {
     if (!isFamilyEnabled()) {
       return;
     }
-    const family = await this.familyRepository.getAnyFamily();
-    if (family) {
-      await this.reconcile(family.id);
+    try {
+      await this.logFoldReport();
+      await this.queueOldFileCleanup();
+      const family = await this.familyRepository.getAnyFamily();
+      if (family) {
+        await this.repairCovers(family.id);
+      }
+    } catch (error) {
+      this.logger.error(`Family people could not be brought up to date at startup: ${error}`);
     }
+  }
+
+  /** Every person the upgrade folded into another (or left for a person to look at), once, in the server log. */
+  private async logFoldReport() {
+    const rows = await this.familyRepository.takeUnloggedFoldReport();
+    for (const row of rows) {
+      this.logger.warn(
+        `People upgrade: ${row.action} "${row.name}"${row.birthDate ? ` (born ${row.birthDate})` : ''}: ` +
+          `${row.otherPersonGroupId} -> ${row.keptPersonGroupId}, ${row.facesMoved} faces moved; ${row.detail}`,
+      );
+    }
+  }
+
+  /** The picture files of the per-member person copies the upgrade deleted, deleted by a job in batches. */
+  private async queueOldFileCleanup() {
+    const stored = await this.systemMetadataRepository.get(SystemMetadataKey.FamilyPersonFileCleanup);
+    const list = stored?.paths ?? [];
+    if (list.length === 0) {
+      return;
+    }
+    for (let index = 0; index < list.length; index += 500) {
+      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: list.slice(index, index + 500) } });
+    }
+    await this.systemMetadataRepository.delete(SystemMetadataKey.FamilyPersonFileCleanup);
+    this.logger.log(`Deleting ${list.length} picture files of the old per-member person copies`);
   }
 
   /**
@@ -943,25 +826,6 @@ export class FamilyPeopleService extends BaseService {
   @OnEvent({ name: 'AssetRestoreAll' })
   async onAssetRestoreAll({ userId }: ArgOf<'AssetRestoreAll'>) {
     await this.onAssetsLeftFamilyView(userId);
-  }
-
-  /** Face recognition creates new people; share them with the family shortly after, once per burst. */
-  @OnEvent({ name: 'JobSuccess', workers: [ImmichWorker.Microservices] })
-  onJobSuccess({ job }: ArgOf<'JobSuccess'>) {
-    if (!isFamilyEnabled() || job.name !== JobName.FacialRecognition || this.reconcileTimer) {
-      return;
-    }
-    this.reconcileTimer = setTimeout(() => {
-      this.reconcileTimer = undefined;
-      void this.reconcileAll().catch((error) => this.logger.error(`Family people reconcile failed: ${error}`));
-    }, RECONCILE_DELAY_MS);
-  }
-
-  private async reconcileAll() {
-    const family = await this.familyRepository.getAnyFamily();
-    if (family) {
-      await this.reconcile(family.id);
-    }
   }
 
   private async checkLink(
@@ -1071,10 +935,8 @@ export class FamilyPeopleService extends BaseService {
       // set by hand, or a pet because pet recognition found its photos
       kind: person.kind === 'pet' || person.kind === 'person' ? person.kind : person.hasPetFaces ? 'pet' : 'person',
       isHidden: person.isHidden,
-      // the later of the family record and the picture: a new value means a new picture
-      updatedAt: new Date(
-        Math.max(new Date(person.updatedAt).getTime(), person.pictureAt ? new Date(person.pictureAt).getTime() : 0),
-      ).toISOString(),
+      // the family record changes when its picture is rewritten: a new value means a new picture
+      updatedAt: new Date(person.updatedAt).toISOString(),
       relationToMe,
     };
   }

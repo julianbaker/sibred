@@ -88,9 +88,9 @@ export class IntegrityRepository {
   @GenerateSql({ params: [DummyValue.STRING] })
   getPersonThumbnailPathsByPaths(paths: string[]) {
     return this.db
-      .selectFrom('person')
-      .select('person.thumbnailPath')
-      .where('person.thumbnailPath', 'in', paths)
+      .selectFrom('family_person')
+      .select('family_person.thumbnailPath')
+      .where('family_person.thumbnailPath', 'in', paths)
       .execute();
   }
 
@@ -105,9 +105,9 @@ export class IntegrityRepository {
       )
       .union((eb) =>
         eb
-          .selectFrom('person')
-          .select((eb) => eb.ref('person.thumbnailPath').$castTo<string>().as('path'))
-          .where('person.thumbnailPath', 'in', paths),
+          .selectFrom('family_person')
+          .select((eb) => eb.ref('family_person.thumbnailPath').$castTo<string>().as('path'))
+          .where('family_person.thumbnailPath', 'in', paths),
       )
       .execute();
   }

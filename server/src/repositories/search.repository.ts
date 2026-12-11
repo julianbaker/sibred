@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely, type OrderByDirection, type Selectable, type ShallowDehydrateObject } from 'kysely';
+import { sql, type Kysely, type SqlBool, type OrderByDirection, type Selectable, type ShallowDehydrateObject } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { columns } from 'src/database.js';
@@ -393,10 +393,11 @@ export class SearchRepository {
                 eb.not(
                   eb.exists(
                     eb
-                      .selectFrom('person')
-                      .select('person.personGroupId')
-                      .whereRef('person.personGroupId', '=', 'asset_face.personGroupId')
-                      .where('person.birthDate', '>', minBirthDate!),
+                      .selectFrom('family_person')
+                      .select('family_person.personGroupId')
+                      .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId')
+                      // a birth date may be known only to the year or month: compare its first day
+                      .where(sql<SqlBool>`rpad("family_person"."birthDate", 10, '-01')::date > ${minBirthDate!}`),
                   ),
                 ),
               ),

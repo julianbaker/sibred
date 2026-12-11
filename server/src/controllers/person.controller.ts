@@ -24,16 +24,11 @@ import {
   PeopleDeleteDto,
   PeopleResponseDto,
   PeopleUpdateDto,
-  PeopleUsersUpsertDto,
   PersonCreateDto,
-  PersonDeleteDto,
   PersonResponseDto,
   PersonSearchDto,
   PersonStatisticsResponseDto,
   PersonUpdateDto,
-  PersonUsersDeleteDto,
-  PersonUsersResponseDto,
-  PersonUsersSearchDto,
 } from 'src/dtos/person.dto.js';
 import { ApiTag, Permission } from 'src/enum.js';
 import { Auth, Authenticated, FileResponse } from 'src/middleware/auth.guard.js';
@@ -142,8 +137,8 @@ export class PersonController {
     description: 'Delete an individual person.',
     history: new HistoryBuilder().added('v1').beta('v1').stable('v2'),
   })
-  deletePerson(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto, @Body() dto: PersonDeleteDto): Promise<void> {
-    return this.service.delete(auth, id, dto);
+  deletePerson(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<void> {
+    return this.service.delete(auth, id);
   }
 
   @Get(':id/statistics')
@@ -195,7 +190,7 @@ export class PersonController {
   @Endpoint({
     summary: 'Merge people',
     description:
-      'Merge an ordered list of people together into a single person. The final name and birth date are always the first defined value, following the order. Also automatically merges people for other users in the cluster group, skipping people that would result in overriding a previously set name or birth date.',
+      'Merge an ordered list of people together into a single person, for the whole family: faces, relations, stars, name and birth date (the first defined value, following the order) all move to the first person. Refused when the merged family tree would not be valid.',
     history: new HistoryBuilder().added('v3.2.1').stable('v3.2.1'),
   })
   mergePeople(@Auth() auth: AuthDto, @Body() dto: MergePersonDto): Promise<BulkIdResponseDto[]> {
@@ -220,38 +215,5 @@ export class PersonController {
     @Body() dto: MergePersonDto,
   ): Promise<BulkIdResponseDto[]> {
     return this.service.mergePeople(auth, { ids: [id, ...dto.ids] });
-  }
-
-  @Get('users')
-  @Authenticated({ permission: Permission.PersonRead })
-  @Endpoint({
-    summary: 'Get people access',
-    description: 'Retrieve a list of users and the people to which they have been given access',
-    history: new HistoryBuilder().added('v3.3.0').beta('v3.3.0'),
-  })
-  getUsersForPeople(@Auth() auth: AuthDto, @Query() dto: PersonUsersSearchDto): Promise<PersonUsersResponseDto> {
-    return this.service.getUsersForPeople(auth, dto);
-  }
-
-  @Put('users')
-  @Authenticated({ permission: Permission.PersonUpdate })
-  @Endpoint({
-    summary: 'Upsert user access',
-    description: 'Give users access to people',
-    history: new HistoryBuilder().added('v3.3.0').beta('v3.3.0'),
-  })
-  upsertPeopleUsers(@Auth() auth: AuthDto, @Body() dto: PeopleUsersUpsertDto): Promise<void> {
-    return this.service.upsertPeopleUsers(auth, dto);
-  }
-
-  @Delete('users')
-  @Authenticated({ permission: Permission.PersonUpdate })
-  @Endpoint({
-    summary: 'Remove users from people',
-    description: 'Remove user access to people',
-    history: new HistoryBuilder().added('v3.3.0').beta('v3.3.0'),
-  })
-  removeUsersFromPeople(@Auth() auth: AuthDto, @Body() dto: PersonUsersDeleteDto): Promise<void> {
-    return this.service.removeUsersFromPeople(auth, dto);
   }
 }

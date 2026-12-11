@@ -258,24 +258,6 @@ export class NotificationService extends BaseService {
     await this.jobRepository.queue({ name: JobName.NotifyAlbumInvite, data: { id, recipientId: userId, senderName } });
   }
 
-  @OnEvent({ name: 'ClusterGroupRequest' })
-  async onClusterGroupRequest({ clusterGroupId, userId, senderName }: ArgOf<'ClusterGroupRequest'>) {
-    // family fork: nothing goes to a removed member
-    if (await isSignInLocked(this.familyRepository, userId)) {
-      return;
-    }
-    const item = await this.notificationRepository.create({
-      userId,
-      type: NotificationType.ClusterGroupRequest,
-      level: NotificationLevel.Info,
-      title: 'Cluster Group Request',
-      description: `${senderName} asked you to join their cluster group`,
-      data: JSON.stringify({ clusterGroupId }),
-    });
-
-    this.websocketRepository.clientSend('on_notification', userId, mapNotification(item));
-  }
-
   private async getRemovedUserIds(userIds: string[]): Promise<Set<string>> {
     return isFamilyEnabled() ? this.familyRepository.getRemovedUserIds(userIds) : new Set();
   }

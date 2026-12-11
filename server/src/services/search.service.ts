@@ -23,6 +23,7 @@ import {
   mapPlaces,
 } from 'src/dtos/search.dto.js';
 import { AssetOrder, AssetVisibility, Permission } from 'src/enum.js';
+import { requireFamilyRole } from 'src/family/family-membership.js';
 import { getFamilyUploaderIds } from 'src/family/family-scope.js';
 import { AssetSearchScope } from 'src/repositories/search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -40,7 +41,10 @@ export class SearchService extends BaseService {
   private embeddingCache = new LRUMap<string, string>(100);
 
   async searchPerson(auth: AuthDto, dto: SearchPeopleDto): Promise<PersonResponseDto[]> {
-    const people = await this.personRepository.getByName(auth.user.id, dto.name, { withHidden: dto.withHidden });
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth);
+    const people = await this.personRepository.getByName(familyId, auth.user.id, dto.name, {
+      withHidden: dto.withHidden,
+    });
     return people.map((person) => mapPerson(person));
   }
 

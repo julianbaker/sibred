@@ -1,6 +1,5 @@
 import { Selectable, ShallowDehydrateObject } from 'kysely';
 import { MapAsset } from 'src/dtos/asset-response.dto.js';
-import { PersonUserRole } from 'src/dtos/person.dto.js';
 import {
   AlbumUserRole,
   AssetFileType,
@@ -243,22 +242,17 @@ export type Exif = Omit<Selectable<AssetExifTable>, 'updatedAt' | 'updateId' | '
 export type Person = {
   createdAt: Date;
   personGroupId: string;
-  ownerId: string;
   updatedAt: Date;
   updateId: string;
   isFavorite: boolean;
   name: string;
-  birthDate: Date | null;
+  /** a whole day only: a family date known to the year or month shows as none */
+  birthDate: string | null;
   color: string | null;
   faceAssetId: string | null;
   isHidden: boolean;
   thumbnailPath: string;
-  otherPeople: { sharedById: string; name: string; birthDate: string | null; role: PersonUserRole }[];
-  sharedBy: PersonUser[];
-  sharedWith: PersonUser[];
 };
-
-export type PersonUser = User & { role: PersonUserRole };
 
 export type AssetFace = {
   id: string;

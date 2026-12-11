@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Insertable } from 'kysely';
-import { isUndefined, omitBy } from 'lodash-es';
 import { Chunked, OnJob } from 'src/decorators.js';
 import { BulkIdErrorReason, BulkIdResponseDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -14,19 +13,13 @@ import {
   PeopleDeleteDto,
   PeopleResponseDto,
   PeopleUpdateDto,
-  PeopleUsersUpsertDto,
   PersonCreateDto,
-  PersonDeleteDto,
   PersonResponseDto,
   PersonSearchDto,
   PersonStatisticsResponseDto,
   PersonUpdateDto,
-  PersonUsersDeleteDto,
-  PersonUsersResponseDto,
-  PersonUsersSearchDto,
   mapFaces,
   mapPerson,
-  mapPersonUsers,
 } from 'src/dtos/person.dto.js';
 import {
   AssetVisibility,
@@ -35,22 +28,21 @@ import {
   JobName,
   JobStatus,
   Permission,
-  PersonPathType,
   QueueName,
   SourceType,
   SystemMetadataKey,
   VectorIndex,
 } from 'src/enum.js';
+import { CONTRIBUTOR_ROLES, requireFamilyRole } from 'src/family/family-membership.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
-import { getFamilyUploaderIds } from 'src/family/family-scope.js';
+import { FamilyHistoryAction } from 'src/family/family.enum.js';
+import { stockBirthDateChange } from 'src/family/partial-date.js';
 import { BoundingBox } from 'src/repositories/machine-learning.repository.js';
-import { PersonId } from 'src/repositories/person.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
-import { PersonUserTable } from 'src/schema/tables/person-user.table.js';
 import { BaseService } from 'src/services/base.service.js';
-import type { JobItem, JobOf } from 'src/types.js';
+import type { JobOf } from 'src/types.js';
 import { requireFamilyWriter } from 'src/utils/access.js';
 import { getDimensions } from 'src/utils/asset.util.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
@@ -59,13 +51,11 @@ import { mimeTypes } from 'src/utils/mime-types.js';
 import { batched, findOrFail, hasSomeDefined, isFacialRecognitionEnabled } from 'src/utils/misc.js';
 import { Point, transformPoints } from 'src/utils/transform.js';
 
-const personKey = ({ ownerId, personGroupId }: PersonId) => `${ownerId}/${personGroupId}`;
-
 @Injectable()
 export class PersonService extends BaseService {
-  private async getFamilyOtherUploaderIds(auth: AuthDto) {
-    const ids = await getFamilyUploaderIds(this.familyRepository, auth.user.id);
-    return ids.filter((id) => id !== auth.user.id);
+  /** People are the family's: whoever asks must be a current member. */
+  private requireMembership(auth: AuthDto) {
+    return requireFamilyRole(this.familyRepository, auth);
   }
 
   async getAll(auth: AuthDto, dto: PersonSearchDto): Promise<PeopleResponseDto> {
@@ -74,11 +64,10 @@ export class PersonService extends BaseService {
       take: size,
       skip: (page - 1) * size,
     };
-    // family fork: counts cover the whole family's photos (the people themselves move to the family record in step 2)
-    const partnerIds = await this.getFamilyOtherUploaderIds(auth);
-    const { items, hasNextPage, total, hidden } = await this.personRepository.getAllForUser(pagination, auth.user.id, {
+    const { familyId } = await this.requireMembership(auth);
+    const { items, hasNextPage, total, hidden } = await this.personRepository.getAllForFamily(pagination, auth.user.id, {
+      familyId,
       withHidden,
-      partnerIds,
       closestFaceAssetId: closestAssetId,
       closestPersonId,
       ...filters,
@@ -94,18 +83,17 @@ export class PersonService extends BaseService {
 
   async reassignFaces(auth: AuthDto, personGroupId: string, dto: AssetFaceUpdateDto): Promise<PersonResponseDto[]> {
     await requireFamilyWriter(this.accessRepository, auth);
-    const ids = dto.data.map((item) => ({ personGroupId: item.personId, ownerId: item.userId ?? auth.user.id }));
-
+    const { familyId } = await this.requireMembership(auth);
     await this.requirePersonAccess({
       auth,
       permission: Permission.PersonUpdate,
-      ids: [{ personGroupId, ownerId: auth.user.id }, ...ids],
+      ids: [personGroupId, ...dto.data.map((item) => item.personId)],
     });
 
     const person = await this.findOrFail(auth, personGroupId);
 
     const result: PersonResponseDto[] = [];
-    const changeFeaturePhoto = new Map<string, PersonId>();
+    const changeFeaturePhoto = new Set<string>();
     for (const data of dto.data) {
       const faces = await this.personRepository.getFacesByIds(
         [{ personGroupId: data.personId, assetId: data.assetId }],
@@ -120,10 +108,10 @@ export class PersonService extends BaseService {
         }
 
         if (person.faceAssetId === null) {
-          changeFeaturePhoto.set(personKey(person), person);
+          changeFeaturePhoto.add(person.personGroupId);
         }
         if (face.person && face.person.faceAssetId === face.id) {
-          changeFeaturePhoto.set(personKey(face.person), face.person);
+          changeFeaturePhoto.add(face.person.personGroupId);
         }
 
         await this.personRepository.reassignFace(face.id, person.personGroupId);
@@ -131,30 +119,27 @@ export class PersonService extends BaseService {
 
       result.push(mapPerson(person));
     }
-    if (changeFeaturePhoto.size > 0) {
-      await this.createNewFeaturePhoto(changeFeaturePhoto.values().toArray());
-    }
+    await this.createNewFeaturePhoto(familyId, [...changeFeaturePhoto]);
     return result;
   }
 
   async reassignFacesById(auth: AuthDto, personGroupId: string, dto: FaceDto): Promise<PersonResponseDto> {
     await requireFamilyWriter(this.accessRepository, auth);
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonUpdate,
-      ids: [{ personGroupId, ownerId: auth.user.id }],
-    });
+    const { familyId } = await this.requireMembership(auth);
+    await this.requirePersonAccess({ auth, permission: Permission.PersonUpdate, ids: [personGroupId] });
     await this.requireAccess({ auth, permission: Permission.PersonCreate, ids: [dto.id] });
     const face = await this.personRepository.getFaceById(dto.id, { viewingUserId: auth.user.id });
     const person = await this.findOrFail(auth, personGroupId);
 
     await this.personRepository.reassignFace(face.id, person.personGroupId);
+    const changed = new Set<string>();
     if (person.faceAssetId === null) {
-      await this.createNewFeaturePhoto([person]);
+      changed.add(person.personGroupId);
     }
     if (face.person && face.person.faceAssetId === face.id) {
-      await this.createNewFeaturePhoto([face.person]);
+      changed.add(face.person.personGroupId);
     }
+    await this.createNewFeaturePhoto(familyId, [...changed]);
 
     return mapPerson(await this.findOrFail(auth, personGroupId));
   }
@@ -168,153 +153,128 @@ export class PersonService extends BaseService {
     return faces.map((face) => mapFaces(face, asset.edits, assetDimensions));
   }
 
-  async createNewFeaturePhoto(changeFeaturePhoto: PersonId[]) {
-    this.logger.debug(
-      `Changing feature photos for ${changeFeaturePhoto.length} ${changeFeaturePhoto.length > 1 ? 'people' : 'person'}`,
-    );
-
-    const jobs: JobItem[] = [];
-    for (const { ownerId, personGroupId } of changeFeaturePhoto) {
-      const assetFace = await this.personRepository.getRandomFace(personGroupId);
-
-      if (!assetFace) {
-        continue;
-      }
-
-      await this.personRepository.update({ ownerId, personGroupId, faceAssetId: assetFace.id });
-      jobs.push({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
+  /** Gives people whose cover face moved (or who have none) a face the family may show, and cuts its picture. */
+  async createNewFeaturePhoto(familyId: string, personGroupIds: string[]) {
+    if (personGroupIds.length === 0) {
+      return;
     }
-
-    await this.jobRepository.queueAll(jobs);
+    this.logger.debug(
+      `Changing feature photos for ${personGroupIds.length} ${personGroupIds.length > 1 ? 'people' : 'person'}`,
+    );
+    const familyPeople = BaseService.create(FamilyPeopleService, this);
+    for (const personGroupId of personGroupIds) {
+      await familyPeople.repairCovers(familyId, personGroupId);
+    }
   }
 
   async getById(auth: AuthDto, personGroupId: string): Promise<PersonResponseDto> {
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonRead,
-      ids: [{ personGroupId, ownerId: auth.user.id }],
-    });
-    return mapPerson(
-      await findOrFail(() => this.personRepository.getByGroupId({ ownerId: auth.user.id, personGroupId }), 'Person'),
-    );
+    await this.requireMembership(auth);
+    await this.requirePersonAccess({ auth, permission: Permission.PersonRead, ids: [personGroupId] });
+    return mapPerson(await this.findOrFail(auth, personGroupId));
   }
 
   async getStatistics(auth: AuthDto, personGroupId: string): Promise<PersonStatisticsResponseDto> {
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonRead,
-      ids: [{ personGroupId, ownerId: auth.user.id }],
-    });
-
-    // family fork: counts cover the whole family's photos (the people themselves move to the family record in step 2)
-    const partnerIds = await this.getFamilyOtherUploaderIds(auth);
-    return this.personRepository.getStatistics(personGroupId, { ownerId: auth.user.id, partnerIds });
+    const { familyId } = await this.requireMembership(auth);
+    await this.requirePersonAccess({ auth, permission: Permission.PersonRead, ids: [personGroupId] });
+    return this.personRepository.getStatistics(personGroupId, familyId);
   }
 
   async getThumbnail(auth: AuthDto, personGroupId: string): Promise<ImmichFileResponse> {
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonRead,
-      ids: [{ personGroupId, ownerId: auth.user.id }],
-    });
-    const personGroup = await this.personRepository.getForThumbnail({ ownerId: auth.user.id, personGroupId });
-    const familyPeople = BaseService.create(FamilyPeopleService, this);
-    // family fork: an own crop cut from a photo the requester can no longer open is not served
-    const ownPath = personGroup?.thumbnailPath && (await familyPeople.canServeOwnThumbnail(auth, personGroupId));
-    const thumbnailPath =
-      (ownPath ? personGroup?.thumbnailPath : undefined) ||
-      personGroup?.sharedThumbnailPath ||
-      // family fork: another member's copy of the same person
-      (await familyPeople.getThumbnailFallback(auth, personGroupId));
-    if (!thumbnailPath) {
+    await this.requireMembership(auth);
+    await this.requirePersonAccess({ auth, permission: Permission.PersonRead, ids: [personGroupId] });
+    // the family's one picture of the person; a cover cut from a photo the family no longer shows is forgotten
+    // by the cover repair when the photo leaves, so what is stored is what may be shown
+    const person = await this.personRepository.getThumbnailPath(personGroupId);
+    if (!person?.thumbnailPath) {
       throw new NotFoundException();
     }
 
     return new ImmichFileResponse({
-      path: thumbnailPath,
-      contentType: mimeTypes.lookup(thumbnailPath),
+      path: person.thumbnailPath,
+      contentType: mimeTypes.lookup(person.thumbnailPath),
       cacheControl: CacheControl.PrivateWithoutCache,
     });
   }
 
   async create(auth: AuthDto, dto: PersonCreateDto): Promise<PersonResponseDto> {
     await requireFamilyWriter(this.accessRepository, auth);
-    const group = await this.personRepository.createGroup(auth.user.id);
-    const person = await this.personRepository.create({
-      ownerId: auth.user.id,
-      personGroupId: group.id,
+    const membership = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
+    const personGroupId = await this.personRepository.createPerson(membership.familyId, {
       name: dto.name,
-      birthDate: dto.birthDate,
+      birthDate: dto.birthDate ?? null,
       isHidden: dto.isHidden,
-      isFavorite: dto.isFavorite,
       color: dto.color,
+      updatedById: auth.user.id,
+    });
+    if (dto.isFavorite) {
+      await this.personRepository.setFavorite(auth.user.id, personGroupId, true);
+    }
+    await this.familyRepository.addHistory({
+      familyId: membership.familyId,
+      userId: auth.user.id,
+      action: FamilyHistoryAction.PersonCreate,
+      entityType: 'person',
+      entityId: personGroupId,
+      before: null,
+      after: { name: dto.name ?? '' },
     });
 
-    return mapPerson(person);
+    return mapPerson(await this.findOrFail(auth, personGroupId));
   }
 
   async update(auth: AuthDto, personGroupId: string, dto: PersonUpdateDto): Promise<PersonResponseDto> {
-    const { userId: userIdOverride, name, birthDate, isHidden, featureFaceAssetId: assetId, isFavorite, color } = dto;
-    const targetOwnerId = userIdOverride ?? auth.user.id;
-    const hasSharedProperties = hasSomeDefined([name, birthDate]);
-    const hasPersonalProperties = hasSomeDefined([isHidden, isFavorite, color, assetId]);
-
-    if (targetOwnerId !== auth.user.id && hasPersonalProperties) {
-      throw new BadRequestException('Only name and birthDate can be updated for other users');
-    }
-
-    // family fork: names and birth dates are the family's, set only by members who can change things
-    if (hasSharedProperties) {
+    const { name, birthDate, isHidden, featureFaceAssetId: assetId, isFavorite, color } = dto;
+    const membership = await this.requireMembership(auth);
+    // name, dates, hidden, color and cover are the family's: only members who may change things set them.
+    // Starring is each member's own, so a Viewer may star.
+    const changesFamilyRecord = hasSomeDefined([name, birthDate, isHidden, color, assetId]);
+    if (changesFamilyRecord) {
       await requireFamilyWriter(this.accessRepository, auth);
     }
-
     await this.requirePersonAccess({
       auth,
-      permission: Permission.PersonUpdate,
-      ids: [{ personGroupId, ownerId: targetOwnerId }],
+      permission: changesFamilyRecord ? Permission.PersonUpdate : Permission.PersonRead,
+      ids: [personGroupId],
     });
 
-    if (!userIdOverride && hasSharedProperties) {
-      await this.personRepository.updateForWritableOwners({ userId: auth.user.id, personGroupId }, { name, birthDate });
-      // family fork: names and birth dates are shared with the whole family
-      await BaseService.create(FamilyPeopleService, this).onStockPersonUpdate(auth, personGroupId, { name, birthDate });
-    }
-
-    let faceId: string | undefined;
-
-    if (assetId) {
-      await this.requireAccess({ auth, permission: Permission.AssetRead, ids: [assetId] });
-      const face = await this.personRepository.getForFeatureFaceUpdate({ personGroupId, assetId });
-      if (!face) {
-        throw new BadRequestException('Invalid assetId for feature face or asset is offline');
+    if (hasSomeDefined([name, birthDate, isHidden])) {
+      const before = await this.familyRepository.getFamilyPerson(membership.familyId, personGroupId);
+      if (!before) {
+        throw new BadRequestException('Person not found');
       }
-
-      faceId = face.id;
-    }
-
-    const person = await this.personRepository.update({
-      ownerId: targetOwnerId,
-      personGroupId,
-      faceAssetId: faceId,
-      name,
-      birthDate,
-      isHidden,
-      isFavorite,
-      color,
-    });
-
-    if (assetId) {
-      await this.jobRepository.queue({
-        name: JobName.PersonGenerateThumbnail,
-        data: { ownerId: targetOwnerId, personGroupId },
+      // a stock screen sends a whole day, or none: saving "none" back never wipes a year or month the family knows
+      const birthDateChange =
+        birthDate === undefined ? undefined : stockBirthDateChange(birthDate, before.birthDate);
+      const familyPeople = BaseService.create(FamilyPeopleService, this);
+      await familyPeople.update(auth, personGroupId, {
+        name: name === before.name ? undefined : name,
+        birthDate: birthDateChange,
+        isHidden: isHidden === before.isHidden ? undefined : isHidden,
       });
     }
 
-    return mapPerson(person);
+    if (assetId) {
+      await this.requireAccess({ auth, permission: Permission.AssetRead, ids: [assetId] });
+      const face = await this.familyRepository.getShareableFaceInAsset(membership.familyId, personGroupId, assetId);
+      if (!face) {
+        throw new BadRequestException('Invalid assetId for feature face or asset is offline');
+      }
+      await this.personRepository.update(personGroupId, { faceAssetId: face.id });
+      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
+    }
+
+    if (color !== undefined) {
+      await this.personRepository.update(personGroupId, { color });
+    }
+    if (isFavorite !== undefined) {
+      await this.personRepository.setFavorite(auth.user.id, personGroupId, isFavorite);
+    }
+
+    return mapPerson(await this.findOrFail(auth, personGroupId));
   }
 
-  delete(auth: AuthDto, id: string, dto: PersonDeleteDto): Promise<void> {
-    return this.deleteAll(auth, { ids: [id], ...dto });
+  delete(auth: AuthDto, id: string): Promise<void> {
+    return this.deleteAll(auth, { ids: [id] });
   }
 
   async updateAll(auth: AuthDto, dto: PeopleUpdateDto): Promise<BulkIdResponseDto[]> {
@@ -327,7 +287,6 @@ export class PersonService extends BaseService {
           birthDate: person.birthDate,
           featureFaceAssetId: person.featureFaceAssetId,
           isFavorite: person.isFavorite,
-          userId: person.userId,
         });
         results.push({ id: person.id, success: true });
       } catch (error: Error | any) {
@@ -340,44 +299,40 @@ export class PersonService extends BaseService {
     return results;
   }
 
-  async deleteAll(auth: AuthDto, { ids, userId }: PeopleDeleteDto): Promise<void> {
-    const ownerId = userId ?? auth.user.id;
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonDelete,
-      ids: ids.map((id) => ({ personGroupId: id, ownerId })),
-    });
-    await this.removeAllPersonGroups(ids, ownerId);
-    await this.personRepository.deleteEmptyGroups();
+  async deleteAll(auth: AuthDto, { ids }: PeopleDeleteDto): Promise<void> {
+    const { familyId } = await this.requireMembership(auth);
+    await this.requirePersonAccess({ auth, permission: Permission.PersonDelete, ids });
+    // a person in the family tree is not deleted by accident: take their relations away first
+    const related = new Set(
+      (await this.familyRepository.getRelations(familyId)).flatMap((relation) => [
+        relation.personGroupId,
+        relation.relatedPersonGroupId,
+      ]),
+    );
+    if (ids.some((id) => related.has(id))) {
+      throw new BadRequestException('Someone in the family tree cannot be deleted; remove their relations first');
+    }
+    await this.removeAllPeople(ids);
   }
 
   @Chunked()
-  private async removeAllPersonGroups(groupIds: string[], ownerId?: string) {
-    if (groupIds.length === 0) {
+  private async removeAllPeople(personGroupIds: string[]) {
+    if (personGroupIds.length === 0) {
       return;
     }
 
-    const people = await this.personRepository.delete(groupIds, ownerId);
+    const people = await this.personRepository.delete(personGroupIds);
     await Promise.all(people.map((person) => this.storageRepository.unlink(person.thumbnailPath)));
-    this.logger.debug(`Deleted ${groupIds.length} people`);
+    this.logger.debug(`Deleted ${personGroupIds.length} people`);
   }
 
   @OnJob({ name: JobName.PersonCleanup, queue: QueueName.BackgroundTask })
   async handlePersonCleanup(): Promise<JobStatus> {
-    // each step can leave the next one something to clean up, so the order matters
+    // a person nobody has written anything down about goes when their faces do; named people, ancestors and anyone
+    // in the family tree stay, with their relations
     const people = await this.personRepository.getAllWithoutFaces();
-    // family fork: family people without photos (ancestors) are kept, with their relations
-    const keep = await BaseService.create(FamilyPeopleService, this).getPeopleToKeep(
-      people.map((person) => person.personGroupId),
-    );
-    await this.removeAllPersonGroups(
-      people.filter((person) => !keep.has(person.personGroupId)).map((person) => person.personGroupId),
-    );
-
-    const personGroups = await this.personRepository.deleteEmptyGroups();
-    const clusterGroups = await this.personRepository.deleteOrphanedClusterGroups();
-
-    this.logger.debug(`Deleted ${personGroups} empty person groups and ${clusterGroups} orphaned cluster groups`);
+    await this.removeAllPeople(people.map((person) => person.personGroupId));
+    this.logger.debug(`Deleted ${people.length} people without faces`);
 
     return JobStatus.Success;
   }
@@ -392,7 +347,7 @@ export class PersonService extends BaseService {
     if (force) {
       await this.personRepository.deleteFaces({ sourceType: SourceType.MachineLearning });
       await this.handlePersonCleanup();
-      await this.vacuum('asset_face', 'person', 'face_search');
+      await this.vacuum('asset_face', 'family_person', 'face_search');
     }
 
     for await (const assets of batched(this.assetJobRepository.streamForDetectFacesJob(force))) {
@@ -528,11 +483,7 @@ export class PersonService extends BaseService {
   }
 
   @OnJob({ name: JobName.FacialRecognitionQueueAll, queue: QueueName.FacialRecognition })
-  async handleQueueRecognizeFaces({
-    force,
-    nightly,
-    clusterGroupId,
-  }: JobOf<JobName.FacialRecognitionQueueAll>): Promise<JobStatus> {
+  async handleQueueRecognizeFaces({ force, nightly }: JobOf<JobName.FacialRecognitionQueueAll>): Promise<JobStatus> {
     return this.databaseRepository.withLock(DatabaseLock.FacialRecognition, async () => {
       const { machineLearning } = await this.getConfig({ withCache: false });
       if (!isFacialRecognitionEnabled(machineLearning)) {
@@ -556,9 +507,9 @@ export class PersonService extends BaseService {
       const { waiting } = await this.jobRepository.getJobCounts(QueueName.FacialRecognition);
 
       if (force) {
-        await this.personRepository.unassignFaces({ clusterGroupId, sourceType: SourceType.MachineLearning });
+        await this.personRepository.unassignFaces({ sourceType: SourceType.MachineLearning });
         await this.handlePersonCleanup();
-        await this.vacuum('asset_face', 'person');
+        await this.vacuum('asset_face', 'family_person');
       } else if (waiting) {
         this.logger.debug(
           `Skipping facial recognition queueing because ${waiting} job${waiting > 1 ? 's are' : ' is'} already queued`,
@@ -571,9 +522,7 @@ export class PersonService extends BaseService {
       const lastRun = new Date().toISOString();
 
       const faces = this.personRepository.getAllFaces(
-        force
-          ? { clusterGroupId, sourceType: clusterGroupId ? SourceType.MachineLearning : undefined }
-          : { personGroupId: null, clusterGroupId, sourceType: SourceType.MachineLearning },
+        force ? {} : { personGroupId: null, sourceType: SourceType.MachineLearning },
       );
       for await (const batch of batched(faces)) {
         await this.jobRepository.queueAll(
@@ -616,7 +565,14 @@ export class PersonService extends BaseService {
         return JobStatus.Skipped;
       }
 
-      const { ownerId, clusterGroupId } = face.asset;
+      const { clusterGroupId, familyId } = face.asset;
+      if (!familyId) {
+        // people are the family's: a photo from an account that is in no family has no one to be matched to
+        this.logger.debug(`Face ${id} belongs to an account in no family, skipping`);
+        return JobStatus.Skipped;
+      }
+      // one scope for the whole server: the face is matched against every face the family has, including photos
+      // of members who were removed
       const matches = await this.searchRepository.searchFaces({
         clusterGroupId,
         embedding: face.faceSearch.embedding,
@@ -657,42 +613,19 @@ export class PersonService extends BaseService {
       }
 
       if (!personGroupId && isCore) {
-        const group = await this.personRepository.createGroup(ownerId);
-        personGroupId = group.id;
-        this.logger.log(`Created person group ${personGroupId} for face ${id}`);
+        // a new person: their person group and the family's one record of them, nothing per member
+        personGroupId = await this.personRepository.createPerson(familyId, { faceAssetId: face.id });
+        this.logger.log(`Created person ${personGroupId} for face ${id}`);
+        await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
       }
 
       if (personGroupId) {
-        const person = await this.personRepository.getByGroupId({ ownerId, personGroupId });
-        if (person) {
-          this.logger.debug(`Face ${id} matched person ${person.personGroupId}`);
-        } else {
-          await this.personRepository.create({ ownerId, faceAssetId: face.id, personGroupId });
-          this.logger.log(`Created person for face ${id} in group ${personGroupId}`);
-          await this.jobRepository.queue({
-            name: JobName.PersonGenerateThumbnail,
-            data: { ownerId, personGroupId },
-          });
-        }
-
-        this.logger.debug(`Assigning face ${id} to person group ${personGroupId}`);
+        this.logger.debug(`Assigning face ${id} to person ${personGroupId}`);
         await this.personRepository.reassignFaces({ faceIds: [id], newPersonGroupId: personGroupId });
       }
 
       return JobStatus.Success;
     });
-  }
-
-  @OnJob({ name: JobName.PersonFileMigration, queue: QueueName.Migration })
-  async handlePersonMigration({ ownerId, personGroupId }: JobOf<JobName.PersonFileMigration>): Promise<JobStatus> {
-    const person = await this.personRepository.getByGroupId({ ownerId, personGroupId });
-    if (!person) {
-      return JobStatus.Failed;
-    }
-
-    await this.storageCore.movePersonFile(person, PersonPathType.Face);
-
-    return JobStatus.Success;
   }
 
   async mergePeople(auth: AuthDto, { ids }: MergePersonDto): Promise<BulkIdResponseDto[]> {
@@ -704,119 +637,43 @@ export class PersonService extends BaseService {
       throw new BadRequestException('Cannot merge a person into themselves');
     }
 
-    const allowed = await this.checkPersonAccess({
-      auth,
-      permission: Permission.PersonMerge,
-      ids: ids.map((id) => ({ personGroupId: id, ownerId: auth.user.id })),
-    });
-    const allowedIds = new Set(allowed.values().map((item) => item.personGroupId));
+    await this.requireMembership(auth);
+    const allowed = await this.checkPersonAccess({ auth, permission: Permission.PersonMerge, ids });
     const results = new Map<string, BulkIdResponseDto>(
       ids.map((id) => [
         id,
         {
           id,
           success: false,
-          error: allowedIds.has(id) ? BulkIdErrorReason.NOT_FOUND : BulkIdErrorReason.NO_PERMISSION,
+          error: allowed.has(id) ? BulkIdErrorReason.NOT_FOUND : BulkIdErrorReason.NO_PERMISSION,
         },
       ]),
     );
 
-    const orderedIds = ids.filter((id) => allowedIds.has(id));
-    const [targetId, ...sourceIds] = orderedIds;
-    const people = targetId ? await this.personRepository.getForMergePerson(orderedIds) : [];
-    const lookup = new Map(people.map((person) => [personKey(person), person]));
-    const ownerIds = new Set([auth.user.id, ...people.map((person) => person.ownerId)]);
-    const targets = new Map(
-      people.filter((person) => person.personGroupId === targetId).map((person) => [person.ownerId, person]),
-    );
-
-    // family fork: in a family, a merge applies to every member's copy of these people
-    const familyPeople = BaseService.create(FamilyPeopleService, this);
-    const familyMerge = targetId ? await familyPeople.beforeStockMerge(auth, targetId, sourceIds) : undefined;
-    const familyWide = !!familyMerge;
-
-    if (targets.has(auth.user.id)) {
+    // the first person is kept; the others fold into them family-wide, faces, stars, relations and all, at once
+    const [targetId, ...sourceIds] = ids.filter((id) => allowed.has(id));
+    if (targetId) {
       results.set(targetId, { id: targetId, success: true });
-    }
-
-    for (const id of sourceIds) {
-      for (const ownerId of ownerIds) {
-        const isAuthUser = ownerId === auth.user.id;
-        const source = lookup.get(personKey({ ownerId, personGroupId: id }));
-        let target = targets.get(ownerId);
-        if (!source) {
-          continue;
-        }
-
-        // skip other users when there are conflicts
-        if (
-          !isAuthUser &&
-          !familyWide &&
-          target &&
-          ((target.name && source.name) || (target.birthDate && source.birthDate))
-        ) {
-          continue;
-        }
-
-        try {
-          if (!target) {
-            // user has no person in the target group yet, so this one is updated to it
-            targets.set(
-              ownerId,
-              await this.personRepository.updateGroupId({ ownerId, oldPersonGroupId: id, newPersonGroupId: targetId }),
-            );
-            continue;
-          }
-
-          const changes = omitBy(
-            {
-              name: source.name && !target.name ? source.name : undefined,
-              birthDate: source.birthDate && !target.birthDate ? source.birthDate : undefined,
-            },
-            isUndefined,
-          );
-          if (Object.keys(changes).length > 0) {
-            target = await this.personRepository.update({ ownerId, personGroupId: targetId, ...changes });
-            targets.set(ownerId, target);
-          }
-
-          await this.personRepository.reassignFaces({ oldPersonGroupId: id, newPersonGroupId: targetId, ownerId });
-          await this.removeAllPersonGroups([id], ownerId);
-          this.logger.log(`Merged ${source.name || id} into ${target.name || targetId}`);
-
-          if (isAuthUser) {
-            results.set(id, { id, success: true });
-          }
-        } catch (error: any) {
-          this.logger.error(`Unable to merge ${id} into ${targetId}: ${error}`, error?.stack);
-          if (isAuthUser) {
-            results.set(id, { id, success: false, error: BulkIdErrorReason.UNKNOWN });
-          }
-        }
+      const merged = await BaseService.create(FamilyPeopleService, this).merge(auth, targetId, sourceIds);
+      for (const id of merged) {
+        results.set(id, { id, success: true });
+        this.logger.log(`Merged ${id} into ${targetId}`);
       }
     }
-
-    if (familyMerge) {
-      await familyPeople.afterStockMerge(auth, targetId, familyMerge);
-    }
-    await this.personRepository.deleteEmptyGroups();
 
     return results.values().toArray();
   }
 
   private findOrFail(auth: AuthDto, personGroupId: string) {
-    return findOrFail(() => this.personRepository.getByGroupId({ ownerId: auth.user.id, personGroupId }), 'Person');
+    return findOrFail(() => this.personRepository.getByGroupId(personGroupId, auth.user.id), 'Person');
   }
 
   // TODO return a asset face response
   async createFace(auth: AuthDto, dto: AssetFaceCreateDto): Promise<void> {
+    const { familyId } = await this.requireMembership(auth);
     await Promise.all([
       this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [dto.assetId], familyGrant: true }),
-      this.requirePersonAccess({
-        auth,
-        permission: Permission.PersonRead,
-        ids: [{ personGroupId: dto.personId, ownerId: auth.user.id }],
-      }),
+      this.requirePersonAccess({ auth, permission: Permission.PersonRead, ids: [dto.personId] }),
     ]);
 
     const [asset, person] = await Promise.all([
@@ -880,7 +737,7 @@ export class PersonService extends BaseService {
     });
 
     if (!person.faceAssetId) {
-      await this.createNewFeaturePhoto([person]);
+      await this.createNewFeaturePhoto(familyId, [person.personGroupId]);
     }
   }
 
@@ -888,67 +745,6 @@ export class PersonService extends BaseService {
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
     return dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id);
-  }
-
-  async getUsersForPeople(auth: AuthDto, dto: PersonUsersSearchDto): Promise<PersonUsersResponseDto> {
-    const sharedUsers = await this.personUserRepository.searchPeopleUsers(auth.user.id, dto);
-
-    return mapPersonUsers(sharedUsers);
-  }
-
-  async upsertPeopleUsers(auth: AuthDto, dto: PeopleUsersUpsertDto) {
-    if (dto.sharedWithIds.includes(auth.user.id)) {
-      throw new BadRequestException('Cannot share a person with yourself');
-    }
-
-    if (dto.personIds) {
-      await this.requirePersonAccess({
-        auth,
-        permission: Permission.PersonUpdate,
-        ids: dto.personIds.map((item) => ({ personGroupId: item, ownerId: auth.user.id })),
-      });
-    }
-
-    const user = await findOrFail(() => this.userRepository.get(auth.user.id, {}), 'User');
-    const clusterGroupUsers = await this.clusterGroupRepository.getUsers({
-      clusterGroupId: user.clusterGroupId,
-      userId: user.id,
-    });
-    const clusterGroupUserIds = new Set(clusterGroupUsers.map(({ id }) => id));
-
-    for (const sharedWithId of dto.sharedWithIds) {
-      if (!clusterGroupUserIds.has(sharedWithId)) {
-        throw new BadRequestException('All users must be in the same cluster group');
-      }
-    }
-
-    const sharedById = auth.user.id;
-
-    if (dto.personIds) {
-      const items: Insertable<PersonUserTable>[] = [];
-      for (const sharedWithId of dto.sharedWithIds) {
-        for (const personGroupId of dto.personIds) {
-          items.push({ personGroupId, sharedById, sharedWithId, role: dto.role });
-        }
-      }
-
-      await this.personUserRepository.createAll(items);
-    } else {
-      await this.personUserRepository.createAllForOwner({
-        ownerId: sharedById,
-        sharedWithIds: dto.sharedWithIds,
-        role: dto.role,
-      });
-    }
-  }
-
-  async removeUsersFromPeople(auth: AuthDto, dto: PersonUsersDeleteDto) {
-    await this.requirePersonAccess({
-      auth,
-      permission: Permission.PersonUpdate,
-      ids: dto.map((item) => ({ personGroupId: item.personId, ownerId: item.sharedById ?? auth.user.id })),
-    });
-    await this.personUserRepository.deleteAll(auth.user.id, dto);
   }
 
   private vacuum(...tables: (keyof DB)[]): Promise<unknown> {

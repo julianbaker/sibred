@@ -185,12 +185,6 @@ export enum Permission {
   BackupUpload = 'backup.upload',
   BackupDelete = 'backup.delete',
 
-  ClusterGroupRead = 'clusterGroup.read',
-  ClusterGroupLeave = 'clusterGroup.leave',
-  ClusterGroupAdmin = 'clusterGroup.admin',
-  ClusterGroupRequestCreate = 'clusterGroupRequest.create',
-  ClusterGroupRequestRead = 'clusterGroupRequest.read',
-  ClusterGroupRequestDelete = 'clusterGroupRequest.delete',
 
   AdminConfigRead = 'adminConfig.read',
   AdminConfigUpdate = 'adminConfig.update',
@@ -381,6 +375,8 @@ export enum SystemMetadataKey {
   VersionCheckState = 'version-check-state',
   License = 'license',
   IntegrityChecksumCheckpoint = 'integrity-checksum-checkpoint',
+  /** Picture files of the per-member person copies an upgrade deleted, for the startup job to delete. */
+  FamilyPersonFileCleanup = 'family-person-file-cleanup',
 }
 
 export enum UserMetadataKey {
@@ -415,16 +411,6 @@ export const UserAvatarColorSchema = z
   .enum(UserAvatarColor)
   .describe('User avatar color')
   .meta({ id: 'UserAvatarColor' });
-
-export enum PersonUpdateStrategy {
-  Self = 'self',
-  Everyone = 'everyone',
-}
-
-export const PersonUpdateStrategySchema = z
-  .enum(PersonUpdateStrategy)
-  .describe('Which person records to update when editing a person')
-  .meta({ id: 'PersonUpdateStrategy' });
 
 export enum UserStatus {
   Active = 'active',
@@ -486,15 +472,11 @@ export enum AssetPathType {
   EncodedVideo = 'encoded_video',
 }
 
-export enum PersonPathType {
-  Face = 'face',
-}
-
 export enum UserPathType {
   Profile = 'profile',
 }
 
-export type PathType = AssetFileType | AssetPathType | PersonPathType | UserPathType;
+export type PathType = AssetFileType | AssetPathType | UserPathType;
 
 export enum TranscodePolicy {
   All = 'all',
@@ -930,7 +912,6 @@ export enum JobName {
   UserSyncUsage = 'UserSyncUsage',
 
   PersonCleanup = 'PersonCleanup',
-  PersonFileMigration = 'PersonFileMigration',
   PersonGenerateThumbnail = 'PersonGenerateThumbnail',
 
   SessionCleanup = 'SessionCleanup',
@@ -1069,7 +1050,6 @@ export enum SyncRequestType {
   /** @deprecated */
   StacksV1 = 'StacksV1',
   UsersV1 = 'UsersV1',
-  PeopleV1 = 'PeopleV1',
   /** @deprecated */
   AssetFacesV1 = 'AssetFacesV1',
   /** @deprecated */
@@ -1141,9 +1121,6 @@ export enum SyncEntityType {
   StackV1 = 'StackV1',
   StackDeleteV1 = 'StackDeleteV1',
 
-  PersonV1 = 'PersonV1',
-  PersonDeleteV1 = 'PersonDeleteV1',
-
   /** @deprecated */
   AssetFaceV1 = 'AssetFaceV1',
   /** @deprecated */
@@ -1179,7 +1156,6 @@ export enum NotificationType {
   SystemMessage = 'SystemMessage',
   AlbumInvite = 'AlbumInvite',
   AlbumUpdate = 'AlbumUpdate',
-  ClusterGroupRequest = 'ClusterGroupRequest',
   Custom = 'Custom',
 }
 
@@ -1257,7 +1233,6 @@ export enum ApiTag {
   Memories = 'Memories',
   Notifications = 'Notifications',
   NotificationsAdmin = 'Notifications (admin)',
-  ClusterGroups = 'Cluster groups',
   Passkeys = 'Passkeys',
   People = 'People',
   Plugins = 'Plugins',

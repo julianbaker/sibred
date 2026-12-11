@@ -91,17 +91,17 @@ export class MediaService extends BaseService {
     for await (const people of batched(this.personRepository.getAll(force ? undefined : { thumbnailPath: '' }))) {
       const jobs: JobItem[] = [];
       for (const person of people) {
-        const { ownerId, personGroupId } = person;
+        const { personGroupId } = person;
         if (!person.faceAssetId) {
           const face = await this.personRepository.getRandomFace(personGroupId);
           if (!face) {
             continue;
           }
 
-          await this.personRepository.update({ ownerId, personGroupId, faceAssetId: face.id });
+          await this.personRepository.update(personGroupId, { faceAssetId: face.id });
         }
 
-        jobs.push({ name: JobName.PersonGenerateThumbnail, data: { ownerId, personGroupId } });
+        jobs.push({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
       }
 
       await this.jobRepository.queueAll(jobs);
@@ -121,15 +121,6 @@ export class MediaService extends BaseService {
     for await (const assets of batched(this.assetJobRepository.streamForMigrationJob())) {
       await this.jobRepository.queueAll(
         assets.map((asset) => ({ name: JobName.AssetFileMigration, data: { id: asset.id } })),
-      );
-    }
-
-    for await (const people of batched(this.personRepository.getAll())) {
-      await this.jobRepository.queueAll(
-        people.map(({ ownerId, personGroupId }) => ({
-          name: JobName.PersonFileMigration,
-          data: { ownerId, personGroupId },
-        })),
       );
     }
 
@@ -395,12 +386,9 @@ export class MediaService extends BaseService {
   }
 
   @OnJob({ name: JobName.PersonGenerateThumbnail, queue: QueueName.ThumbnailGeneration })
-  async handleGeneratePersonThumbnail({
-    ownerId,
-    personGroupId,
-  }: JobOf<JobName.PersonGenerateThumbnail>): Promise<JobStatus> {
+  async handleGeneratePersonThumbnail({ personGroupId }: JobOf<JobName.PersonGenerateThumbnail>): Promise<JobStatus> {
     const { image } = await this.getConfig({ withCache: true });
-    const data = await this.personRepository.getDataForThumbnailGenerationJob({ ownerId, personGroupId });
+    const data = await this.personRepository.getDataForThumbnailGenerationJob(personGroupId);
     if (!data) {
       this.logger.error(`Could not generate person thumbnail for ${personGroupId}: missing data`);
       return JobStatus.Failed;
@@ -428,7 +416,7 @@ export class MediaService extends BaseService {
       orientation: Buffer.isBuffer(inputImage) && exifOrientation ? Number(exifOrientation) : undefined,
     });
 
-    const thumbnailPath = StorageCore.getPersonThumbnailPath({ ownerId, personGroupId });
+    const thumbnailPath = StorageCore.getPersonThumbnailPath({ personGroupId });
     this.storageCore.ensureFolders(thumbnailPath);
 
     const thumbnailOptions: GenerateThumbnailOptions = {
@@ -454,7 +442,12 @@ export class MediaService extends BaseService {
     };
 
     await this.mediaRepository.generateThumbnail(decoded, thumbnailOptions, thumbnailPath);
-    await this.personRepository.update({ ownerId, personGroupId, thumbnailPath });
+    const previousPath = data.thumbnailPath;
+    await this.personRepository.update(personGroupId, { thumbnailPath });
+    if (previousPath && previousPath !== thumbnailPath) {
+      // the picture used to live in a user's folder: the new one is the person's own
+      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [previousPath] } });
+    }
 
     return JobStatus.Success;
   }

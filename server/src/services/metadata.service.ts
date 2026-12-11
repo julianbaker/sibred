@@ -936,13 +936,20 @@ export class MetadataService extends BaseService {
       return;
     }
 
+    // people belong to the family, so a face region of someone in no family has no person to name
+    const membership = await this.familyRepository.getMembership(asset.ownerId);
+    if (!membership) {
+      return;
+    }
+    const { familyId } = membership;
+
     const facesToAdd: (Insertable<AssetFaceTable> & { assetId: string })[] = [];
-    const existingNames = await this.personRepository.getDistinctNames(asset.ownerId, { withHidden: true });
+    const existingNames = await this.personRepository.getDistinctNames(familyId, { withHidden: true });
     const existingNameMap = new Map(
       existingNames.map(({ personGroupId, name }) => [name.toLowerCase(), personGroupId]),
     );
-    const missing: { name: string; ownerId: string; personGroupId: string; clusterGroupId: string }[] = [];
-    const missingWithFaceAsset: { personGroupId: string; ownerId: string; faceAssetId: string }[] = [];
+    const missing: { name: string; personGroupId: string }[] = [];
+    const missingWithFaceAsset: { personGroupId: string; faceAssetId: string }[] = [];
 
     const adjustedRegionInfo = this.orientRegionInfo(tags.RegionInfo, tags.Orientation);
     const imageWidth = adjustedRegionInfo.AppliedToDimensions.W;
@@ -979,27 +986,16 @@ export class MetadataService extends BaseService {
         continue;
       }
 
-      missing.push({
-        personGroupId,
-        ownerId: asset.ownerId,
-        clusterGroupId: asset.clusterGroupId,
-        name: region.Name,
-      });
-      missingWithFaceAsset.push({ personGroupId, ownerId: asset.ownerId, faceAssetId: face.id });
+      missing.push({ personGroupId, name: region.Name });
+      missingWithFaceAsset.push({ personGroupId, faceAssetId: face.id });
     }
 
     if (missing.length > 0) {
       this.logger.debugFn(() => `Creating missing persons: ${missing.map((p) => `${p.name}/${p.personGroupId}`)}`);
-      await this.personRepository.createGroups(
-        missing.map((item) => ({ id: item.personGroupId, clusterGroupId: asset.clusterGroupId })),
-      );
-      await this.personRepository.createAll(
-        missing.map(({ name, ownerId, personGroupId }) => ({ name, ownerId, personGroupId })),
-      );
+      await this.personRepository.createPeople(familyId, missing);
 
       const jobs = missing.map(
-        ({ personGroupId, ownerId }) =>
-          ({ name: JobName.PersonGenerateThumbnail, data: { personGroupId, ownerId } }) as const,
+        ({ personGroupId }) => ({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } }) as const,
       );
       await this.jobRepository.queueAll(jobs);
     }
@@ -1020,7 +1016,10 @@ export class MetadataService extends BaseService {
     }
 
     if (missingWithFaceAsset.length > 0) {
-      await this.personRepository.updateAll(missingWithFaceAsset);
+      // the cover face exists only once the faces are saved
+      for (const { personGroupId, faceAssetId } of missingWithFaceAsset) {
+        await this.personRepository.update(personGroupId, { faceAssetId });
+      }
     }
   }
 
