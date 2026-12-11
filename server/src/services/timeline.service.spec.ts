@@ -146,12 +146,12 @@ describe(TimelineService.name, () => {
       );
     });
 
-    it("should return another family member's timeline, archive included, like your own", async () => {
+    it("should return another family member's timeline and favorites like your own", async () => {
       const json = `[{ id: ['asset-id'] }]`;
       mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
       mocks.access.family.checkTimelineReadAccess.mockResolvedValue(new Set(['member-id']));
 
-      for (const dto of [{}, { visibility: AssetVisibility.Archive }, { isFavorite: true }]) {
+      for (const dto of [{}, { isFavorite: true }]) {
         await expect(
           sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'member-id', ...dto }),
         ).resolves.toEqual(json);
@@ -212,18 +212,51 @@ describe(TimelineService.name, () => {
         );
       });
 
-      it('should cover the same family for archive and favorites', async () => {
+      it('should cover the same family for favorites', async () => {
         const ids = [authStub.admin.user.id, 'member-id'];
         mocks.asset.getTimeBucket.mockResolvedValue({ assets: '[]' });
         mocks.family.getFamilyUploaderIds.mockResolvedValue(ids);
 
-        for (const dto of [{ visibility: AssetVisibility.Archive }, { isFavorite: true }]) {
+        for (const dto of [{ isFavorite: true }]) {
           await sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', ...dto });
           expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
             'bucket',
             { timeBucket: 'bucket', userIds: ids, ...dto },
             authStub.admin,
           );
+        }
+      });
+
+      it('should keep the Archive page to your own photos', async () => {
+        mocks.asset.getTimeBucket.mockResolvedValue({ assets: '[]' });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue([authStub.admin.user.id, 'member-id']);
+
+        await sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', visibility: AssetVisibility.Archive });
+        expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+          'bucket',
+          { timeBucket: 'bucket', visibility: AssetVisibility.Archive, userIds: [authStub.admin.user.id] },
+          authStub.admin,
+        );
+      });
+
+      it('should keep Hidden photos to your own', async () => {
+        mocks.asset.getTimeBucket.mockResolvedValue({ assets: '[]' });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue([authStub.admin.user.id, 'member-id']);
+
+        await sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', visibility: AssetVisibility.Hidden });
+        expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+          'bucket',
+          { timeBucket: 'bucket', visibility: AssetVisibility.Hidden, userIds: [authStub.admin.user.id] },
+          authStub.admin,
+        );
+      });
+
+      it("should refuse another member's Archive or Hidden list", async () => {
+        mocks.access.family.checkTimelineReadAccess.mockResolvedValue(new Set(['member-id']));
+        for (const visibility of [AssetVisibility.Archive, AssetVisibility.Hidden]) {
+          await expect(
+            sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'member-id', visibility }),
+          ).rejects.toThrow('only be requested for yourself');
         }
       });
 

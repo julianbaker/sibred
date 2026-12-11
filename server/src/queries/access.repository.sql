@@ -362,7 +362,22 @@ where
   and "me"."removedAt" is null
   and "me"."role" in ($3, $4, $5)
   and "asset"."deletedAt" is null
-  and "asset"."visibility" in ($6, $7, $8)
+  and (
+    "asset"."visibility" in ($6, $7)
+    or (
+      "asset"."visibility" = $8
+      and exists (
+        select
+          1 as "one"
+        from
+          "asset" as "still"
+        where
+          "still"."livePhotoVideoId" = "asset"."id"
+          and "still"."deletedAt" is null
+          and "still"."visibility" in ($9, $10)
+      )
+    )
+  )
 
 -- AccessRepository.family.checkAssetShareAccess
 select
@@ -392,7 +407,37 @@ where
   and "me"."userId" = $2
   and "me"."removedAt" is null
   and "asset"."deletedAt" is null
-  and "asset"."visibility" in ($3, $4, $5)
+  and (
+    "asset"."visibility" in ($3, $4)
+    or (
+      "asset"."visibility" = $5
+      and exists (
+        select
+          1 as "one"
+        from
+          "asset" as "still"
+        where
+          "still"."livePhotoVideoId" = "asset"."id"
+          and "still"."deletedAt" is null
+          and "still"."visibility" in ($6, $7)
+      )
+    )
+  )
+
+-- AccessRepository.family.checkStackReadAccess
+select
+  "stack"."id"
+from
+  "stack"
+  inner join "asset" on "asset"."id" = "stack"."primaryAssetId"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "stack"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
 
 -- AccessRepository.family.checkTimelineReadAccess
 select

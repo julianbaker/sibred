@@ -1,3 +1,4 @@
+import { AssetVisibility } from 'src/enum.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 
@@ -26,3 +27,13 @@ export const getUploadRecipients = async (family: FamilyRepository, ownerId: str
   const peers = memberIds.filter((id) => id !== ownerId);
   return peers.length === 0 ? ownerId : [ownerId, ...peers];
 };
+
+/**
+Lists that hold only the caller's own photos: Locked, Hidden (a Live Photo's video half), Archive (the Archive page
+is yours alone, owner 2026-12-11) and Trash. Other members' photos in those states stay readable by id, in albums
+and in search results, but are never listed here.
+*/
+export const isPersonalList = (dto: { visibility?: AssetVisibility; isTrashed?: boolean }) =>
+  !!dto.isTrashed ||
+  (!!dto.visibility &&
+    [AssetVisibility.Locked, AssetVisibility.Hidden, AssetVisibility.Archive].includes(dto.visibility));

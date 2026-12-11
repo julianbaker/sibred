@@ -65,6 +65,36 @@ describe(AssetService.name, () => {
       });
     });
 
+    describe('with the family on', () => {
+      beforeEach(() => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+      });
+
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      it("should count the family's photos, but only your own for Archive, Hidden, Locked and trash", async () => {
+        const auth = AuthFactory.create();
+        mocks.asset.getStatistics.mockResolvedValue(stats);
+        mocks.family.getFamilyUploaderIds.mockResolvedValue(['member-id']);
+
+        await sut.getStatistics(auth, { visibility: AssetVisibility.Timeline });
+        expect(mocks.asset.getStatistics).toHaveBeenLastCalledWith([auth.user.id, 'member-id'], auth.user.id, {
+          visibility: AssetVisibility.Timeline,
+        });
+
+        for (const dto of [
+          { visibility: AssetVisibility.Archive },
+          { visibility: AssetVisibility.Hidden },
+          { isTrashed: true },
+        ]) {
+          await sut.getStatistics(auth, dto);
+          expect(mocks.asset.getStatistics).toHaveBeenLastCalledWith([auth.user.id], auth.user.id, dto);
+        }
+      });
+    });
+
     it('should get the statistics for a user for favorite assets', async () => {
       const auth = AuthFactory.create();
       mocks.asset.getStatistics.mockResolvedValue(stats);

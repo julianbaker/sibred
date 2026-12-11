@@ -25,13 +25,22 @@ export async function up(db: Kysely<any>): Promise<void> {
     WHERE g."previousRole" IS NULL AND au."albumId" = g."albumId" AND au."userId" = g."userId"
       AND au."role" = 'viewer'
   `.execute(db);
+  // Viewer rows written before the grant table existed (ensureAlbumUsers, 2026-11-23) were never recorded, and an
+  // album made readable to the family needs no Viewer rows now: delete the Viewer rows between members of one
+  // family. Editor rows (real per-album grants, and the old everyone-is-editor ones) are left alone.
+  await sql`
+    DELETE FROM "album_user" au
+    USING "album_user" o, "family_member" owner, "family_member" member
+    WHERE au."role" = 'viewer' AND o."albumId" = au."albumId" AND o."role" = 'owner'
+      AND owner."userId" = o."userId" AND member."userId" = au."userId" AND member."familyId" = owner."familyId"
+  `.execute(db);
   await sql`DROP TABLE "family_album_grant";`.execute(db);
   await sql`DROP TABLE "family_partner_grant";`.execute(db);
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
-  // the removed sharing cannot be rebuilt from here: the tables come back empty, and the family's access rule
-  // keeps working without them
+  // For rollback only: this recreates the two dropped tables, empty. The partner and Viewer rows the up()
+  // deleted are not rebuilt, and the family's access rule keeps working without them.
   await sql`CREATE TABLE "family_partner_grant" (
   "sharedById" uuid NOT NULL,
   "sharedWithId" uuid NOT NULL,

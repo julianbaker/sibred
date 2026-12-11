@@ -111,12 +111,6 @@ export const SharingDirectionSchema = z
   .describe('Sharing direction')
   .meta({ id: 'SharingDirection' });
 
-// TODO(v4) replace with SharingDirection
-export const PartnerDirectionSchema = z
-  .enum(SharingDirection)
-  .describe('Partner direction')
-  .meta({ id: 'PartnerDirection' });
-
 export enum AssetOrderWithRandom {
   // Include existing values
   Asc = AssetOrder.Asc,
@@ -243,11 +237,6 @@ export enum Permission {
   NotificationRead = 'notification.read',
   NotificationUpdate = 'notification.update',
   NotificationDelete = 'notification.delete',
-
-  PartnerCreate = 'partner.create',
-  PartnerRead = 'partner.read',
-  PartnerUpdate = 'partner.update',
-  PartnerDelete = 'partner.delete',
 
   PasskeyRead = 'passkey.read',
   PasskeyUpdate = 'passkey.update',

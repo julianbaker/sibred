@@ -27,3 +27,6 @@ internal/
 
 # family fork: pet recognition models (downloaded by server/Dockerfile; local copies for dev)
 sibred-models
+
+# a node_modules symlink (pnpm worktrees) is not matched by the folder pattern above
+**/node_modules

@@ -41,7 +41,7 @@ import { familyApplyFavorites, familySetFavorite } from 'src/family/family-favor
 import { requireNotLocked } from 'src/family/family-membership.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
-import { getFamilyUploaderIds } from 'src/family/family-scope.js';
+import { getFamilyUploaderIds, isPersonalList } from 'src/family/family-scope.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
@@ -66,7 +66,7 @@ export class AssetService extends BaseService {
     }
 
     // family fork: the family's photos; Locked and trashed ones are the uploader's alone
-    const personal = dto.visibility === AssetVisibility.Locked || !!dto.isTrashed;
+    const personal = isPersonalList(dto);
     const ownerIds = personal ? [auth.user.id] : await getFamilyUploaderIds(this.familyRepository, auth.user.id);
     const stats = await this.assetRepository.getStatistics(ownerIds, auth.user.id, dto);
     return mapStats(stats);

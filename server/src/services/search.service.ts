@@ -372,7 +372,7 @@ export class SearchService extends BaseService {
   trashed ones when the search asks for them, are the uploader's alone, so those searches cover only your own.
   */
   private async getUserIdsToSearch(auth: AuthDto, visibility?: AssetVisibility, personal = false): Promise<string[]> {
-    if (visibility === AssetVisibility.Locked || personal) {
+    if (visibility === AssetVisibility.Locked || visibility === AssetVisibility.Hidden || personal) {
       return [auth.user.id];
     }
     return getFamilyUploaderIds(this.familyRepository, auth.user.id);

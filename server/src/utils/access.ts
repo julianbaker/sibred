@@ -515,7 +515,9 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     }
 
     case Permission.StackRead: {
-      return access.stack.checkOwnerAccess(auth.user.id, ids);
+      // family fork: a member reads a stack whose primary photo they can read
+      const owned = await access.stack.checkOwnerAccess(auth.user.id, ids);
+      return withFamilyAccess(owned, ids, (rest) => access.family.checkStackReadAccess(auth.user.id, rest));
     }
 
     case Permission.StackUpdate: {

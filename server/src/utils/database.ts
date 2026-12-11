@@ -463,7 +463,11 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
     )
     .$if(!!options.viewingUserId, (qb) =>
       qb.where((eb) =>
-        eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', options.viewingUserId!)]),
+        eb.or([
+          // family fork: Locked and Hidden photos are the uploader's alone
+          eb('asset.visibility', 'not in', [AssetVisibility.Locked, AssetVisibility.Hidden]),
+          eb('asset.ownerId', '=', options.viewingUserId!),
+        ]),
       ),
     )
     .$if(!!options.albumIds && options.albumIds.length > 0, (qb) => inAlbums(qb, options.albumIds!))
@@ -832,7 +836,12 @@ export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuild
   // family fork: other members' trashed photos are theirs alone; only the caller's own trashed photos are searched
   const ownershipPredicate = (eb: AssetExpressionBuilder) =>
     eb.or([
-      eb.and([eb('asset.ownerId', '=', anyUuid(scope.userIds)), eb('asset.deletedAt', 'is', null)]),
+      eb.and([
+        eb('asset.ownerId', '=', anyUuid(scope.userIds)),
+        eb('asset.deletedAt', 'is', null),
+        // a Hidden photo (a Live Photo's video half) is listed only for its uploader
+        eb.or([eb('asset.visibility', '!=', AssetVisibility.Hidden), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
+      ]),
       eb('asset.ownerId', '=', scope.lockedOwnerId),
     ]);
   // search universe: the family's assets unless album-confined, which searches the albums instead;

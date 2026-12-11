@@ -517,7 +517,7 @@ describe('TimelineManager', () => {
     });
 
     test('does not insert live event assets with a different owner into a user-scoped timeline', async () => {
-      await timelineManager.updateOptions({ userId: 'partner-id', visibility: AssetVisibility.Timeline });
+      await timelineManager.updateOptions({ userId: 'member-id', visibility: AssetVisibility.Timeline });
 
       const asset = deriveLocalDateTimeFromFileCreatedAt(
         factory.timelineAsset({
@@ -532,11 +532,11 @@ describe('TimelineManager', () => {
     });
 
     test('inserts live event assets for the matching owner into a user-scoped timeline', async () => {
-      await timelineManager.updateOptions({ userId: 'partner-id', visibility: AssetVisibility.Timeline });
+      await timelineManager.updateOptions({ userId: 'member-id', visibility: AssetVisibility.Timeline });
 
       const asset = deriveLocalDateTimeFromFileCreatedAt(
         factory.timelineAsset({
-          ownerId: 'partner-id',
+          ownerId: 'member-id',
           visibility: AssetVisibility.Timeline,
         }),
       );

@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { TimeBucketAssetDto, TimeBucketDto, TimeBucketsResponseDto } from 'src/dtos/time-bucket.dto.js';
 import { AssetVisibility, Permission } from 'src/enum.js';
-import { getFamilyUploaderIds } from 'src/family/family-scope.js';
+import { getFamilyUploaderIds, isPersonalList } from 'src/family/family-scope.js';
 import { TimeBucketOptions } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
@@ -31,13 +31,13 @@ export class TimelineService extends BaseService {
 
     if (userId) {
       userIds = [userId];
-    } else if (!dto.albumId) {
-      // family fork: the timeline is the family's: every member's photos. Locked and trashed photos are the
-      // uploader's alone, so those lists hold only your own.
-      userIds =
-        dto.visibility === AssetVisibility.Locked || dto.isTrashed
-          ? [auth.user.id]
-          : await getFamilyUploaderIds(this.familyRepository, auth.user.id);
+    } else if (dto.albumId) {
+      // another member's trashed photos in a published album are theirs alone
+      userIds = dto.isTrashed ? [auth.user.id] : undefined;
+    } else {
+      // family fork: the timeline is the family's: every member's photos. Locked, Hidden, Archive and trashed
+      // lists hold only your own.
+      userIds = isPersonalList(dto) ? [auth.user.id] : await getFamilyUploaderIds(this.familyRepository, auth.user.id);
     }
 
     return { ...options, userIds };
@@ -56,8 +56,8 @@ export class TimelineService extends BaseService {
     if (!dto.albumId) {
       await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId ?? auth.user.id] });
     }
-    if (dto.userId && dto.userId !== auth.user.id && (dto.visibility === AssetVisibility.Locked || dto.isTrashed)) {
-      throw new BadRequestException('Locked and trashed assets can only be requested for yourself');
+    if (dto.userId && dto.userId !== auth.user.id && isPersonalList(dto)) {
+      throw new BadRequestException('Locked, hidden, archived and trashed assets can only be requested for yourself');
     }
 
     if (dto.tagId) {

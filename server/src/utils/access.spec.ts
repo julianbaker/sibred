@@ -89,6 +89,17 @@ describe('family access grants', () => {
       );
     });
 
+    it('should let a member read a stack whose primary photo they can read', async () => {
+      const access = newAccessRepositoryMock();
+      access.family.checkStackReadAccess.mockResolvedValue(new Set([assetId]));
+
+      await expect(checkAccess(access as never, { auth, permission: Permission.StackRead, ids })).resolves.toEqual(ids);
+      access.family.checkStackReadAccess.mockResolvedValue(new Set());
+      await expect(checkAccess(access as never, { auth, permission: Permission.StackUpdate, ids })).resolves.toEqual(
+        new Set(),
+      );
+    });
+
     it.each([Permission.AlbumRead, Permission.AlbumDownload])(
       'should let any member %s an album published to the family',
       async (permission) => {

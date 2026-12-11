@@ -86,6 +86,7 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
       checkAssetTrashAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetShareAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetFileReadAccess: vitest.fn().mockResolvedValue(new Set()),
+      checkStackReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkTimelineReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkPublishedAlbumAccess: vitest.fn().mockResolvedValue(new Set()),
       checkFaceEditAccess: vitest.fn().mockResolvedValue(new Set()),

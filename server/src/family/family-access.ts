@@ -1,4 +1,4 @@
-import { Kysely, sql } from 'kysely';
+import { ExpressionBuilder, Kysely, sql } from 'kysely';
 import { ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -20,10 +20,25 @@ comments, faces and cached face crops all use this.
 export const FAMILY_VISIBILITIES = [AssetVisibility.Timeline, AssetVisibility.Archive];
 
 /**
-What a member may read: FAMILY_VISIBILITIES, plus the Hidden video half of a Live Photo (it is shown with its
-still image, so whoever sees the still sees the video). Locked is never readable by anyone but the uploader.
+What a member may read: FAMILY_VISIBILITIES, plus the Hidden video half of a Live Photo, but only while a live
+still image in Timeline or Archive points at it (whoever sees the still sees the video). The video half of a
+Locked still stays Locked's: Hidden alone grants nothing. Locked is never readable by anyone but the uploader.
 */
-export const FAMILY_READ_VISIBILITIES = [...FAMILY_VISIBILITIES, AssetVisibility.Hidden];
+const readableVisibility = (eb: ExpressionBuilder<DB, 'asset'>) =>
+  eb.or([
+    eb('asset.visibility', 'in', FAMILY_VISIBILITIES),
+    eb.and([
+      eb('asset.visibility', '=', AssetVisibility.Hidden),
+      eb.exists(
+        eb
+          .selectFrom('asset as still')
+          .select(sql.lit(1).as('one'))
+          .whereRef('still.livePhotoVideoId', '=', 'asset.id')
+          .where('still.deletedAt', 'is', null)
+          .where('still.visibility', 'in', FAMILY_VISIBILITIES),
+      ),
+    ]),
+  ]);
 
 /**
 Access checks that let family members act on each other's photos. `asset.ownerId` means "uploaded by": it no
@@ -56,7 +71,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   checkAssetReadAccess(userId: string, assetIds: Set<string>): Promise<Set<string>> {
-    return this.checkAssetAccess(userId, assetIds, ALL_ROLES, FAMILY_READ_VISIBILITIES);
+    return this.checkAssetAccess(userId, assetIds, ALL_ROLES, true);
   }
 
   /** Adding the family's photos to an album the member may edit: admins and members (the album's own rules apply). */
@@ -87,7 +102,33 @@ export class FamilyAccess {
       .where('me.userId', '=', userId)
       .where('me.removedAt', 'is', null)
       .where('asset.deletedAt', 'is', null)
-      .where('asset.visibility', 'in', FAMILY_READ_VISIBILITIES)
+      .where(readableVisibility)
+      .execute();
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  /**
+  Reading a stack: the stack's primary photo is one the member may read. (Its Locked and trashed photos are
+  dropped by the stack service, which lists only what the caller can see.)
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  async checkStackReadAccess(userId: string, stackIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || stackIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('stack')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .innerJoin('family_member as owner', 'owner.userId', 'asset.ownerId')
+      .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+      .select('stack.id')
+      .where('stack.id', 'in', [...stackIds])
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
       .execute();
     return new Set(rows.map(({ id }) => id));
   }
@@ -234,7 +275,7 @@ export class FamilyAccess {
     userId: string,
     assetIds: Set<string>,
     roles: FamilyRole[],
-    visibilities: AssetVisibility[] = FAMILY_VISIBILITIES,
+    includeMotionParts = false,
   ): Promise<Set<string>> {
     if (!isFamilyEnabled() || assetIds.size === 0) {
       return new Set();
@@ -250,7 +291,7 @@ export class FamilyAccess {
       .where('me.removedAt', 'is', null)
       .where('me.role', 'in', roles)
       .where('asset.deletedAt', 'is', null)
-      .where('asset.visibility', 'in', visibilities)
+      .where((eb) => (includeMotionParts ? readableVisibility(eb) : eb('asset.visibility', 'in', FAMILY_VISIBILITIES)))
       .execute();
     return new Set(rows.map(({ id }) => id));
   }
