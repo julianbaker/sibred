@@ -107,23 +107,6 @@ where
   and "asset"."ownerId" = $2
   and "asset"."visibility" != $3
 
--- AccessRepository.asset.checkPartnerAccess
-select
-  "asset"."id"
-from
-  "partner"
-  inner join "user" as "sharedBy" on "sharedBy"."id" = "partner"."sharedById"
-  and "sharedBy"."deletedAt" is null
-  inner join "asset" on "asset"."ownerId" = "sharedBy"."id"
-  and "asset"."deletedAt" is null
-where
-  "partner"."sharedWithId" = $1
-  and (
-    "asset"."visibility" = 'timeline'
-    or "asset"."visibility" = 'hidden'
-  )
-  and "asset"."id" in ($2)
-
 -- AccessRepository.asset.checkSharedLinkAccess
 with
   "target" as (
@@ -311,15 +294,6 @@ where
   "asset_face"."id" in ($1)
   and "asset"."ownerId" = $2
 
--- AccessRepository.partner.checkUpdateAccess
-select
-  "partner"."sharedById"
-from
-  "partner"
-where
-  "partner"."sharedById" in ($1)
-  and "partner"."sharedWithId" = $2
-
 -- AccessRepository.passkey.checkOwnerAccess
 select
   "passkey"."id"
@@ -356,15 +330,6 @@ where
   "tag"."id" in ($1)
   and "tag"."userId" = $2
 
--- AccessRepository.timeline.checkPartnerAccess
-select
-  "partner"."sharedById"
-from
-  "partner"
-where
-  "partner"."sharedById" in ($1)
-  and "partner"."sharedWithId" = $2
-
 -- AccessRepository.workflow.checkOwnerAccess
 select
   "workflow"."id"
@@ -373,3 +338,154 @@ from
 where
   "workflow"."id" in ($1)
   and "workflow"."ownerId" = $2
+
+-- AccessRepository.family.isViewer
+select
+  "family_member"."userId"
+from
+  "family_member"
+where
+  "family_member"."userId" = $1
+  and "family_member"."role" = $2
+  and "family_member"."removedAt" is null
+
+-- AccessRepository.family.checkAssetReadAccess
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "me"."role" in ($3, $4, $5)
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($6, $7, $8)
+
+-- AccessRepository.family.checkAssetShareAccess
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "me"."role" in ($3, $4)
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($5, $6)
+
+-- AccessRepository.family.checkAssetFileReadAccess
+select
+  "asset_file"."id"
+from
+  "asset_file"
+  inner join "asset" on "asset"."id" = "asset_file"."assetId"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset_file"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4, $5)
+
+-- AccessRepository.family.checkTimelineReadAccess
+select
+  "owner"."userId"
+from
+  "family_member" as "owner"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "owner"."userId" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+
+-- AccessRepository.family.checkAssetEditAccess
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "me"."role" in ($3, $4)
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($5, $6)
+
+-- AccessRepository.family.checkAssetTrashAccess
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "me"."role" in ($3)
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($4, $5)
+
+-- AccessRepository.family.checkFaceEditAccess
+select
+  "asset_face"."id"
+from
+  "asset_face"
+  inner join "asset" on "asset"."id" = "asset_face"."assetId"
+  and "asset"."deletedAt" is null
+  inner join "family_member" as "owner" on "owner"."userId" = "asset"."ownerId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "asset_face"."id" in ($1)
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+  and "me"."role" in ($3, $4)
+  and "asset"."visibility" in ($5, $6)
+
+-- AccessRepository.family.checkPublishedAlbumAccess
+select
+  "album"."id"
+from
+  "album"
+  inner join "family_album" on "family_album"."albumId" = "album"."id"
+  inner join "album_user" as "owner_row" on "owner_row"."albumId" = "album"."id"
+  and "owner_row"."role" = 'owner'
+  inner join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+  inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+where
+  "album"."id" in ($1)
+  and "album"."deletedAt" is null
+  and "family_album"."publishedAt" is not null
+  and "me"."userId" = $2
+  and "me"."removedAt" is null
+
+-- AccessRepository.family.getFamilyAlbumIds
+select
+  "album_user"."albumId"
+from
+  "album_user"
+  inner join "family_member" on "family_member"."userId" = "album_user"."userId"
+where
+  "album_user"."albumId" in ($1)
+  and "album_user"."role" = 'owner'
+
+-- AccessRepository.family.getPrivateFamilyAlbumIds
+select
+  "album_user"."albumId"
+from
+  "album_user"
+  inner join "family_member" on "family_member"."userId" = "album_user"."userId"
+  left join "family_album" on "family_album"."albumId" = "album_user"."albumId"
+where
+  "album_user"."albumId" in ($1)
+  and "album_user"."role" = 'owner'
+  and "family_album"."publishedAt" is null

@@ -61,7 +61,16 @@ select
         where
           "shared_link"."albumId" = "album"."id"
       ) as agg
-  ) as "sharedLinks"
+  ) as "sharedLinks",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_album"
+    where
+      "family_album"."albumId" = "album"."id"
+      and "family_album"."publishedAt" is not null
+  ) as "isPublished"
 from
   "album"
 where
@@ -107,20 +116,46 @@ select
           "album_user"."userId" = $1 desc,
           "user"."name" asc
       ) as agg
-  ) as "albumUsers"
+  ) as "albumUsers",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_album"
+    where
+      "family_album"."albumId" = "album"."id"
+      and "family_album"."publishedAt" is not null
+  ) as "isPublished"
 from
   "album"
   inner join "album_asset" on "album_asset"."albumId" = "album"."id"
 where
-  exists (
-    select
-    from
-      "album_user"
-    where
-      "album_user"."albumId" = "album"."id"
-      and "album_user"."userId" = $2
+  (
+    exists (
+      select
+      from
+        "album_user"
+      where
+        "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $2
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "family_album"
+        inner join "album_user" as "owner_row" on "owner_row"."albumId" = "family_album"."albumId"
+        and "owner_row"."role" = 'owner'
+        inner join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+        inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
+        and "me"."userId" = $3
+        and "me"."removedAt" is null
+    )
   )
-  and "album_asset"."assetId" = $3
+  and "album_asset"."assetId" = $4
   and "album"."deletedAt" is null
 order by
   "album"."createdAt" desc
@@ -133,15 +168,32 @@ from
   "album"
   inner join "album_asset" on "album_asset"."albumId" = "album"."id"
 where
-  exists (
-    select
-    from
-      "album_user"
-    where
-      "album_user"."albumId" = "album"."id"
-      and "album_user"."userId" = $1
+  (
+    exists (
+      select
+      from
+        "album_user"
+      where
+        "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $1
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "family_album"
+        inner join "album_user" as "owner_row" on "owner_row"."albumId" = "family_album"."albumId"
+        and "owner_row"."role" = 'owner'
+        inner join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+        inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
+        and "me"."userId" = $2
+        and "me"."removedAt" is null
+    )
   )
-  and "album_asset"."assetId" in ($2)
+  and "album_asset"."assetId" in ($3)
   and "album"."deletedAt" is null
 
 -- AlbumRepository.getMetadataForIds
@@ -217,14 +269,48 @@ select
         where
           "shared_link"."albumId" = "album"."id"
       ) as agg
-  ) as "sharedLinks"
+  ) as "sharedLinks",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_album"
+    where
+      "family_album"."albumId" = "album"."id"
+      and "family_album"."publishedAt" is not null
+  ) as "isPublished"
 from
   "album"
-  inner join "album_user" on "album_user"."albumId" = "album"."id"
-  and "album_user"."userId" = $2
+  left join "album_user" as "mine" on "mine"."albumId" = "album"."id"
+  and "mine"."userId" = $2
 where
   "album"."deletedAt" is null
-  and "album_user"."role" = 'owner'
+  and (
+    exists (
+      select
+      from
+        "album_user"
+      where
+        "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $3
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "family_album"
+        inner join "album_user" as "owner_row" on "owner_row"."albumId" = "family_album"."albumId"
+        and "owner_row"."role" = 'owner'
+        inner join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+        inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
+        and "me"."userId" = $4
+        and "me"."removedAt" is null
+    )
+  )
+  and "mine"."role" = 'owner'
   and (
     exists (
       select
@@ -240,6 +326,14 @@ where
         "shared_link"
       where
         "shared_link"."albumId" = "album"."id"
+    )
+    or exists (
+      select
+      from
+        "family_album"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
     )
   )
 order by
@@ -250,11 +344,36 @@ select
   "album"."id"
 from
   "album"
-  inner join "album_user" on "album_user"."albumId" = "album"."id"
-  and "album_user"."userId" = $1
+  left join "album_user" as "mine" on "mine"."albumId" = "album"."id"
+  and "mine"."userId" = $1
 where
   "album"."deletedAt" is null
-  and "album_user"."role" = 'owner'
+  and (
+    exists (
+      select
+      from
+        "album_user"
+      where
+        "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $2
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "family_album"
+        inner join "album_user" as "owner_row" on "owner_row"."albumId" = "family_album"."albumId"
+        and "owner_row"."role" = 'owner'
+        inner join "family_member" as "owner" on "owner"."userId" = "owner_row"."userId"
+        inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
+        and "me"."userId" = $3
+        and "me"."removedAt" is null
+    )
+  )
+  and "mine"."role" = 'owner'
   and (
     exists (
       select
@@ -270,6 +389,14 @@ where
         "shared_link"
       where
         "shared_link"."albumId" = "album"."id"
+    )
+    or exists (
+      select
+      from
+        "family_album"
+      where
+        "family_album"."albumId" = "album"."id"
+        and "family_album"."publishedAt" is not null
     )
   )
 order by

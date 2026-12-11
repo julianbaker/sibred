@@ -77,19 +77,24 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  case
-    when "asset"."ownerId" = $1 then "asset"."isFavorite"
-    else $2
-  end as "isFavorite",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $1
+  ) as "isFavorite",
   "album_asset"."updateId"
 from
   "album_asset" as "album_asset"
   inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
-  "album_asset"."updateId" < $3
-  and "album_asset"."updateId" <= $4
-  and "album_asset"."updateId" > $5
-  and "album_asset"."albumId" = $6
+  "album_asset"."updateId" < $2
+  and "album_asset"."updateId" <= $3
+  and "album_asset"."updateId" > $4
+  and "album_asset"."albumId" = $5
 order by
   "album_asset"."updateId" asc
 
@@ -114,20 +119,25 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  case
-    when "asset"."ownerId" = $1 then "asset"."isFavorite"
-    else $2
-  end as "isFavorite",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $1
+  ) as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
   inner join "album_asset" on "album_asset"."assetId" = "asset"."id"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
 where
-  "asset"."updateId" < $3
-  and "asset"."updateId" > $4
-  and "album_asset"."updateId" <= $5
-  and "album_user"."userId" = $6
+  "asset"."updateId" < $2
+  and "asset"."updateId" > $3
+  and "album_asset"."updateId" <= $4
+  and "album_user"."userId" = $5
 order by
   "asset"."updateId" asc
 
@@ -153,18 +163,23 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  case
-    when "asset"."ownerId" = $1 then "asset"."isFavorite"
-    else $2
-  end as "isFavorite"
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $1
+  ) as "isFavorite"
 from
   "album_asset" as "album_asset"
   inner join "asset" on "asset"."id" = "album_asset"."assetId"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
 where
-  "album_asset"."updateId" < $3
-  and "album_asset"."updateId" > $4
-  and "album_user"."userId" = $5
+  "album_asset"."updateId" < $2
+  and "album_asset"."updateId" > $3
+  and "album_user"."userId" = $4
 order by
   "album_asset"."updateId" asc
 
@@ -431,14 +446,22 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  "asset"."isFavorite",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $1
+  ) as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
 where
-  "asset"."updateId" < $1
-  and "asset"."updateId" > $2
-  and "ownerId" = $3
+  "asset"."updateId" < $2
+  and "asset"."updateId" > $3
+  and "ownerId" = $4
 order by
   "asset"."updateId" asc
 
@@ -880,16 +903,16 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  $1 as "isFavorite",
+  "asset"."isFavorite" as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" <= $3
-  and "asset"."updateId" > $4
-  and "ownerId" = $5
-  and "asset"."visibility" != $6
+  "asset"."updateId" < $1
+  and "asset"."updateId" <= $2
+  and "asset"."updateId" > $3
+  and "ownerId" = $4
+  and "asset"."visibility" != $5
 order by
   "asset"."updateId" asc
 
@@ -934,7 +957,15 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  $1 as "isFavorite",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $1
+  ) as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"

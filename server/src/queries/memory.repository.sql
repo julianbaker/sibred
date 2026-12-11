@@ -212,7 +212,7 @@ select distinct
 from
   "asset"
 where
-  "asset"."ownerId" = $1
+  "asset"."ownerId" = any ($1::uuid[])
   and "asset"."visibility" = $2
   and "asset"."deletedAt" is null
   and exists (
@@ -252,7 +252,7 @@ select
 from
   "asset"
 where
-  "asset"."ownerId" = $1
+  "asset"."ownerId" = any ($1::uuid[])
   and "asset"."visibility" = $2
   and "asset"."deletedAt" is null
   and exists (

@@ -40,6 +40,16 @@ where
   "family_member"."userId" = $1
   and "family_member"."removedAt" is null
 
+-- FamilyRepository.getFamilyUploaderIds
+select
+  "uploader"."userId"
+from
+  "family_member" as "me"
+  inner join "family_member" as "uploader" on "uploader"."familyId" = "me"."familyId"
+where
+  "me"."userId" = $1
+  and "me"."removedAt" is null
+
 -- FamilyRepository.isSignInLocked
 select
   "family_member"."userId"
@@ -192,75 +202,6 @@ where
       "family_member"."userId" = "user"."id"
   )
 
--- FamilyRepository.ensurePartnerMesh
-begin
-select
-  "id"
-from
-  "family"
-where
-  "id" = $1
-for update
-with
-  desired as (
-    select
-      a."userId" as "sharedById",
-      b."userId" as "sharedWithId"
-    from
-      "family_member" a
-      -- a removed member's photos stay shared (they are the owner side), but nothing is shared with them
-      join "family_member" b on b."familyId" = a."familyId"
-      and b."userId" != a."userId"
-      and b."removedAt" is null
-    where
-      a."familyId" = $1
-  ),
-  before as (
-    select
-      d."sharedById",
-      d."sharedWithId",
-      p."inTimeline" as "prev",
-      p."sharedById" is not null as "existed"
-    from
-      desired d
-      left join "partner" p on p."sharedById" = d."sharedById"
-      and p."sharedWithId" = d."sharedWithId"
-  ),
-  grants as (
-    insert into
-      "family_partner_grant" (
-        "sharedById",
-        "sharedWithId",
-        "previousInTimeline"
-      )
-    select
-      "sharedById",
-      "sharedWithId",
-      case
-        when "existed" then "prev"
-      end
-    from
-      before
-    where
-      not "existed"
-      or not "prev"
-    on conflict ("sharedById", "sharedWithId") do nothing
-  )
-insert into
-  "partner" ("sharedById", "sharedWithId", "inTimeline")
-select
-  "sharedById",
-  "sharedWithId",
-  true
-from
-  desired
-on conflict ("sharedById", "sharedWithId") do update
-set
-  "inTimeline" = true
-where
-  "partner"."inTimeline" = false
-commit
-
 -- FamilyRepository.isSameFamily
 select
   "a"."familyId"
@@ -272,94 +213,6 @@ where
   and "a"."removedAt" is null
   and "b"."userId" = $2
   and "b"."removedAt" is null
-
--- FamilyRepository.ensureAlbumUsers
-begin
-select
-  "id"
-from
-  "family"
-where
-  "id" = $1
-for update
-with
-  desired as (
-    select
-      album."id" as "albumId",
-      m."userId",
-      m."role" = $1 as "isViewer"
-    from
-      "album"
-      join "family_album" fa on fa."albumId" = album."id"
-      and fa."publishedAt" is not null
-      join "album_user" owner_row on owner_row."albumId" = album."id"
-      and owner_row."role" = $2
-      join "family_member" owner on owner."userId" = owner_row."userId"
-      and owner."familyId" = $3
-      -- albums of a removed owner stay published (owner side), but nobody removed is added to an album
-      join "family_member" m on m."familyId" = $4
-      and m."userId" != owner_row."userId"
-      and m."removedAt" is null
-    where
-      album."deletedAt" is null
-  ),
-  before as (
-    select
-      d."albumId",
-      d."userId",
-      d."isViewer",
-      au."role" as "prev",
-      au."userId" is not null as "existed"
-    from
-      desired d
-      left join "album_user" au on au."albumId" = d."albumId"
-      and au."userId" = d."userId"
-  ),
-  grants as (
-    insert into
-      "family_album_grant" ("albumId", "userId", "previousRole")
-    select
-      "albumId",
-      "userId",
-      case
-        when "existed" then "prev"::text
-      end
-    from
-      before
-      -- a new row, or a Viewer's role cut back
-    where
-      not "existed"
-      or (
-        "isViewer"
-        and "prev" != $5
-        and "prev" != $6
-      )
-    on conflict ("albumId", "userId") do nothing
-  ),
-  added as (
-    insert into
-      "album_user" ("albumId", "userId", "role")
-    select
-      "albumId",
-      "userId",
-      $7::album_user_role_enum
-    from
-      desired
-    on conflict ("albumId", "userId") do nothing
-  )
-  -- viewers are viewers in albums, whatever an owner or an earlier role gave them
-update "album_user" au
-set
-  "role" = $8
-from
-  "desired" d
-where
-  d."isViewer"
-  and au."albumId" = d."albumId"
-  and au."userId" = d."userId"
-  and au."role" != $9
-  and au."role" != $10
-commit
 
 -- FamilyRepository.getAlbumFamilyState
 select
@@ -398,19 +251,36 @@ where
 -- FamilyRepository.getAlbumFamilyStates
 select
   "album"."id" as "albumId",
-  "album_user"."role" as "role",
+  "mine"."role" as "role",
   "owner_row"."userId" as "ownerId",
   "family_album"."publishedAt",
   "family_album"."publishedBy"
 from
-  "album_user"
-  inner join "album" on "album"."id" = "album_user"."albumId"
-  and "album"."deletedAt" is null
+  "album"
   inner join "album_user" as "owner_row" on "owner_row"."albumId" = "album"."id"
   and "owner_row"."role" = 'owner'
+  left join "album_user" as "mine" on "mine"."albumId" = "album"."id"
+  and "mine"."userId" = $1
   left join "family_album" on "family_album"."albumId" = "album"."id"
 where
-  "album_user"."userId" = $1
+  "album"."deletedAt" is null
+  and (
+    "mine"."userId" is not null
+    or (
+      "family_album"."publishedAt" is not null
+      and exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "owner"
+          inner join "family_member" as "me" on "me"."familyId" = "owner"."familyId"
+        where
+          "owner"."userId" = "owner_row"."userId"
+          and "me"."userId" = $2
+          and "me"."removedAt" is null
+      )
+    )
+  )
 
 -- FamilyRepository.getMemberRoles
 select

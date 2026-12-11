@@ -44,7 +44,6 @@ describe('/map', () => {
     await Promise.all([
       utils.archiveAssets(admin.accessToken, [adminArchivedAssetId]),
       utils.archiveAssets(partner.accessToken, [partnerArchivedAssetId]),
-      utils.createPartner(partner.accessToken, admin.userId),
     ]);
   });
 
@@ -80,18 +79,6 @@ describe('/map', () => {
           state: 'Nebraska',
         },
       ]);
-    });
-
-    it('should not expose partner archived asset locations', async () => {
-      const { status, body } = await request(app)
-        .get('/map/markers')
-        .query({ withPartners: true, isArchived: true })
-        .set('Authorization', `Bearer ${admin.accessToken}`);
-
-      expect(status).toBe(200);
-      const ids = body.map((m: { id: string }) => m.id);
-      expect(ids).not.toContain(partnerArchivedAssetId);
-      expect(ids).toContain(adminArchivedAssetId);
     });
 
     it('should include own archived asset locations', async () => {

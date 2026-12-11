@@ -384,10 +384,19 @@ with
       "asset"."duration",
       "asset"."id",
       "asset"."visibility",
-      asset."isFavorite"
-      and asset."ownerId" = $1 as "isFavorite",
+      exists (
+        select
+          1 as "one"
+        from
+          "family_asset_favorite"
+        where
+          "family_asset_favorite"."assetId" = "asset"."id"
+          and "family_asset_favorite"."userId" = $1
+      ) as "isFavorite",
       asset.type = 'IMAGE' as "isImage",
       asset."deletedAt" is not null as "isTrashed",
+      "asset"."deletedAt",
+      asset."status" = $2 as "inTrash",
       "asset"."livePhotoVideoId",
       extract(
         epoch
@@ -427,14 +436,14 @@ with
         where
           "stacked"."stackId" = "asset"."stackId"
           and "stacked"."deletedAt" is null
-          and "stacked"."visibility" = $2
+          and "stacked"."visibility" = $3
         group by
           "stacked"."stackId"
       ) as "stacked_assets" on true
     where
       "asset"."deletedAt" is null
       and "asset"."visibility" in ('archive', 'timeline')
-      and date_trunc('MONTH', "localDateTime" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = $3
+      and date_trunc('MONTH', "localDateTime" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = $4
       and not exists (
         select
         from
@@ -498,7 +507,7 @@ from
   inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
   inner join "cities" on "asset_exif"."city" = "cities"."city"
 where
-  "ownerId" = $2::uuid
+  "ownerId" = any ($2::uuid[])
   and "visibility" = $3
   and "type" = $4
   and "deletedAt" is null
@@ -512,7 +521,7 @@ select
 from
   "asset"
 where
-  "ownerId" = $1::uuid
+  "ownerId" = any ($1::uuid[])
   and "asset"."visibility" = $2
   and "type" = $3
   and "deletedAt" is null

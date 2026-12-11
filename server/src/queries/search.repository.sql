@@ -497,19 +497,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $4
-offset
   $5
+offset
+  $6
 
 -- SearchRepository.searchMetadataV3 (or-mixed-scope)
 select
@@ -560,16 +566,22 @@ where
     )
     or (
       "asset_exif"."city" = $4
-      and "asset"."ownerId" = any ($5::uuid[])
+      and (
+        (
+          "asset"."ownerId" = any ($5::uuid[])
+          and "asset"."deletedAt" is null
+        )
+        or "asset"."ownerId" = $6
+      )
     )
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $6
-offset
   $7
+offset
+  $8
 
 -- SearchRepository.searchMetadataV3 (or-exif-only)
 select
@@ -605,19 +617,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and "asset_exif"."city" = $4
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and "asset_exif"."city" = $5
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (string-eq-null)
 select
@@ -653,19 +671,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and "asset_exif"."city" is null
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $4
-offset
   $5
+offset
+  $6
 
 -- SearchRepository.searchMetadataV3 (string-pattern-like)
 select
@@ -701,19 +725,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and f_unaccent ("asset_exif"."description") ilike ('%' || f_unaccent ($4) || '%')
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and f_unaccent ("asset_exif"."description") ilike ('%' || f_unaccent ($5) || '%')
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (string-pattern-notLike)
 select
@@ -749,19 +779,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and f_unaccent ("asset_exif"."description") not ilike ('%' || f_unaccent ($4) || '%')
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and f_unaccent ("asset_exif"."description") not ilike ('%' || f_unaccent ($5) || '%')
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (string-pattern-startsWith)
 select
@@ -797,19 +833,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and f_unaccent ("asset"."originalFileName") ilike (f_unaccent ($4) || '%')
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and f_unaccent ("asset"."originalFileName") ilike (f_unaccent ($5) || '%')
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (string-similarity-ocr)
 select
@@ -845,10 +887,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and exists (
     select
@@ -856,15 +904,15 @@ where
       "ocr_search"
     where
       "ocr_search"."assetId" = "asset"."id"
-      and f_unaccent (ocr_search.text) %>> f_unaccent ($4)
+      and f_unaccent (ocr_search.text) %>> f_unaccent ($5)
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (ids-any)
 select
@@ -954,10 +1002,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and exists (
     select
@@ -967,20 +1021,20 @@ where
     where
       "asset_face"."assetId" = "asset"."id"
       and "asset_face"."deletedAt" is null
-      and "asset_face"."isVisible" = $4
-      and "asset_face"."personGroupId" = any ($5::uuid[])
+      and "asset_face"."isVisible" = $5
+      and "asset_face"."personGroupId" = any ($6::uuid[])
     group by
       "asset_face"."assetId"
     having
-      count(distinct "asset_face"."personGroupId") = $6
+      count(distinct "asset_face"."personGroupId") = $7
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $7
-offset
   $8
+offset
+  $9
 
 -- SearchRepository.searchMetadataV3 (ids-all-single)
 select
@@ -1070,10 +1124,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and not exists (
     select
@@ -1082,15 +1142,15 @@ where
       inner join "tag_closure" on "tag_asset"."tagId" = "tag_closure"."id_descendant"
     where
       "tag_asset"."assetId" = "asset"."id"
-      and "tag_closure"."id_ancestor" = any ($4::uuid[])
+      and "tag_closure"."id_ancestor" = any ($5::uuid[])
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (ids-tags-all)
 select
@@ -1126,10 +1186,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and exists (
     select
@@ -1139,19 +1205,19 @@ where
       inner join "tag_closure" on "tag_asset"."tagId" = "tag_closure"."id_descendant"
     where
       "tag_asset"."assetId" = "asset"."id"
-      and "tag_closure"."id_ancestor" = any ($4::uuid[])
+      and "tag_closure"."id_ancestor" = any ($5::uuid[])
     group by
       "tag_asset"."assetId"
     having
-      count(distinct "tag_closure"."id_ancestor") = $5
+      count(distinct "tag_closure"."id_ancestor") = $6
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $6
-offset
   $7
+offset
+  $8
 
 -- SearchRepository.searchMetadataV3 (has-albums-false)
 select
@@ -1187,10 +1253,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and not exists (
     select
@@ -1203,9 +1275,9 @@ order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $4
-offset
   $5
+offset
+  $6
 
 -- SearchRepository.searchMetadataV3 (is-encoded)
 select
@@ -1241,10 +1313,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and exists (
     select
@@ -1252,15 +1330,15 @@ where
       "asset_file"
     where
       "asset_file"."assetId" = "asset"."id"
-      and "asset_file"."type" = $4
+      and "asset_file"."type" = $5
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (number-range)
 select
@@ -1296,22 +1374,28 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset_exif"."fileSizeInByte" <= $4
-    and "asset_exif"."fileSizeInByte" >= $5
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    "asset_exif"."fileSizeInByte" <= $5
+    and "asset_exif"."fileSizeInByte" >= $6
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $6
-offset
   $7
+offset
+  $8
 
 -- SearchRepository.searchMetadataV3 (date-eq)
 select
@@ -1347,19 +1431,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and "asset"."fileCreatedAt" = $4
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and "asset"."fileCreatedAt" = $5
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
-offset
   $6
+offset
+  $7
 
 -- SearchRepository.searchMetadataV3 (date-range)
 select
@@ -1395,22 +1485,28 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset"."fileCreatedAt" < $4
-    and "asset"."fileCreatedAt" >= $5
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    "asset"."fileCreatedAt" < $5
+    and "asset"."fileCreatedAt" >= $6
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $6
-offset
   $7
+offset
+  $8
 
 -- SearchRepository.searchMetadataV3 (order-fileSize-noExif)
 select
@@ -1446,19 +1542,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
   "asset_exif"."fileSizeInByte" desc nulls last,
   "asset"."id" desc
 limit
-  $4
-offset
   $5
+offset
+  $6
 
 -- SearchRepository.searchMetadataV3 (order-rating-withExif)
 select
@@ -1536,19 +1638,25 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
   "asset_exif"."rating" asc nulls last,
   "asset"."id" asc
 limit
-  $4
-offset
   $5
+offset
+  $6
 
 -- SearchRepository.searchMetadataV3 (or-branches)
 select
@@ -1584,13 +1692,27 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset"."isFavorite" = $4
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    exists (
+      select
+        1 as "one"
+      from
+        "family_asset_favorite"
+      where
+        "family_asset_favorite"."assetId" = "asset"."id"
+        and "family_asset_favorite"."userId" = $5
+    ) = $6
     or exists (
       select
       from
@@ -1598,17 +1720,17 @@ where
       where
         "asset_face"."assetId" = "asset"."id"
         and "asset_face"."deletedAt" is null
-        and "asset_face"."isVisible" = $5
-        and "asset_face"."personGroupId" = any ($6::uuid[])
+        and "asset_face"."isVisible" = $7
+        and "asset_face"."personGroupId" = any ($8::uuid[])
     )
   )
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $7
+  $9
 offset
-  $8
+  $10
 
 -- SearchRepository.searchMetadataV3 (or-with-top-level)
 select
@@ -1653,8 +1775,22 @@ where
     and "asset"."fileCreatedAt" >= $4
     and (
       (
-        "asset"."isFavorite" = $5
-        and "asset"."ownerId" = any ($6::uuid[])
+        exists (
+          select
+            1 as "one"
+          from
+            "family_asset_favorite"
+          where
+            "family_asset_favorite"."assetId" = "asset"."id"
+            and "family_asset_favorite"."userId" = $5
+        ) = $6
+        and (
+          (
+            "asset"."ownerId" = any ($7::uuid[])
+            and "asset"."deletedAt" is null
+          )
+          or "asset"."ownerId" = $8
+        )
       )
       or exists (
         select
@@ -1662,7 +1798,7 @@ where
           "album_asset"
         where
           "album_asset"."assetId" = "asset"."id"
-          and "album_asset"."albumId" = any ($7::uuid[])
+          and "album_asset"."albumId" = any ($9::uuid[])
       )
     )
   )
@@ -1670,9 +1806,9 @@ order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $8
+  $10
 offset
-  $9
+  $11
 
 -- SearchRepository.searchMetadataV3 (cursor-offset)
 select
@@ -1708,19 +1844,33 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and "asset"."isFavorite" = $4
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $5
+  ) = $6
 order by
   "asset"."fileCreatedAt" desc,
   "asset"."id" desc
 limit
-  $5
+  $7
 offset
-  $6
+  $8
 
 -- SearchRepository.searchRandomV3 (baseline)
 select
@@ -1756,16 +1906,22 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
   random()
 limit
-  $4
+  $5
 
 -- SearchRepository.searchRandomV3 (with-filter)
 select
@@ -1801,16 +1957,30 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
-  and "asset"."isFavorite" = $4
+  and (
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $5
+  ) = $6
 order by
   random()
 limit
-  $5
+  $7
 
 -- SearchRepository.searchSmartV3 (baseline)
 begin
@@ -1850,19 +2020,25 @@ from
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
   inner join "smart_search" on "asset"."id" = "smart_search"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
-  smart_search.embedding <=> $4,
+  smart_search.embedding <=> $5,
   "asset"."id" asc
 limit
-  $5
-offset
   $6
+offset
+  $7
 commit
 
 -- SearchRepository.searchSmartV3 (with-filter)
@@ -1903,22 +2079,28 @@ from
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
   inner join "smart_search" on "asset"."id" = "smart_search"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset"."fileCreatedAt" < $4
-    and "asset"."fileCreatedAt" >= $5
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    "asset"."fileCreatedAt" < $5
+    and "asset"."fileCreatedAt" >= $6
   )
 order by
-  smart_search.embedding <=> $6,
+  smart_search.embedding <=> $7,
   "asset"."id" asc
 limit
-  $7
-offset
   $8
+offset
+  $9
 commit
 
 -- SearchRepository.searchSmartV3 (cursor-offset)
@@ -1959,19 +2141,25 @@ from
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
   inner join "smart_search" on "asset"."id" = "smart_search"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 order by
-  smart_search.embedding <=> $4,
+  smart_search.embedding <=> $5,
   "asset"."id" asc
 limit
-  $5
-offset
   $6
+offset
+  $7
 commit
 
 -- SearchRepository.searchStatisticsV3 (baseline)
@@ -1981,10 +2169,16 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
+  )
   and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
   )
   and true
 
@@ -1995,15 +2189,21 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset_exif"."fileSizeInByte" >= $4
-    and "asset"."fileCreatedAt" < $5
-    and "asset"."fileCreatedAt" >= $6
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    "asset_exif"."fileSizeInByte" >= $5
+    and "asset"."fileCreatedAt" < $6
+    and "asset"."fileCreatedAt" >= $7
   )
 
 -- SearchRepository.searchStatisticsV3 (with-or)
@@ -2013,13 +2213,27 @@ from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
 where
-  "asset"."ownerId" = any ($1::uuid[])
-  and (
-    "asset"."visibility" != $2
-    or "asset"."ownerId" = $3
+  (
+    (
+      "asset"."ownerId" = any ($1::uuid[])
+      and "asset"."deletedAt" is null
+    )
+    or "asset"."ownerId" = $2
   )
   and (
-    "asset"."isFavorite" = $4
+    "asset"."visibility" != $3
+    or "asset"."ownerId" = $4
+  )
+  and (
+    exists (
+      select
+        1 as "one"
+      from
+        "family_asset_favorite"
+      where
+        "family_asset_favorite"."assetId" = "asset"."id"
+        and "family_asset_favorite"."userId" = $5
+    ) = $6
     or not exists (
       select
       from

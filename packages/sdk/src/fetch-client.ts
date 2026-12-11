@@ -2431,29 +2431,6 @@ export type OAuthCallbackDto = {
     /** OAuth callback URL */
     url: string;
 };
-export type PartnerResponseDto = {
-    avatarColor: UserAvatarColor;
-    /** User email */
-    email: string;
-    /** User ID */
-    id: string;
-    /** Show in timeline */
-    inTimeline?: boolean;
-    /** User name */
-    name: string;
-    /** Profile change date */
-    profileChangedAt: string;
-    /** Profile image path */
-    profileImagePath: string;
-};
-export type PartnerCreateDto = {
-    /** User ID to share with */
-    sharedWithId: string;
-};
-export type PartnerUpdateDto = {
-    /** Show partner assets in timeline */
-    inTimeline: boolean;
-};
 export type PasskeyResponseDto = {
     /** Creation date */
     createdAt: string;
@@ -6898,12 +6875,11 @@ export function validate({ id, validateLibraryDto }: {
 /**
  * Retrieve map markers
  */
-export function getMapMarkers({ fileCreatedAfter, fileCreatedBefore, isArchived, isFavorite, withPartners, withSharedAlbums }: {
+export function getMapMarkers({ fileCreatedAfter, fileCreatedBefore, isArchived, isFavorite, withSharedAlbums }: {
     fileCreatedAfter?: string;
     fileCreatedBefore?: string;
     isArchived?: boolean;
     isFavorite?: boolean;
-    withPartners?: boolean;
     withSharedAlbums?: boolean;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -6914,7 +6890,6 @@ export function getMapMarkers({ fileCreatedAfter, fileCreatedBefore, isArchived,
         fileCreatedBefore,
         isArchived,
         isFavorite,
-        withPartners,
         withSharedAlbums
     }))}`, {
         ...opts
@@ -7247,77 +7222,6 @@ export function unlinkOAuthAccount(opts?: Oazapfts.RequestOpts) {
         ...opts,
         method: "POST"
     }));
-}
-/**
- * Retrieve partners
- */
-export function getPartners({ direction }: {
-    direction: PartnerDirection;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: PartnerResponseDto[];
-    }>(`/partners${QS.query(QS.explode({
-        direction
-    }))}`, {
-        ...opts
-    }));
-}
-/**
- * Create a partner
- */
-export function createPartner({ partnerCreateDto }: {
-    partnerCreateDto: PartnerCreateDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 201;
-        data: PartnerResponseDto;
-    }>("/partners", oazapfts.json({
-        ...opts,
-        method: "POST",
-        body: partnerCreateDto
-    })));
-}
-/**
- * Remove a partner
- */
-export function removePartner({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/partners/${encodeURIComponent(id)}`, {
-        ...opts,
-        method: "DELETE"
-    }));
-}
-/**
- * Create a partner
- */
-export function createPartnerDeprecated({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 201;
-        data: PartnerResponseDto;
-    }>(`/partners/${encodeURIComponent(id)}`, {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
- * Update a partner
- */
-export function updatePartner({ id, partnerUpdateDto }: {
-    id: string;
-    partnerUpdateDto: PartnerUpdateDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: PartnerResponseDto;
-    }>(`/partners/${encodeURIComponent(id)}`, oazapfts.json({
-        ...opts,
-        method: "PUT",
-        body: partnerUpdateDto
-    })));
 }
 /**
  * Search passkeys
@@ -8795,7 +8699,7 @@ export function tagAssets({ id, bulkIdsDto }: {
 /**
  * Get time bucket
  */
-export function getTimeBucket({ albumId, assetType, bbox, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, timeBucket, userId, visibility, withCoordinates, withPartners, withStacked }: {
+export function getTimeBucket({ albumId, assetType, bbox, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, timeBucket, userId, visibility, withCoordinates, withStacked }: {
     albumId?: string;
     assetType?: AssetTypeEnum;
     bbox?: string;
@@ -8811,7 +8715,6 @@ export function getTimeBucket({ albumId, assetType, bbox, isFavorite, isTrashed,
     userId?: string;
     visibility?: AssetVisibility;
     withCoordinates?: boolean;
-    withPartners?: boolean;
     withStacked?: boolean;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -8833,7 +8736,6 @@ export function getTimeBucket({ albumId, assetType, bbox, isFavorite, isTrashed,
         userId,
         visibility,
         withCoordinates,
-        withPartners,
         withStacked
     }))}`, {
         ...opts
@@ -8842,7 +8744,7 @@ export function getTimeBucket({ albumId, assetType, bbox, isFavorite, isTrashed,
 /**
  * Get time buckets
  */
-export function getTimeBuckets({ albumId, assetType, bbox, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, userId, visibility, withCoordinates, withPartners, withStacked }: {
+export function getTimeBuckets({ albumId, assetType, bbox, isFavorite, isTrashed, key, order, orderBy, personId, slug, tagId, userId, visibility, withCoordinates, withStacked }: {
     albumId?: string;
     assetType?: AssetTypeEnum;
     bbox?: string;
@@ -8857,7 +8759,6 @@ export function getTimeBuckets({ albumId, assetType, bbox, isFavorite, isTrashed
     userId?: string;
     visibility?: AssetVisibility;
     withCoordinates?: boolean;
-    withPartners?: boolean;
     withStacked?: boolean;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -8878,7 +8779,6 @@ export function getTimeBuckets({ albumId, assetType, bbox, isFavorite, isTrashed
         userId,
         visibility,
         withCoordinates,
-        withPartners,
         withStacked
     }))}`, {
         ...opts
@@ -9786,10 +9686,6 @@ export enum MemorySearchOrder {
 export enum MemoryType {
     OnThisDay = "on_this_day",
     Birthday = "birthday"
-}
-export enum PartnerDirection {
-    SharedBy = "shared-by",
-    SharedWith = "shared-with"
 }
 export enum SharingDirection {
     SharedBy = "shared-by",

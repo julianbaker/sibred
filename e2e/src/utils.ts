@@ -24,7 +24,6 @@ import {
   createApiKey,
   createJob,
   createLibrary,
-  createPartner,
   createPerson,
   createSharedLink,
   createStack,
@@ -466,9 +465,6 @@ export const utils = {
     updateLibrary({ id, updateLibraryDto: dto }, { headers: asBearerAuth(accessToken) }),
 
   deleteLibrary: (accessToken: string, id: string) => deleteLibrary({ id }, { headers: asBearerAuth(accessToken) }),
-
-  createPartner: (accessToken: string, id: string) =>
-    createPartner({ partnerCreateDto: { sharedWithId: id } }, { headers: asBearerAuth(accessToken) }),
 
   updateMyPreferences: (accessToken: string, userPreferencesUpdateDto: UserPreferencesUpdateDto) =>
     updateMyPreferences({ userPreferencesUpdateDto }, { headers: asBearerAuth(accessToken) }),
