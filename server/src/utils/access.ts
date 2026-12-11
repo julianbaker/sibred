@@ -62,7 +62,9 @@ export const requireUploadAccess = (auth: AuthDto | null): AuthDto => {
 /**
 Family fork: Viewers see and download everything and change nothing. These are refused before any stock
 owner grant, so a photo a Viewer owns (uploaded before being demoted, or added as a Viewer) is not
-writable either. Adding photos to albums (`AssetShare`, `AlbumAssetCreate`) is deliberately not here.
+writable either. That includes albums: a Viewer who owns or edits one renames, deletes, shares and changes
+its photos no more than anyone else; comments and likes (`ActivityCreate`) stay open, and a Viewer may still
+leave an album shared with them.
 */
 const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.AssetUpdate,
@@ -82,6 +84,14 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.StackUpdate,
   Permission.StackDelete,
   Permission.TagAsset,
+  Permission.AlbumUpdate,
+  Permission.AlbumDelete,
+  Permission.AlbumShare,
+  Permission.AlbumAssetCreate,
+  Permission.AlbumAssetDelete,
+  Permission.AlbumUserCreate,
+  Permission.AlbumUserUpdate,
+  Permission.AssetShare,
 ]);
 
 export const requireFamilyWriter = async (access: AccessRepository, auth: AuthDto) => {
@@ -237,7 +247,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AssetRead: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
-      const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
+      const isAlbum = await access.family.restrictAlbumGrant(
+        auth.user.id,
+        await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner)),
+      );
       // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
       // readable by every current member; `ownerId` only means "uploaded by"
       return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
@@ -266,7 +279,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AssetView: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
-      const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
+      const isAlbum = await access.family.restrictAlbumGrant(
+        auth.user.id,
+        await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner)),
+      );
       // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
       // readable by every current member; `ownerId` only means "uploaded by"
       return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
@@ -276,7 +292,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AssetDownload: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
-      const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
+      const isAlbum = await access.family.restrictAlbumGrant(
+        auth.user.id,
+        await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner)),
+      );
       // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
       // readable by every current member; `ownerId` only means "uploaded by"
       return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>

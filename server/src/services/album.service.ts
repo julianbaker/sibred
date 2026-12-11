@@ -20,6 +20,7 @@ import { requireFamilyAlbumUsers, requireFamilyOnlyAlbum } from 'src/family/fami
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
 import { BaseService } from 'src/services/base.service.js';
+import { requireFamilyWriter } from 'src/utils/access.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
 import { asDateTimeString } from 'src/utils/date.js';
 import { findOrFail } from 'src/utils/misc.js';
@@ -98,10 +99,11 @@ export class AlbumService extends BaseService {
       return [];
     }
 
-    return this.mapRepository.getAlbumMapMarkers(id);
+    return this.mapRepository.getAlbumMapMarkers(id, isFamilyEnabled() ? auth.user.id : undefined);
   }
 
   async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
+    await requireFamilyWriter(this.accessRepository, auth);
     const albumUsers = (dto.albumUsers || []).filter(({ userId }) => userId !== auth.user.id);
 
     for (const { userId } of albumUsers) {
@@ -215,12 +217,32 @@ export class AlbumService extends BaseService {
         auth.user.id,
       );
 
-      const userIds = album.albumUsers.map(({ user }) => user.id);
-      const recipientIds = userIds.filter((userId) => userId !== auth.user.id);
+      const { userIds, recipientIds } = await this.getUpdateAudience(auth, album);
       await this.eventRepository.emit('AlbumUpdate', { id, userIds, recipientIds });
     }
 
     return results;
+  }
+
+  /**
+  Who hears about a change to an album. A private album's owner and editors; an album published to the family,
+  every current member (a removed member is not one). Never the person who made the change.
+  */
+  private async getUpdateAudience(
+    auth: AuthDto,
+    album: { isPublished?: boolean; albumUsers: { user: { id: string } }[] },
+  ): Promise<{ userIds: string[]; recipientIds: string[] }> {
+    const userIds = new Set(album.albumUsers.map(({ user }) => user.id));
+    if (isFamilyEnabled() && album.isPublished) {
+      const membership = await this.familyRepository.getMembership(auth.user.id);
+      if (membership) {
+        for (const memberId of await this.familyRepository.getMemberIds(membership.familyId)) {
+          userIds.add(memberId);
+        }
+      }
+    }
+    const all = [...userIds];
+    return { userIds: all, recipientIds: all.filter((userId) => userId !== auth.user.id) };
   }
 
   async addAssetsToAlbums(auth: AuthDto, dto: AlbumsAddAssetsDto): Promise<AlbumsAddAssetsResponseDto> {
@@ -273,8 +295,7 @@ export class AlbumService extends BaseService {
         },
         auth.user.id,
       );
-      const userIds = album.albumUsers.map(({ user }) => user.id);
-      const recipientIds = userIds.filter((userId) => userId !== auth.user.id);
+      const { userIds, recipientIds } = await this.getUpdateAudience(auth, album);
       events.push({ id: albumId, userIds, recipientIds });
     }
 

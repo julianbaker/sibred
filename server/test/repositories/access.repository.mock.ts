@@ -87,6 +87,9 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
       checkAssetShareAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetFileReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkStackReadAccess: vitest.fn().mockResolvedValue(new Set()),
+      restrictAlbumGrant: vitest
+        .fn()
+        .mockImplementation((_userId: string, granted: Set<string>) => Promise.resolve(granted)),
       checkTimelineReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkPublishedAlbumAccess: vitest.fn().mockResolvedValue(new Set()),
       checkFaceEditAccess: vitest.fn().mockResolvedValue(new Set()),

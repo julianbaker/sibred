@@ -247,19 +247,26 @@ describe('family access grants', () => {
       );
     });
 
-    it('should keep reading, downloading and adding family photos to albums', async () => {
+    it('should keep reading and downloading, but change no album', async () => {
       const access = newAccessRepositoryMock();
       access.family.isViewer.mockResolvedValue(true);
       access.family.checkAssetReadAccess.mockResolvedValue(ids);
       access.asset.checkOwnerAccess.mockResolvedValue(ids);
       access.album.checkOwnerAccess.mockResolvedValue(ids);
 
-      for (const permission of [Permission.AssetRead, Permission.AssetDownload, Permission.AssetShare]) {
+      for (const permission of [Permission.AssetRead, Permission.AssetDownload]) {
         await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(ids);
       }
-      await expect(
-        checkAccess(access as never, { auth, permission: Permission.AlbumAssetCreate, ids }),
-      ).resolves.toEqual(ids);
+      for (const permission of [
+        Permission.AssetShare,
+        Permission.AlbumAssetCreate,
+        Permission.AlbumAssetDelete,
+        Permission.AlbumUpdate,
+        Permission.AlbumDelete,
+        Permission.AlbumShare,
+      ]) {
+        await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(new Set());
+      }
     });
 
     it('should refuse viewers merging and deleting people', async () => {

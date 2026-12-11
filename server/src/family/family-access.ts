@@ -41,6 +41,26 @@ const readableVisibility = (eb: ExpressionBuilder<DB, 'asset'>) =>
   ]);
 
 /**
+For queries over an album's photos (map pins, download manifests): the photo is yours, or uploaded by someone
+outside every family (stock sharing), or one the family rule lets you read. An album a member added a photo to
+keeps granting stock access, so this drops what the family rule withholds: Locked photos, and a Hidden video
+half with no readable still. Pass it only while the family is enabled.
+*/
+export const familyReadablePhoto = (viewerId: string) => (eb: ExpressionBuilder<DB, 'asset'>) =>
+  eb.or([
+    eb('asset.ownerId', '=', viewerId),
+    eb.not(
+      eb.exists(
+        eb
+          .selectFrom('family_member as uploader')
+          .select(sql.lit(1).as('one'))
+          .whereRef('uploader.userId', '=', 'asset.ownerId'),
+      ),
+    ),
+    readableVisibility(eb),
+  ]);
+
+/**
 Access checks that let family members act on each other's photos. `asset.ownerId` means "uploaded by": it no
 longer decides who can SEE a photo. Every current member reads every live, non-Locked photo uploaded by anyone in
 the family (the uploader may be a removed member); writes go by role. Stock checks still grant the uploader.
@@ -72,6 +92,27 @@ export class FamilyAccess {
   @ChunkedSet({ paramIndex: 1 })
   checkAssetReadAccess(userId: string, assetIds: Set<string>): Promise<Set<string>> {
     return this.checkAssetAccess(userId, assetIds, ALL_ROLES, true);
+  }
+
+  /**
+  An album grants stock read access to the photos in it. For a photo uploaded by a family member that grant is
+  held to the family rule too: a Locked photo, or a Hidden video half whose still is gone or no longer readable,
+  is not readable through an album. Photos uploaded by anyone outside every family keep the stock grant.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  async restrictAlbumGrant(userId: string, granted: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || granted.size === 0) {
+      return granted;
+    }
+
+    const rows = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.id', 'in', [...granted])
+      .where(familyReadablePhoto(userId))
+      .execute();
+    return new Set(rows.map(({ id }) => id));
   }
 
   /** Adding the family's photos to an album the member may edit: admins and members (the album's own rules apply). */

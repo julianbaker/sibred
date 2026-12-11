@@ -7,6 +7,8 @@ import readLine from 'node:readline';
 import { citiesFile, reverseGeocodeMaxDistance } from 'src/constants.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility, SystemMetadataKey } from 'src/enum.js';
+import { familyReadablePhoto } from 'src/family/family-access.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
@@ -78,10 +80,11 @@ export class MapRepository {
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
-  getAlbumMapMarkers(albumId: string) {
+  getAlbumMapMarkers(albumId: string, viewerId?: string) {
     return this.mapMarkersQuery()
       .innerJoin('album_asset', 'asset.id', 'album_asset.assetId')
       .where('album_asset.albumId', '=', albumId)
+      .$if(!!viewerId, (qb) => qb.where(familyReadablePhoto(viewerId!)))
       .execute();
   }
 
@@ -133,7 +136,9 @@ export class MapRepository {
                 eb
                   .selectFrom('album_asset')
                   .whereRef('asset.id', '=', 'album_asset.assetId')
-                  .where('album_asset.albumId', 'in', albumIds),
+                  .where('album_asset.albumId', 'in', albumIds)
+                  // family fork: an album does not widen what the family rule lets you read
+                  .$if(isFamilyEnabled(), (qb) => qb.where(familyReadablePhoto(authUserId))),
               ),
             );
           }

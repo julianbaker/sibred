@@ -53,6 +53,33 @@ where
       where
         "asset"."id" = "album_asset"."assetId"
         and "album_asset"."albumId" in ($3)
+        and (
+          "asset"."ownerId" = $4
+          or not exists (
+            select
+              1 as "one"
+            from
+              "family_member" as "uploader"
+            where
+              "uploader"."userId" = "asset"."ownerId"
+          )
+          or (
+            "asset"."visibility" in ($5, $6)
+            or (
+              "asset"."visibility" = $7
+              and exists (
+                select
+                  1 as "one"
+                from
+                  "asset" as "still"
+                where
+                  "still"."livePhotoVideoId" = "asset"."id"
+                  and "still"."deletedAt" is null
+                  and "still"."visibility" in ($8, $9)
+              )
+            )
+          )
+        )
     )
   )
 order by

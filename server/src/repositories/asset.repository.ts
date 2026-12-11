@@ -175,6 +175,12 @@ const withBoundingBox = <T>(qb: SelectQueryBuilder<DB, 'asset' | 'asset_exif', T
   );
 };
 
+const isPersonalTimeline = (options: { isTrashed?: boolean; visibility?: AssetVisibility }) =>
+  !!options.isTrashed ||
+  options.visibility === AssetVisibility.Archive ||
+  options.visibility === AssetVisibility.Hidden ||
+  options.visibility === AssetVisibility.Locked;
+
 @Injectable()
 export class AssetRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
@@ -795,9 +801,11 @@ export class AssetRepository {
           )
           .$if(!!options.userIds, (qb) =>
             qb.where((eb) => {
-              // TODO this should become a shared `hasAccess` style helper once implement sharing in more places
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
+              // family fork: Trash, Archive, Hidden and Locked lists are the uploader's alone; no album widens them
+              return options.personId && !isPersonalTimeline(options)
+                ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')])
+                : isOwner;
             }),
           )
           .$if(options.isFavorite !== undefined, (qb) =>
@@ -903,7 +911,10 @@ export class AssetRepository {
           .$if(!!options.userIds, (qb) =>
             qb.where((eb) => {
               const isOwner = eb('asset.ownerId', '=', anyUuid(options.userIds!));
-              return options.personId ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')]) : isOwner;
+              // family fork: Trash, Archive, Hidden and Locked lists are the uploader's alone; no album widens them
+              return options.personId && !isPersonalTimeline(options)
+                ? eb.or([isOwner, inSharedAlbum(auth.user.id, 'asset.id')])
+                : isOwner;
             }),
           )
           .$if(options.isFavorite !== undefined, (qb) =>

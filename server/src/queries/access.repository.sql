@@ -379,6 +379,41 @@ where
     )
   )
 
+-- AccessRepository.family.restrictAlbumGrant
+select
+  "asset"."id"
+from
+  "asset"
+where
+  "asset"."id" in ($1)
+  and (
+    "asset"."ownerId" = $2
+    or not exists (
+      select
+        1 as "one"
+      from
+        "family_member" as "uploader"
+      where
+        "uploader"."userId" = "asset"."ownerId"
+    )
+    or (
+      "asset"."visibility" in ($3, $4)
+      or (
+        "asset"."visibility" = $5
+        and exists (
+          select
+            1 as "one"
+          from
+            "asset" as "still"
+          where
+            "still"."livePhotoVideoId" = "asset"."id"
+            and "still"."deletedAt" is null
+            and "still"."visibility" in ($6, $7)
+        )
+      )
+    )
+  )
+
 -- AccessRepository.family.checkAssetShareAccess
 select
   "asset"."id"
