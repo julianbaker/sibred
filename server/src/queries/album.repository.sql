@@ -416,6 +416,18 @@ where
   "album_asset"."albumId" = $1
   and "album_asset"."assetId" in ($2)
 
+-- AlbumRepository.isValidCover
+select
+  "asset"."id"
+from
+  "album_asset"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
+where
+  "album_asset"."albumId" = $1
+  and "album_asset"."assetId" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
+
 -- AlbumRepository.addAssetIds
 insert into
   "album_asset"

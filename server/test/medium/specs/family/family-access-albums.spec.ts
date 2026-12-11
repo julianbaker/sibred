@@ -1,7 +1,14 @@
 /* eslint-disable unicorn/consistent-function-scoping, unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
 import { mapAsset } from 'src/dtos/asset-response.dto.js';
-import { AlbumUserRole, AssetVisibility, Permission, SyncEntityType, SyncRequestType } from 'src/enum.js';
+import {
+  AlbumUserRole,
+  AssetFileType,
+  AssetVisibility,
+  Permission,
+  SyncEntityType,
+  SyncRequestType,
+} from 'src/enum.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { familyApplyFavorites } from 'src/family/family-favorites.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -11,6 +18,7 @@ import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ActivityRepository } from 'src/repositories/activity.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
@@ -46,6 +54,7 @@ const real = [
   ActivityRepository,
   AlbumRepository,
   AlbumUserRepository,
+  AssetJobRepository,
   AssetRepository,
   ClusterGroupRepository,
   DatabaseRepository,
@@ -470,5 +479,83 @@ describe('album sync', () => {
     expect(idsOf(SyncEntityType.AlbumAssetCreateV2, 'id')).toEqual([live.id]);
     expect(idsOf(SyncEntityType.AlbumToAssetV1, 'assetId')).toEqual([live.id]);
     expect(idsOf(SyncEntityType.AlbumAssetExifCreateV1, 'assetId')).toEqual([live.id]);
+  });
+});
+
+describe('album covers and Hidden photos in albums', () => {
+  const hide = (id: string) =>
+    defaultDatabase.updateTable('asset').set({ visibility: AssetVisibility.Hidden }).where('id', '=', id).execute();
+
+  it('replaces a trashed or Hidden cover and never inlines it in an email', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: gone } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: live } = await s.ctx.newAsset({ ownerId: f.bob.id, fileCreatedAt: new Date('2020-01-01') });
+    await s.ctx.newAssetFile({ assetId: gone.id, type: AssetFileType.Thumbnail, path: '/thumbs/gone.jpg' });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id, albumThumbnailAssetId: gone.id }, [gone.id, live.id]);
+    const albums = s.ctx.get(AlbumRepository);
+    const jobs = s.ctx.get(AssetJobRepository);
+
+    expect(await jobs.getAlbumThumbnailFiles(gone.id, AssetFileType.Thumbnail)).toHaveLength(1);
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', gone.id).execute();
+    expect(await jobs.getAlbumThumbnailFiles(gone.id, AssetFileType.Thumbnail)).toEqual([]);
+    await albums.updateThumbnails();
+    expect((await albums.getById(album.id))?.albumThumbnailAssetId).toBe(live.id);
+
+    await hide(live.id);
+    await albums.updateThumbnails();
+    expect((await albums.getById(album.id))?.albumThumbnailAssetId).toBeNull();
+  });
+
+  it('refuses a cover the family rule does not show every reader', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: ok } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: hidden } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: trashed } = await s.ctx.newAsset({ ownerId: f.ann.id, deletedAt: new Date() });
+    await hide(hidden.id);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [ok.id, hidden.id, trashed.id]);
+
+    for (const id of [hidden.id, trashed.id]) {
+      await expect(s.albums.update(f.bobAuth, album.id, { albumThumbnailAssetId: id })).rejects.toThrow(
+        'Invalid album thumbnail',
+      );
+    }
+    await expect(s.albums.update(f.bobAuth, album.id, { albumThumbnailAssetId: ok.id })).resolves.toBeDefined();
+  });
+
+  it('keeps another member’s Hidden photo out of an album’s timeline', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: theirs } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: mine } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    for (const { id } of [theirs, mine]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+      await hide(id);
+    }
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [theirs.id, mine.id]);
+
+    const dto = { albumId: album.id, visibility: AssetVisibility.Hidden };
+    const buckets = await s.timeline.getTimeBuckets(f.bobAuth, dto);
+    const ids: string[] = [];
+    for (const { timeBucket } of buckets) {
+      const raw = await s.timeline.getTimeBucket(f.bobAuth, { ...dto, timeBucket });
+      ids.push(...JSON.parse(raw).id);
+    }
+    expect(sum(buckets)).toBe(1);
+    expect(ids).toEqual([mine.id]);
+  });
+
+  it('stops an album from letting someone add another member’s Hidden photo', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: theirs } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: shown } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await hide(theirs.id);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [theirs.id, shown.id]);
+    expect(album.id).toBeDefined();
+
+    expect(await canDo(s, f.bobAuth, Permission.AssetShare, theirs.id)).toBe(false);
+    expect(await canDo(s, f.bobAuth, Permission.AssetShare, shown.id)).toBe(true);
   });
 });

@@ -260,7 +260,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AssetShare: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, false);
-      const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
+      const isAlbum = await access.family.restrictAlbumGrant(
+        auth.user.id,
+        await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner)),
+      );
       // family fork: admins and members may add any family photo to an album they may edit (public links are off,
       // see familyRefuseSharedLinks); Viewers change nothing
       return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>

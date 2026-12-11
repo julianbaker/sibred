@@ -169,12 +169,18 @@ export class AssetJobRepository {
 
   @GenerateSql({ params: [DummyValue.UUID, AssetFileType.Thumbnail] })
   getAlbumThumbnailFiles(id: string, fileType?: AssetFileType) {
-    return this.db
-      .selectFrom('asset_file')
-      .select(columns.assetFiles)
-      .where('asset_file.assetId', '=', id)
-      .$if(!!fileType, (qb) => qb.where('asset_file.type', '=', fileType!))
-      .execute();
+    return (
+      this.db
+        .selectFrom('asset_file')
+        .innerJoin('asset', 'asset.id', 'asset_file.assetId')
+        .select(columns.assetFiles)
+        .where('asset_file.assetId', '=', id)
+        // family fork: only a live Timeline or Archive photo is ever inlined in an email
+        .where('asset.deletedAt', 'is', null)
+        .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
+        .$if(!!fileType, (qb) => qb.where('asset_file.type', '=', fileType!))
+        .execute()
+    );
   }
 
   private assetsWithPreviews() {

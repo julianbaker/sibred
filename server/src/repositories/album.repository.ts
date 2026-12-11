@@ -5,7 +5,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { Chunked, ChunkedArray, ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserCreateDto, MapAlbumDto } from 'src/dtos/album.dto.js';
-import { AlbumUserRole } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumTable } from 'src/schema/tables/album.table.js';
 import { asUuid, dummy, withDefaultVisibility } from 'src/utils/database.js';
@@ -297,6 +297,21 @@ export class AlbumRepository {
       .then((results) => new Set(results.map(({ assetId }) => assetId)));
   }
 
+  /** family fork: may this asset be the cover? It must be in the album, live, and Timeline or Archive. */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async isValidCover(albumId: string, assetId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('album_asset')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .select('asset.id')
+      .where('album_asset.albumId', '=', albumId)
+      .where('album_asset.assetId', '=', assetId)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
+      .executeTakeFirst();
+    return !!row;
+  }
+
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   async addAssetIds(albumId: string, assetIds: string[]): Promise<void> {
     if (assetIds.length === 0) {
@@ -438,12 +453,16 @@ export class AlbumRepository {
   }
 
   private updateThumbnailBuilder(eb: ExpressionBuilder<DB, 'album'>) {
-    return eb
-      .selectFrom('album_asset')
-      .innerJoin('asset', (join) =>
-        join.onRef('album_asset.assetId', '=', 'asset.id').on('asset.deletedAt', 'is', null),
-      )
-      .whereRef('album_asset.albumId', '=', 'album.id');
+    return (
+      eb
+        .selectFrom('album_asset')
+        .innerJoin('asset', (join) =>
+          join.onRef('album_asset.assetId', '=', 'asset.id').on('asset.deletedAt', 'is', null),
+        )
+        // family fork: a cover is shown to every reader of the album, so only a live Timeline or Archive photo
+        .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)])
+        .whereRef('album_asset.albumId', '=', 'album.id')
+    );
   }
 
   /**

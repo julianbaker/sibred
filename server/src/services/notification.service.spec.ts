@@ -494,6 +494,8 @@ describe(NotificationService.name, () => {
       mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([]);
 
       await sut.handleAlbumUpdate({ id: album.id, recipientId: user.id });
+      // the cover is repaired (a trashed or Hidden one replaced) before it is read
+      expect(mocks.album.updateThumbnails).toHaveBeenCalled();
       expect(mocks.access.family.checkPublishedAlbumAccess).toHaveBeenCalledWith(user.id, new Set([album.id]));
       expect(mocks.notification.create).toHaveBeenCalled();
     });

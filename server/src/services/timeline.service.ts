@@ -32,8 +32,10 @@ export class TimelineService extends BaseService {
     if (userId) {
       userIds = [userId];
     } else if (dto.albumId) {
-      // another member's trashed photos in a published album are theirs alone
-      userIds = dto.isTrashed ? [auth.user.id] : undefined;
+      // another member's trashed, Hidden and Locked photos in a published album are theirs alone
+      const personal =
+        dto.isTrashed || dto.visibility === AssetVisibility.Hidden || dto.visibility === AssetVisibility.Locked;
+      userIds = personal ? [auth.user.id] : undefined;
     } else {
       // family fork: the timeline is the family's: every member's photos. Locked, Hidden, Archive and trashed
       // lists hold only your own.

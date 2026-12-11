@@ -356,6 +356,8 @@ export class NotificationService extends BaseService {
 
   @OnJob({ name: JobName.NotifyAlbumInvite, queue: QueueName.Notification })
   async handleAlbumInvite({ id, recipientId, senderName }: JobOf<JobName.NotifyAlbumInvite>) {
+    // family fork: the cover may have been trashed or hidden since; repair it before anything is read or attached
+    await this.albumRepository.updateThumbnails();
     const album = await this.albumRepository.getById(id);
     if (!album) {
       return JobStatus.Skipped;
@@ -408,6 +410,8 @@ export class NotificationService extends BaseService {
 
   @OnJob({ name: JobName.NotifyAlbumUpdate, queue: QueueName.Notification })
   async handleAlbumUpdate({ id, recipientId }: JobOf<JobName.NotifyAlbumUpdate>) {
+    // family fork: the cover may have been trashed or hidden since; repair it before anything is read or attached
+    await this.albumRepository.updateThumbnails();
     const album = await this.albumRepository.getById(id);
 
     if (!album) {

@@ -460,8 +460,11 @@ select
   "asset_file"."isEdited"
 from
   "asset_file"
+  inner join "asset" on "asset"."id" = "asset_file"."assetId"
 where
   "asset_file"."assetId" = $1
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ('archive', 'timeline')
   and "asset_file"."type" = $2
 
 -- AssetJobRepository.streamForSearchDuplicates

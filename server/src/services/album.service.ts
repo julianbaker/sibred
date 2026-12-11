@@ -160,11 +160,9 @@ export class AlbumService extends BaseService {
 
     const album = await this.findOrFail(id, auth.user.id);
 
-    if (dto.albumThumbnailAssetId) {
-      const results = await this.albumRepository.getAssetIds(id, [dto.albumThumbnailAssetId]);
-      if (results.size === 0) {
-        throw new BadRequestException('Invalid album thumbnail');
-      }
+    // family fork: every reader of the album sees the cover, so it must be a live Timeline or Archive photo
+    if (dto.albumThumbnailAssetId && !(await this.albumRepository.isValidCover(id, dto.albumThumbnailAssetId))) {
+      throw new BadRequestException('Invalid album thumbnail');
     }
     const updatedAlbum = await this.albumRepository.update(
       album.id,
