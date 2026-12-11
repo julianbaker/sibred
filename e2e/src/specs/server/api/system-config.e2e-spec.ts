@@ -31,8 +31,9 @@ describe('/system-config', () => {
         .set('Authorization', `Bearer ${admin.accessToken}`)
         .send({ ...config, newVersionCheck: { enabled: true, channel: 'stable' } });
 
+      // sibred never checks Immich's release feed, whatever is saved (P169)
       expect(response2.status).toBe(200);
-      expect(response2.body).toEqual({ ...config, newVersionCheck: { enabled: true, channel: 'stable' } });
+      expect(response2.body).toEqual({ ...config, newVersionCheck: { enabled: false, channel: 'stable' } });
     });
 
     it('should reject an invalid config entry', async () => {

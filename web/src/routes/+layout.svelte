@@ -41,7 +41,6 @@
   import ErrorLayout from './ErrorLayout.svelte';
   import NavigationLoadingBar from './NavigationLoadingBar.svelte';
   import UploadPanel from './UploadPanel.svelte';
-  import VersionAnnouncement from './VersionAnnouncement.svelte';
 
   interface Props {
     children?: Snippet;
@@ -210,8 +209,6 @@
 </script>
 
 <OnEvents {onWebsocketConnect} />
-
-<VersionAnnouncement />
 
 <svelte:head>
   <!-- family fork: the site's own name -->

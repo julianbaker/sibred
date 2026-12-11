@@ -119,8 +119,6 @@ const proxy: Record<string, string | ProxyOptions> = {
 };
 
 dotenv.config({ quiet: true });
-process.env.PUBLIC_IMMICH_BUY_HOST = process.env.PUBLIC_IMMICH_BUY_HOST || 'https://buy.immich.app';
-process.env.PUBLIC_IMMICH_PAY_HOST = process.env.PUBLIC_IMMICH_PAY_HOST || 'https://pay.futo.org';
 
 export default defineConfig({
   build: {

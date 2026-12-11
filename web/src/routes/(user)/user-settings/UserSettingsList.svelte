@@ -16,7 +16,6 @@
     mdiDownload,
     mdiFeatureSearchOutline,
     mdiFormTextboxPassword,
-    mdiKeyOutline,
     mdiLockSmart,
     mdiServerOutline,
     mdiShieldKeyOutline,
@@ -36,7 +35,6 @@
   import UserApiKeyList from './UserApiKeyList.svelte';
   import UserPasskeyList from './UserPasskeyList.svelte';
   import UserProfileSettings from './UserProfileSettings.svelte';
-  import UserPurchaseSettings from './UserPurchaseSettings.svelte';
   import UserUsageStatistic from './UserUsageStatistic.svelte';
 
   // family fork: in a family, members see the settings that are about them; the server's admin sees everything
@@ -161,19 +159,6 @@
     autoScrollTo={true}
   >
     <ChangePinCodeSettings />
-  </SettingAccordion>
-{/if}
-
-<!-- family fork: buying Immich belongs to Immich's own app -->
-{#if !familyState.inFamily}
-  <SettingAccordion
-    icon={mdiKeyOutline}
-    key={OpenQueryParam.PURCHASE_SETTINGS}
-    title={$t('user_purchase_settings')}
-    subtitle={$t('user_purchase_settings_description')}
-    autoScrollTo={true}
-  >
-    <UserPurchaseSettings />
   </SettingAccordion>
 {/if}
 

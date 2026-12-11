@@ -48,3 +48,24 @@ packages/cli
 packages/scripts
 readme_i18n
 renovate.json
+# Immich-only things people no longer see (owner 2026-12-10, P169): the stock installer, the contributor guide, Immich's
+# security contact file, the paid license (buy page, purchase modals, supporter badge, license email), the new-version
+# banner and its modal, and the Android app / Obtainium download modals.
+CONTRIBUTING.md
+install.sh
+server/src/emails/license.email.tsx
+web/src/lib/components/shared-components/purchasing
+web/src/lib/components/shared-components/side-bar/PurchaseInfo.svelte
+web/src/lib/managers/release-manager.svelte.ts
+web/src/lib/modals/AppDownloadModal.svelte
+web/src/lib/modals/ObtainiumConfigModal.svelte
+web/src/lib/modals/PurchaseModal.svelte
+web/src/lib/modals/VersionAnnouncementModal.svelte
+web/src/lib/utils/license-utils.ts
+web/src/lib/utils/purchase-utils.ts
+web/src/routes/(user)/buy
+web/src/routes/(user)/user-settings/UserPurchaseSettings.svelte
+web/src/routes/VersionAnnouncement.svelte
+web/src/routes/admin/system-settings/NewVersionCheckSettings.svelte
+web/src/routes/auth/onboarding/OnboardingMobileApp.svelte
+web/static/.well-known/security.txt

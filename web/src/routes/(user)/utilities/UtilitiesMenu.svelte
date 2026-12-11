@@ -1,16 +1,7 @@
 <script lang="ts">
-  import AppDownloadModal from '#lib/modals/AppDownloadModal.svelte';
-  import ObtainiumConfigModal from '#lib/modals/ObtainiumConfigModal.svelte';
   import { Route } from '#lib/route.ts';
-  import { Icon, Text, modalManager } from '@immich/ui';
-  import {
-    mdiCellphoneArrowDownVariant,
-    mdiContentDuplicate,
-    mdiCrosshairsGps,
-    mdiImageSizeSelectLarge,
-    mdiLinkEdit,
-    mdiStateMachine,
-  } from '@mdi/js';
+  import { Icon, Text } from '@immich/ui';
+  import { mdiContentDuplicate, mdiCrosshairsGps, mdiImageSizeSelectLarge, mdiStateMachine } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
   const links = [
@@ -30,29 +21,4 @@
       {link.label}
     </a>
   {/each}
-</div>
-<br />
-<div class="rounded-3xl border border-gray-300 pt-1 pb-6 dark:border-immich-dark-gray dark:text-white">
-  <Text size="tiny" color="muted" fontWeight="medium" class="p-4">{$t('download')}</Text>
-
-  <button
-    type="button"
-    onclick={() => modalManager.show(ObtainiumConfigModal, {})}
-    class="flex w-full items-center gap-4 p-4 hover:bg-gray-100 dark:hover:bg-immich-dark-gray"
-  >
-    <span>
-      <Icon icon={mdiLinkEdit} class="text-immich-primary dark:text-immich-dark-primary" size="24" />
-    </span>
-    {$t('obtainium_configurator')}
-  </button>
-  <button
-    type="button"
-    onclick={() => modalManager.show(AppDownloadModal, {})}
-    class="flex w-full items-center gap-4 p-4 hover:bg-gray-100 dark:hover:bg-immich-dark-gray"
-  >
-    <span>
-      <Icon icon={mdiCellphoneArrowDownVariant} class="text-immich-primary dark:text-immich-dark-primary" size="24" />
-    </span>
-    {$t('app_download_links')}
-  </button>
 </div>

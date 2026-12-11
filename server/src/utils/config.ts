@@ -135,5 +135,8 @@ const buildConfig = async (repos: RepoDeps) => {
 
   config.passkey.enabled = false;
 
+  // sibred never asks Immich's release feed whether a new version exists (P169, owner 2026-12-10)
+  config.newVersionCheck.enabled = false;
+
   return config;
 };

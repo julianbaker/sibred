@@ -770,7 +770,8 @@ export const defaults = Object.freeze<SystemConfig>({
     },
   },
   newVersionCheck: {
-    enabled: true,
+    // sibred never polls Immich's release feed (utils/config.ts forces this off too)
+    enabled: false,
     channel: ReleaseChannel.Stable,
   },
   nightlyTasks: {

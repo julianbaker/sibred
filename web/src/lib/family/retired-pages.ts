@@ -1,6 +1,6 @@
 // family fork: Immich pages a family library doesn't use (owner 2026-11-29). In a family they send you to Photos
 // instead: the Locked Folder and its PIN page (owner 2026-11-30), Explore (People and Search cover it), Sharing, Shared Links and Partners (the family shares everything,
-// and public links are off), Folders, Workflows and the buy-Immich page.
+// and public links are off), Folders and Workflows.
 import { familyState } from '#lib/family/family-state.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { Route } from '#lib/route.ts';

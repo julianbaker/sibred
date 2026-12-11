@@ -2,7 +2,6 @@ import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { queryClient } from '#lib/queries/client.ts';
 import { getAdminConfigQuery } from '#lib/queries/config-admin.query.ts';
 import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
-import { getAboutInfoQuery } from '#lib/queries/server-info.query.ts';
 import { Route } from '#lib/route.ts';
 import { isSharedLinkRoute } from '#lib/utils/navigation.ts';
 import {
@@ -17,7 +16,6 @@ import { goto } from '$app/navigation';
 import { page } from '$app/state';
 
 class AuthManager {
-  isPurchased = $state(false);
   isSharedLink = $derived(isSharedLinkRoute(page.route?.id));
   params = $derived(this.isSharedLink ? { key: page.params.key, slug: page.params.slug } : {});
 
@@ -75,16 +73,6 @@ class AuthManager {
       this.#preferences = preferences;
       this.#user = user;
 
-      if (user.license?.activatedAt) {
-        this.isPurchased = true;
-      } else {
-        // check server status
-        const serverInfo = await queryClient.query(getAboutInfoQuery()).catch(() => {});
-        if (serverInfo?.licensed) {
-          this.isPurchased = true;
-        }
-      }
-
       eventManager.emit('AuthUserLoaded', user);
     } catch {
       // noop
@@ -112,8 +100,6 @@ class AuthManager {
     }
 
     if (redirectUri.startsWith('/')) {
-      this.isPurchased = false;
-
       this.reset();
       eventManager.emit('AuthLogout');
 
