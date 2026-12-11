@@ -22,6 +22,7 @@ import {
   QueueName,
   SourceType,
 } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { ReverseGeocodeResult } from 'src/repositories/map.repository.js';
@@ -936,12 +937,12 @@ export class MetadataService extends BaseService {
       return;
     }
 
-    // people belong to the family, so a face region of someone in no family has no person to name
-    const membership = await this.familyRepository.getMembership(asset.ownerId);
-    if (!membership) {
+    // people belong to the family, so a face region of someone in no family has no person to name; a removed
+    // member's photos are still the family's
+    const familyId = await this.familyRepository.getUploaderFamilyId(asset.ownerId);
+    if (!familyId) {
       return;
     }
-    const { familyId } = membership;
 
     const facesToAdd: (Insertable<AssetFaceTable> & { assetId: string })[] = [];
     const existingNames = await this.personRepository.getDistinctNames(familyId, { withHidden: true });
@@ -949,7 +950,6 @@ export class MetadataService extends BaseService {
       existingNames.map(({ personGroupId, name }) => [name.toLowerCase(), personGroupId]),
     );
     const missing: { name: string; personGroupId: string }[] = [];
-    const missingWithFaceAsset: { personGroupId: string; faceAssetId: string }[] = [];
 
     const adjustedRegionInfo = this.orientRegionInfo(tags.RegionInfo, tags.Orientation);
     const imageWidth = adjustedRegionInfo.AppliedToDimensions.W;
@@ -987,17 +987,11 @@ export class MetadataService extends BaseService {
       }
 
       missing.push({ personGroupId, name: region.Name });
-      missingWithFaceAsset.push({ personGroupId, faceAssetId: face.id });
     }
 
     if (missing.length > 0) {
       this.logger.debugFn(() => `Creating missing persons: ${missing.map((p) => `${p.name}/${p.personGroupId}`)}`);
       await this.personRepository.createPeople(familyId, missing);
-
-      const jobs = missing.map(
-        ({ personGroupId }) => ({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } }) as const,
-      );
-      await this.jobRepository.queueAll(jobs);
     }
 
     const facesToRemove = asset.faces.filter((face) => face.sourceType === SourceType.Exif).map((face) => face.id);
@@ -1015,9 +1009,11 @@ export class MetadataService extends BaseService {
       await this.personRepository.refreshFaces(facesToAdd, facesToRemove);
     }
 
-    // the cover face exists only once the faces are saved
-    for (const { personGroupId, faceAssetId } of missingWithFaceAsset) {
-      await this.personRepository.update(personGroupId, { faceAssetId });
+    // a cover exists only once the faces are saved, and only a face the family may see becomes one (the photo may
+    // be Locked, Hidden or in the trash); this also cuts the picture
+    const familyPeople = BaseService.create(FamilyPeopleService, this);
+    for (const { personGroupId } of missing) {
+      await familyPeople.repairCovers(familyId, personGroupId);
     }
   }
 

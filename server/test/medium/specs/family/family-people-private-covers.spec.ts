@@ -1,0 +1,336 @@
+/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping */
+import { Kysely } from 'kysely';
+import { AssetVisibility, JobName, SourceType } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
+import { FamilyRole } from 'src/family/family.enum.js';
+import { FamilyRepository } from 'src/family/family.repository.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
+import { DatabaseRepository } from 'src/repositories/database.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { MachineLearningRepository } from 'src/repositories/machine-learning.repository.js';
+import { MediaRepository } from 'src/repositories/media.repository.js';
+import { PersonRepository } from 'src/repositories/person.repository.js';
+import { SearchRepository } from 'src/repositories/search.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
+import { DB } from 'src/schema/index.js';
+import { MediaService } from 'src/services/media.service.js';
+import { MetadataService } from 'src/services/metadata.service.js';
+import { PersonService } from 'src/services/person.service.js';
+import { MediumTestContext, newMediumService } from 'test/medium.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+// A person's picture is served to every member, so it may only ever be cut from a face on a live Timeline or
+// Archive photo of the family: never a Locked or Hidden one, never one in the trash.
+
+let db: Kysely<DB>;
+
+const real = [
+  AccessRepository,
+  AssetJobRepository,
+  AssetRepository,
+  ClusterGroupRepository,
+  ConfigRepository,
+  CryptoRepository,
+  DatabaseRepository,
+  FamilyRepository,
+  MediaRepository,
+  PersonRepository,
+  SearchRepository,
+  SystemMetadataRepository,
+  UserRepository,
+];
+
+const setup = <S extends typeof MediaService | typeof MetadataService | typeof PersonService>(Service: S) => {
+  const result = newMediumService(Service as never, {
+    database: db,
+    real,
+    mock: [JobRepository, LoggingRepository, StorageRepository, MachineLearningRepository],
+  }) as unknown as { sut: InstanceType<S>; ctx: MediumTestContext };
+  const jobs = result.ctx.getMock(JobRepository) as unknown as {
+    queue: ReturnType<typeof vitest.fn>;
+    queueAll: ReturnType<typeof vitest.fn>;
+  };
+  jobs.queue.mockResolvedValue(void 0);
+  jobs.queueAll.mockResolvedValue(void 0);
+  return { ...result, jobs };
+};
+
+/** An admin and a member of the server's one family. */
+const newFamily = async (ctx: MediumTestContext) => {
+  const clusterGroupId = await ctx.get(ClusterGroupRepository).getOrCreateScope();
+  const { user: admin } = await ctx.newUser({ clusterGroupId });
+  const { user: member } = await ctx.newUser({ clusterGroupId });
+  const family = await db.insertInto('family').values({ clusterGroupId }).returning('id').executeTakeFirstOrThrow();
+  await db
+    .insertInto('family_member')
+    .values([
+      { userId: admin.id, familyId: family.id, role: FamilyRole.Admin },
+      { userId: member.id, familyId: family.id, role: FamilyRole.Member },
+    ])
+    .execute();
+  return { familyId: family.id, admin, member };
+};
+
+const embedding = (axis: number) => '[' + Array.from({ length: 512 }, (_, index) => (index === axis ? 1 : 0)) + ']';
+
+type Where = 'live' | 'locked' | 'hidden' | 'trashed';
+const WHERE: Record<Where, { visibility?: AssetVisibility; deletedAt?: Date }> = {
+  live: {},
+  locked: { visibility: AssetVisibility.Locked },
+  hidden: { visibility: AssetVisibility.Hidden },
+  trashed: { deletedAt: new Date() },
+};
+
+const addFace = async (
+  ctx: MediumTestContext,
+  {
+    ownerId,
+    personGroupId = null,
+    where = 'live',
+    axis,
+  }: { ownerId: string; personGroupId?: string | null; where?: Where; axis?: number },
+) => {
+  const { asset } = await ctx.newAsset({ ownerId, ...WHERE[where] });
+  const faceId = crypto.randomUUID();
+  await db
+    .insertInto('asset_face')
+    .values({ id: faceId, assetId: asset.id, personGroupId, sourceType: SourceType.MachineLearning })
+    .execute();
+  if (axis !== undefined) {
+    await db
+      .insertInto('face_search')
+      .values({ faceId, embedding: embedding(axis) })
+      .execute();
+  }
+  return { faceId, assetId: asset.id };
+};
+
+const person = (personGroupId: string) =>
+  db
+    .selectFrom('family_person')
+    .select(['faceAssetId', 'thumbnailPath'])
+    .where('personGroupId', '=', personGroupId)
+    .executeTakeFirstOrThrow();
+
+beforeAll(async () => {
+  db = await getKyselyDB();
+});
+
+beforeEach(async () => {
+  process.env.IMMICH_FAMILY_ENABLED = 'true';
+  await db.deleteFrom('family').execute();
+  await db.deleteFrom('person_group').execute();
+  await db.deleteFrom('asset_face').execute();
+});
+
+afterEach(() => {
+  delete process.env.IMMICH_FAMILY_ENABLED;
+});
+
+const PRIVATE: Where[] = ['locked', 'hidden', 'trashed'];
+
+describe.each(PRIVATE)('a person whose only face is on a %s photo', (where) => {
+  it('gets no cover from the nightly missing-pictures job', async () => {
+    const { sut, ctx, jobs } = setup(MediaService);
+    const { familyId, admin } = await newFamily(ctx);
+    const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+    await addFace(ctx, { ownerId: admin.id, personGroupId, where });
+
+    await sut.handleQueueGenerateThumbnails({ force: false });
+
+    expect(await person(personGroupId)).toEqual({ faceAssetId: null, thumbnailPath: '' });
+    expect(jobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.PersonGenerateThumbnail }));
+    expect(jobs.queueAll).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ name: JobName.PersonGenerateThumbnail })]),
+    );
+  });
+
+  it('is not given a picture by the picture job, and a cover set earlier is forgotten with its file', async () => {
+    const { sut, ctx, jobs } = setup(MediaService);
+    const generateThumbnail = vitest.spyOn(ctx.get(MediaRepository), 'generateThumbnail');
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const personGroupId = await repo.createPerson(familyId, { name: 'Amy' });
+    const { faceId } = await addFace(ctx, { ownerId: admin.id, personGroupId, where });
+    await repo.update(personGroupId, { faceAssetId: faceId, thumbnailPath: '/data/thumbs/people/amy.jpeg' });
+
+    await expect(sut.handleGeneratePersonThumbnail({ personGroupId })).resolves.not.toBe('failed');
+
+    expect(await person(personGroupId)).toEqual({ faceAssetId: null, thumbnailPath: '' });
+    expect(generateThumbnail).not.toHaveBeenCalled();
+    expect(jobs.queue).toHaveBeenCalledWith({
+      name: JobName.FileDelete,
+      data: { files: ['/data/thumbs/people/amy.jpeg'] },
+    });
+  });
+
+  it('is not given a cover by an imported face region', async () => {
+    const { sut, ctx } = setup(MetadataService);
+    const { admin } = await newFamily(ctx);
+    const { asset } = await ctx.newAsset({ ownerId: admin.id, ...WHERE[where] });
+
+    await (sut as any).applyTaggedFaces(
+      { id: asset.id, ownerId: admin.id, clusterGroupId: 'x', faces: [], originalPath: asset.originalPath },
+      {
+        RegionInfo: {
+          AppliedToDimensions: { W: 1000, H: 100, Unit: 'pixel' },
+          RegionList: [{ Type: 'Face', Name: 'Zed', Area: { X: 0.1, Y: 0.4, W: 0.2, H: 0.4, Unit: 'normalized' } }],
+        },
+      },
+    );
+
+    const rows = await db.selectFrom('family_person').select(['name', 'faceAssetId', 'thumbnailPath']).execute();
+    expect(rows).toEqual([{ name: 'Zed', faceAssetId: null, thumbnailPath: '' }]);
+  });
+});
+
+describe('recognition', () => {
+  const recognizeAll = async (sut: PersonService, ids: string[]) => {
+    for (const id of ids) {
+      await sut.handleRecognizeFaces({ id, deferred: true });
+    }
+  };
+
+  it('does not make a face on a trashed photo the cover of the person it starts', async () => {
+    const { sut, ctx } = setup(PersonService);
+    const { admin } = await newFamily(ctx);
+    const faces = [
+      await addFace(ctx, { ownerId: admin.id, axis: 11, where: 'trashed' }),
+      await addFace(ctx, { ownerId: admin.id, axis: 11, where: 'trashed' }),
+      await addFace(ctx, { ownerId: admin.id, axis: 11, where: 'trashed' }),
+    ];
+
+    await recognizeAll(
+      sut,
+      faces.map(({ faceId }) => faceId),
+    );
+
+    const rows = await db.selectFrom('family_person').select(['faceAssetId', 'thumbnailPath']).execute();
+    for (const row of rows) {
+      expect(row).toEqual({ faceAssetId: null, thumbnailPath: '' });
+    }
+  });
+
+  it('does not start a person from a Locked photo', async () => {
+    const { sut, ctx } = setup(PersonService);
+    const { admin } = await newFamily(ctx);
+    const faces = [
+      await addFace(ctx, { ownerId: admin.id, axis: 12, where: 'locked' }),
+      await addFace(ctx, { ownerId: admin.id, axis: 12, where: 'locked' }),
+      await addFace(ctx, { ownerId: admin.id, axis: 12, where: 'locked' }),
+    ];
+
+    await recognizeAll(
+      sut,
+      faces.map(({ faceId }) => faceId),
+    );
+
+    expect(await db.selectFrom('family_person').select('personGroupId').execute()).toEqual([]);
+  });
+
+  it('makes the first face on a live photo the cover of a new person', async () => {
+    const { sut, ctx } = setup(PersonService);
+    const { admin } = await newFamily(ctx);
+    const faces = [
+      await addFace(ctx, { ownerId: admin.id, axis: 13 }),
+      await addFace(ctx, { ownerId: admin.id, axis: 13 }),
+      await addFace(ctx, { ownerId: admin.id, axis: 13 }),
+    ];
+
+    await recognizeAll(
+      sut,
+      faces.map(({ faceId }) => faceId),
+    );
+
+    const rows = await db.selectFrom('family_person').select('faceAssetId').execute();
+    expect(rows).toHaveLength(1);
+    expect(faces.map(({ faceId }) => faceId)).toContain(rows[0].faceAssetId);
+  });
+});
+
+describe('imported face regions', () => {
+  const tags = {
+    RegionInfo: {
+      AppliedToDimensions: { W: 1000, H: 100, Unit: 'pixel' },
+      RegionList: [{ Type: 'Face', Name: 'Zed', Area: { X: 0.1, Y: 0.4, W: 0.2, H: 0.4, Unit: 'normalized' } }],
+    },
+  };
+
+  it("are imported for a removed member's photo too, and get a cover on it", async () => {
+    const { sut, ctx } = setup(MetadataService);
+    const { admin, member } = await newFamily(ctx);
+    await db.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', member.id).execute();
+    const { asset } = await ctx.newAsset({ ownerId: member.id });
+
+    await (sut as any).applyTaggedFaces(
+      { id: asset.id, ownerId: member.id, clusterGroupId: 'x', faces: [], originalPath: asset.originalPath },
+      tags,
+    );
+
+    const rows = await db.selectFrom('family_person').select(['name', 'faceAssetId']).execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].name).toBe('Zed');
+    const face = await db
+      .selectFrom('asset_face')
+      .select('id')
+      .where('assetId', '=', asset.id)
+      .executeTakeFirstOrThrow();
+    expect(rows[0].faceAssetId).toBe(face.id);
+    expect(admin.id).toBeDefined();
+  });
+});
+
+describe('deleting a face', () => {
+  it("gives a person another cover, or none, when the cover's face is deleted", async () => {
+    const { sut, ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const personGroupId = await repo.createPerson(familyId, { name: 'Amy' });
+    const first = await addFace(ctx, { ownerId: admin.id, personGroupId });
+    const second = await addFace(ctx, { ownerId: admin.id, personGroupId });
+    await repo.update(personGroupId, { faceAssetId: first.faceId, thumbnailPath: '/data/thumbs/people/amy.jpeg' });
+
+    const auth = (await import('test/small.factory.js')).factory.auth({ user: admin });
+    await sut.deleteFace(auth, first.faceId, { force: true });
+    expect((await person(personGroupId)).faceAssetId).toBe(second.faceId);
+
+    await sut.deleteFace(auth, second.faceId, { force: false });
+    expect(await person(personGroupId)).toEqual({ faceAssetId: null, thumbnailPath: '' });
+  });
+});
+
+describe('FamilyPeopleService old files', () => {
+  it('waits for every new picture, and never deletes a file a person still points to', async () => {
+    const { sut, ctx, jobs } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
+      sut: FamilyPeopleService;
+    };
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const personGroupId = await repo.createPerson(familyId, { name: 'Amy' });
+    const { faceId } = await addFace(ctx, { ownerId: admin.id, personGroupId });
+    await repo.update(personGroupId, { faceAssetId: faceId });
+    const metadata = ctx.get(SystemMetadataRepository);
+    await metadata.set(
+      'family-person-file-cleanup' as never,
+      { paths: ['/data/thumbs/old/a.jpeg', '/data/thumbs/people/amy.jpeg'] } as never,
+    );
+
+    // Amy has a cover face but no picture yet: nothing is deleted
+    await sut.queueOldFileCleanup(familyId);
+    expect(jobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
+
+    // once she has one, the old files go; the one she points to stays
+    await repo.update(personGroupId, { thumbnailPath: '/data/thumbs/people/amy.jpeg' });
+    await sut.queueOldFileCleanup(familyId);
+    expect(jobs.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: ['/data/thumbs/old/a.jpeg'] } });
+    expect(await metadata.get('family-person-file-cleanup' as never)).toBeFalsy();
+  });
+});

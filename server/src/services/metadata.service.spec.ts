@@ -93,6 +93,9 @@ describe(MetadataService.name, () => {
 
     mocks.config.getWorker.mockReturnValue(ImmichWorker.Microservices);
     // face regions name people of the family
+    mocks.family.getUploaderFamilyId.mockResolvedValue(familyId);
+    mocks.family.clearPrivateCovers.mockResolvedValue([]);
+    mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
     mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: factory.uuid(), role: FamilyRole.Member });
 
     delete process.env.TZ;
@@ -1575,13 +1578,9 @@ describe(MetadataService.name, () => {
         ],
         [],
       );
-      expect(mocks.person.update).toHaveBeenCalledWith('random-uuid', { faceAssetId: 'random-uuid' });
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.PersonGenerateThumbnail,
-          data: { personGroupId: 'random-uuid' },
-        },
-      ]);
+      // the cover is chosen among faces the family may see, never set directly from the imported face
+      expect(mocks.person.update).not.toHaveBeenCalled();
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(familyId, 'random-uuid');
     });
 
     it('should assign metadata face tags to existing persons', async () => {
@@ -1706,13 +1705,7 @@ describe(MetadataService.name, () => {
             ],
             [],
           );
-          expect(mocks.person.update).toHaveBeenCalledWith('random-uuid', { faceAssetId: 'random-uuid' });
-          expect(mocks.job.queueAll).toHaveBeenCalledWith([
-            {
-              name: JobName.PersonGenerateThumbnail,
-              data: { personGroupId: 'random-uuid' },
-            },
-          ]);
+          expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(familyId, 'random-uuid');
         },
       );
     });

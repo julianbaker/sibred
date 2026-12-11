@@ -276,6 +276,15 @@ export class FamilyPeopleService extends BaseService {
           })),
         };
       },
+      () => ({
+        familyId: membership.familyId,
+        userId: auth.user.id,
+        action: FamilyHistoryAction.PersonMerge,
+        entityType: 'person',
+        entityId: targetId,
+        before: { merged },
+        after: values,
+      }),
     );
     if (result.mergedIds.length === 0) {
       return [];
@@ -283,7 +292,6 @@ export class FamilyPeopleService extends BaseService {
     if (result.files.length > 0) {
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: result.files } });
     }
-    await this.recordHistory(membership, auth, FamilyHistoryAction.PersonMerge, targetId, { merged }, values);
     await this.repairCovers(membership.familyId, targetId);
     return result.mergedIds;
   }
@@ -762,10 +770,10 @@ export class FamilyPeopleService extends BaseService {
     }
     try {
       await this.logFoldReport();
-      await this.queueOldFileCleanup();
       const family = await this.familyRepository.getAnyFamily();
       if (family) {
         await this.repairCovers(family.id);
+        await this.queueOldFileCleanup(family.id);
       }
     } catch (error) {
       this.logger.error(`Family people could not be brought up to date at startup: ${error}`);
@@ -783,13 +791,26 @@ export class FamilyPeopleService extends BaseService {
     }
   }
 
-  /** The picture files of the per-member person copies the upgrade deleted, deleted by a job in batches. */
-  private async queueOldFileCleanup() {
+  /**
+  The picture files of the per-member person copies the upgrade deleted, deleted by a job in batches. They wait
+  until every person who can have a picture has a new one (so nobody is left without), and a file that a person
+  still points to is never deleted. Called at startup and after each picture is cut.
+  */
+  async queueOldFileCleanup(familyId: string) {
     const stored = await this.systemMetadataRepository.get(SystemMetadataKey.FamilyPersonFileCleanup);
-    const list = stored?.paths ?? [];
-    if (list.length === 0) {
+    const stale = stored?.paths ?? [];
+    if (stale.length === 0) {
+      if (stored) {
+        await this.systemMetadataRepository.delete(SystemMetadataKey.FamilyPersonFileCleanup);
+      }
       return;
     }
+    const pending = await this.familyRepository.getPeopleWithoutCover(familyId);
+    if (pending.length > 0) {
+      return;
+    }
+    const referenced = await this.familyRepository.getReferencedPicturePaths(stale);
+    const list = stale.filter((path) => !referenced.has(path));
     for (let index = 0; index < list.length; index += 500) {
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: list.slice(index, index + 500) } });
     }

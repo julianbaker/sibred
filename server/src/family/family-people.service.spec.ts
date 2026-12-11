@@ -287,9 +287,15 @@ describe(FamilyPeopleService.name, () => {
     });
 
     it('records the merge, deletes the merged pictures and repairs the covers once a source has merged', async () => {
-      mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [source], files: ['/thumbs/source.jpeg'] });
+      let history: unknown;
+      mocks.family.mergeFamilyPeople.mockImplementation((_family, _target, _sources, _build, record) => {
+        history = record?.();
+        return Promise.resolve({ mergedIds: [source], files: ['/thumbs/source.jpeg'] });
+      });
       await expect(sut.merge(auth, target, [source])).resolves.toEqual([source]);
-      expect(mocks.family.addHistory).toHaveBeenCalledWith(expect.objectContaining({ entityId: target }));
+      // the history is written by the merge's own transaction, not afterwards
+      expect(history).toEqual(expect.objectContaining({ entityId: target }));
+      expect(mocks.family.addHistory).not.toHaveBeenCalled();
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.FileDelete,
         data: { files: ['/thumbs/source.jpeg'] },

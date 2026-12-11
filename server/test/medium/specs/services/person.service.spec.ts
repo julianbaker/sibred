@@ -409,6 +409,82 @@ describe(PersonService.name, () => {
       expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', source).execute()).toEqual([]);
     });
 
+    it('repoints an invite link and an invite request for a merged person to the person they became', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [target, source] = [
+        await repository.createPerson(familyId, { name: 'Amy' }),
+        await repository.createPerson(familyId, { name: 'Amelia' }),
+      ];
+      const invite = await ctx.database
+        .insertInto('family_invite')
+        .values({
+          familyId,
+          tokenHash: Buffer.from(factory.uuid()),
+          role: FamilyRole.Member,
+          expiresAt: new Date(Date.now() + 86_400_000),
+          personId: source,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const request = await ctx.database
+        .insertInto('family_invite_request')
+        .values({ familyId, requestedById: users[1].id, name: 'Amelia', personId: source })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+
+      await sut.mergePeople(auths[0], { ids: [target, source] });
+
+      expect(
+        (
+          await ctx.database
+            .selectFrom('family_invite')
+            .select('personId')
+            .where('id', '=', invite.id)
+            .executeTakeFirstOrThrow()
+        ).personId,
+      ).toBe(target);
+      expect(
+        (
+          await ctx.database
+            .selectFrom('family_invite_request')
+            .select('personId')
+            .where('id', '=', request.id)
+            .executeTakeFirstOrThrow()
+        ).personId,
+      ).toBe(target);
+    });
+
+    it('records the merge in the history, in the same step', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [target, source] = [
+        await repository.createPerson(familyId, { name: 'Amy' }),
+        await repository.createPerson(familyId, { name: 'Amelia' }),
+      ];
+
+      await sut.mergePeople(auths[0], { ids: [target, source] });
+
+      const history = await ctx.database
+        .selectFrom('family_history')
+        .select(['action', 'entityId'])
+        .where('entityId', '=', target)
+        .execute();
+      expect(history).toEqual([{ action: 'person.merge', entityId: target }]);
+    });
+
+    it('refuses when the person to keep cannot be changed, and merges nothing', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [source] = [await repository.createPerson(familyId, { name: 'Amelia' })];
+
+      await expect(sut.mergePeople(auths[0], { ids: [factory.uuid(), source] })).rejects.toThrow();
+      expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
+    });
+
     it('is refused for a viewer', async () => {
       const { ctx, sut } = setup();
       const { familyId, auths } = await newFamily(ctx);

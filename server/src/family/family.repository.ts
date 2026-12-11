@@ -142,6 +142,17 @@ export class FamilyRepository {
       .executeTakeFirst();
   }
 
+  /** The family a photo's uploader belongs to, including an uploader who was removed (their photos stay the family's). */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async getUploaderFamilyId(userId: string): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom('family_member')
+      .select('family_member.familyId')
+      .where('family_member.userId', '=', userId)
+      .executeTakeFirst();
+    return row?.familyId;
+  }
+
   /**
   Everyone whose uploads belong to this user's family (the user, the other current members, and removed members:
   their photos stay in the family). Empty when the user is not a current member. This is the one list the family's
@@ -1813,6 +1824,8 @@ export class FamilyRepository {
       relations: Awaited<ReturnType<FamilyRepository['getRelations']>>,
       mergedIds: string[],
     ) => { values: Updateable<FamilyPersonTable>; relations: Omit<Insertable<FamilyRelationTable>, 'familyId'>[] },
+    /** The history entry for the merge, written in the same transaction (called once the merge has been planned). */
+    history?: () => Insertable<FamilyHistoryTable>,
   ): Promise<{ mergedIds: string[]; files: string[] }> {
     if (sourceIds.length === 0) {
       return { mergedIds: [], files: [] };
@@ -1886,12 +1899,26 @@ export class FamilyRepository {
         )
         .onConflict((oc) => oc.doNothing())
         .execute();
+      // an invite link that was for a merged person is now for the person they became
+      await trx
+        .updateTable('family_invite')
+        .set({ personId: targetId })
+        .where('personId', '=', anyUuid(mergedIds))
+        .execute();
+      await trx
+        .updateTable('family_invite_request')
+        .set({ personId: targetId })
+        .where('personId', '=', anyUuid(mergedIds))
+        .execute();
       await trx
         .deleteFrom('family_person')
         .where('familyId', '=', familyId)
         .where('personGroupId', '=', anyUuid(mergedIds))
         .execute();
       await trx.deleteFrom('person_group').where('id', '=', anyUuid(mergedIds)).execute();
+      if (history) {
+        await trx.insertInto('family_history').values(history()).execute();
+      }
       const files = sources
         .filter((source) => source.thumbnailPath && source !== adopted)
         .map((source) => source.thumbnailPath);
@@ -2358,6 +2385,13 @@ export class FamilyRepository {
               'in',
               FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
             )
+            // a pet's cover is a pet's face, a person's is a person's (a pet box is never someone's picture)
+            .where(
+              sql<boolean>`("asset_face"."sourceType"::text = 'pet') = exists (
+                select 1 from "asset_face" pf
+                where pf."personGroupId" = "family_person"."personGroupId" and pf."sourceType"::text = 'pet'
+              )`,
+            )
             .orderBy(
               sql`("asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1") * ("asset_face"."boundingBoxY2" - "asset_face"."boundingBoxY1")`,
               'desc',
@@ -2395,6 +2429,25 @@ export class FamilyRepository {
       .orderBy('asset_face.id')
       .limit(1)
       .executeTakeFirst();
+  }
+
+  /** Which of these picture files a family person still points to. */
+  async getReferencedPicturePaths(paths: string[]): Promise<Set<string>> {
+    if (paths.length === 0) {
+      return new Set();
+    }
+    const found = new Set<string>();
+    for (let index = 0; index < paths.length; index += 5000) {
+      const rows = await this.db
+        .selectFrom('family_person')
+        .select('family_person.thumbnailPath')
+        .where('family_person.thumbnailPath', 'in', paths.slice(index, index + 5000))
+        .execute();
+      for (const { thumbnailPath } of rows) {
+        found.add(thumbnailPath);
+      }
+    }
+    return found;
   }
 
   /** Sets the person's cover face; its picture is cut again by the thumbnail job. */

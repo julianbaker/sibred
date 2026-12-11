@@ -208,8 +208,7 @@ describe(PersonService.name, () => {
       const [a, b] = [newUuid(), newUuid()];
       // the access layer refuses a Viewer the merge permission
       allowPeople();
-      const results = await sut.mergePeople(auth, { ids: [a, b] });
-      expect(results.every((result) => !result.success)).toBe(true);
+      await expect(sut.mergePeople(auth, { ids: [a, b] })).rejects.toBeInstanceOf(BadRequestException);
       expect(mocks.family.mergeFamilyPeople).not.toHaveBeenCalled();
     });
 
@@ -546,7 +545,19 @@ describe(PersonService.name, () => {
         target.personGroupId,
         [source.personGroupId],
         expect.any(Function),
+        expect.any(Function),
       );
+    });
+
+    it('should refuse when the person to keep is not accessible, instead of keeping another', async () => {
+      const auth = AuthFactory.create();
+      const [target, source] = [PersonFactory.create(), PersonFactory.create()];
+      allowPeople(source.personGroupId);
+
+      await expect(sut.mergePeople(auth, { ids: [target.personGroupId, source.personGroupId] })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(mocks.family.mergeFamilyPeople).not.toHaveBeenCalled();
     });
 
     it('should refuse to merge a person into themselves', async () => {
@@ -645,7 +656,9 @@ describe(PersonService.name, () => {
       const face = AssetFaceFactory.from().person().build();
       const person = PersonFactory.create();
 
-      mocks.person.getAll.mockReturnValue(makeStream([face.person!, person]));
+      mocks.person.getAll.mockReturnValue(
+        makeStream([face.person!, person].map((row) => ({ ...row, familyId: newUuid() }))),
+      );
       mocks.person.getAllFaces.mockReturnValue(makeStream([face]));
       mocks.assetJob.streamForDetectFacesJob.mockReturnValue(makeStream([asset]));
       mocks.person.getAllWithoutFaces.mockResolvedValue([person]);
@@ -824,7 +837,9 @@ describe(PersonService.name, () => {
         failed: 0,
         delayed: 0,
       });
-      mocks.person.getAll.mockReturnValue(makeStream([face.person!, person]));
+      mocks.person.getAll.mockReturnValue(
+        makeStream([face.person!, person].map((row) => ({ ...row, familyId: newUuid() }))),
+      );
       mocks.person.getAllFaces.mockReturnValue(makeStream([face]));
       mocks.person.getAllWithoutFaces.mockResolvedValue([person]);
       mocks.person.delete.mockResolvedValue([person]);

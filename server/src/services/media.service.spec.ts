@@ -22,7 +22,6 @@ import {
 } from 'src/enum.js';
 import { MediaService } from 'src/services/media.service.js';
 import type { AudioStreamInfo, JobCounts, RawImageInfo, VideoFormat, VideoStreamInfo } from 'src/types.js';
-import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
 import { probeStub } from 'test/fixtures/media.stub.js';
@@ -56,7 +55,7 @@ describe(MediaService.name, () => {
       const person = PersonFactory.create({ faceAssetId: newUuid() });
       mocks.assetJob.streamForThumbnailJob.mockReturnValue(makeStream([asset]));
 
-      mocks.person.getAll.mockReturnValue(makeStream([person]));
+      mocks.person.getAll.mockReturnValue(makeStream([{ ...person, familyId: newUuid() }]));
 
       await sut.handleQueueGenerateThumbnails({ force: true });
 
@@ -116,21 +115,27 @@ describe(MediaService.name, () => {
       ];
 
       mocks.assetJob.streamForThumbnailJob.mockReturnValue(makeStream([AssetFactory.create()]));
-      mocks.person.getAll.mockReturnValue(makeStream([person1, person2]));
-      mocks.person.getRandomFace.mockResolvedValueOnce(AssetFaceFactory.create());
+      const familyId = newUuid();
+      mocks.person.getAll.mockReturnValue(makeStream([person1, person2].map((person) => ({ ...person, familyId }))));
+      // only the one with a face the family may see gets a cover (and its picture queued by the repair)
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValueOnce([
+        { personGroupId: person1.personGroupId, faceAssetId: null, thumbnailPath: '', faceId: newUuid() },
+      ]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValueOnce([]);
 
       await sut.handleQueueGenerateThumbnails({ force: false });
 
       expect(mocks.assetJob.streamForThumbnailJob).toHaveBeenCalledWith({ force: false, fullsizeEnabled: false });
       expect(mocks.person.getAll).toHaveBeenCalledWith({ thumbnailPath: '' });
-      expect(mocks.person.getRandomFace).toHaveBeenCalled();
-      expect(mocks.person.update).toHaveBeenCalledTimes(1);
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.PersonGenerateThumbnail,
-          data: { personGroupId: person1.personGroupId },
-        },
-      ]);
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(familyId, person1.personGroupId);
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(familyId, person2.personGroupId);
+      expect(mocks.family.setPersonCover).toHaveBeenCalledTimes(1);
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.PersonGenerateThumbnail,
+        data: { personGroupId: person1.personGroupId },
+      });
+      expect(mocks.person.update).not.toHaveBeenCalled();
     });
 
     it('should queue all assets with missing resize path', async () => {
@@ -1610,6 +1615,21 @@ describe(MediaService.name, () => {
     it('should skip a person not found', async () => {
       await sut.handleGeneratePersonThumbnail({ personGroupId: 'person-group-1' });
       expect(mocks.media.generateThumbnail).not.toHaveBeenCalled();
+    });
+
+    it('should not cut a picture from a face the family cannot see, and look for another face', async () => {
+      mocks.person.getDataForThumbnailGenerationJob.mockResolvedValue(void 0);
+      mocks.person.getFamilyIdOfPerson.mockResolvedValue({ familyId: 'family-1' });
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
+
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: 'person-group-1' })).resolves.toBe(
+        JobStatus.Skipped,
+      );
+
+      expect(mocks.media.generateThumbnail).not.toHaveBeenCalled();
+      expect(mocks.family.clearPrivateCovers).toHaveBeenCalledWith('family-1', 'person-group-1');
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith('family-1', 'person-group-1');
     });
 
     it('should skip a person without a face asset id', async () => {

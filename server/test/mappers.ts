@@ -60,6 +60,7 @@ export const getForFacialRecognitionJob = (
   face: ReturnType<AssetFaceFactory['build']>,
   asset:
     | (Pick<Selectable<AssetTable>, 'ownerId' | 'visibility' | 'fileCreatedAt'> & {
+        deletedAt?: Date | null;
         clusterGroupId?: string;
         familyId?: string;
       })
@@ -72,6 +73,7 @@ export const getForFacialRecognitionJob = (
         clusterGroupId: asset.clusterGroupId ?? newUuid(),
         familyId: asset.familyId ?? FAMILY_ID,
         visibility: asset.visibility,
+        deletedAt: asset.deletedAt ? asset.deletedAt.toISOString() : null,
         fileCreatedAt: asset.fileCreatedAt.toISOString(),
       }
     : null,

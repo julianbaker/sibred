@@ -249,7 +249,12 @@ export class PersonRepository {
   getAll(options: GetAllPeopleOptions = {}) {
     return this.db
       .selectFrom('family_person')
-      .select(['family_person.personGroupId', 'family_person.faceAssetId', 'family_person.thumbnailPath'])
+      .select([
+        'family_person.personGroupId',
+        'family_person.familyId',
+        'family_person.faceAssetId',
+        'family_person.thumbnailPath',
+      ])
       .$if(options.thumbnailPath !== undefined, (qb) =>
         qb.where('family_person.thumbnailPath', '=', options.thumbnailPath!),
       )
@@ -439,6 +444,7 @@ export class PersonRepository {
             .select([
               'asset.ownerId',
               'asset.visibility',
+              'asset.deletedAt',
               'asset.fileCreatedAt',
               'user.clusterGroupId',
               'family_member.familyId',
@@ -453,28 +459,54 @@ export class PersonRepository {
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
-  getDataForThumbnailGenerationJob(personGroupId: string) {
+  getFamilyIdOfPerson(personGroupId: string) {
     return this.db
       .selectFrom('family_person')
-      .innerJoin('asset_face', 'asset_face.id', 'family_person.faceAssetId')
-      .innerJoin('asset', 'asset_face.assetId', 'asset.id')
-      .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
-      .select([
-        'family_person.thumbnailPath',
-        'asset_face.boundingBoxX1 as x1',
-        'asset_face.boundingBoxY1 as y1',
-        'asset_face.boundingBoxX2 as x2',
-        'asset_face.boundingBoxY2 as y2',
-        'asset_face.imageWidth as oldWidth',
-        'asset_face.imageHeight as oldHeight',
-        'asset.type',
-        'asset.originalPath',
-        'asset_exif.orientation as exifOrientation',
-      ])
-      .select((eb) => withFilePath(eb, AssetFileType.Preview).as('previewPath'))
+      .select('family_person.familyId')
       .where('family_person.personGroupId', '=', personGroupId)
-      .where('asset_face.deletedAt', 'is', null)
       .executeTakeFirst();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getDataForThumbnailGenerationJob(personGroupId: string) {
+    return (
+      this.db
+        .selectFrom('family_person')
+        .innerJoin('asset_face', 'asset_face.id', 'family_person.faceAssetId')
+        .innerJoin('asset', 'asset_face.assetId', 'asset.id')
+        .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+        .select([
+          'family_person.familyId',
+          'family_person.thumbnailPath',
+          'asset_face.boundingBoxX1 as x1',
+          'asset_face.boundingBoxY1 as y1',
+          'asset_face.boundingBoxX2 as x2',
+          'asset_face.boundingBoxY2 as y2',
+          'asset_face.imageWidth as oldWidth',
+          'asset_face.imageHeight as oldHeight',
+          'asset.type',
+          'asset.originalPath',
+          'asset_exif.orientation as exifOrientation',
+        ])
+        .select((eb) => withFilePath(eb, AssetFileType.Preview).as('previewPath'))
+        .where('family_person.personGroupId', '=', personGroupId)
+        // a picture is only ever cut from a face the family may see: no private, hidden or trashed photo
+        .where('asset_face.deletedAt', 'is', null)
+        .where('asset_face.isVisible', 'is', true)
+        .where(
+          'asset_face.assetVisibility',
+          'in',
+          FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
+        )
+        .where('asset_face.assetDeletedAt', 'is', null)
+        .where('asset_face.ownerId', 'in', (eb) =>
+          eb
+            .selectFrom('family_member')
+            .select('family_member.userId')
+            .whereRef('family_member.familyId', '=', 'family_person.familyId'),
+        )
+        .executeTakeFirst()
+    );
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
@@ -667,17 +699,6 @@ export class PersonRepository {
       .where('asset_face.personGroupId', 'in', personGroupIds)
       .where('asset_face.deletedAt', 'is', null)
       .execute();
-  }
-
-  @GenerateSql({ params: [DummyValue.UUID] })
-  getRandomFace(personGroupId: string) {
-    return this.db
-      .selectFrom('asset_face')
-      .selectAll('asset_face')
-      .where('asset_face.personGroupId', '=', personGroupId)
-      .where('asset_face.deletedAt', 'is', null)
-      .where('asset_face.isVisible', 'is', true)
-      .executeTakeFirst();
   }
 
   @GenerateSql()

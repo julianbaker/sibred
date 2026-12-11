@@ -613,7 +613,9 @@ export class PersonService extends BaseService {
 
       if (!personGroupId && isCore) {
         // a new person: their person group and the family's one record of them, nothing per member
-        personGroupId = await this.personRepository.createPerson(familyId, { faceAssetId: face.id });
+        // the face is their cover only on a live photo; anything else is given a cover by the thumbnail job
+        const live = !face.asset.deletedAt;
+        personGroupId = await this.personRepository.createPerson(familyId, live ? { faceAssetId: face.id } : {});
         this.logger.log(`Created person ${personGroupId} for face ${id}`);
         await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
       }
@@ -650,14 +652,18 @@ export class PersonService extends BaseService {
     );
 
     // the first person is kept; the others fold into them family-wide, faces, stars, relations and all, at once
-    const [targetId, ...sourceIds] = ids.filter((id) => allowed.has(id));
-    if (targetId) {
-      results.set(targetId, { id: targetId, success: true });
-      const merged = await BaseService.create(FamilyPeopleService, this).merge(auth, targetId, sourceIds);
-      for (const id of merged) {
-        results.set(id, { id, success: true });
-        this.logger.log(`Merged ${id} into ${targetId}`);
-      }
+    // (a first person who can't be changed is an error: the merge never silently keeps someone else)
+    const [requestedTarget, ...requestedSources] = ids;
+    if (!allowed.has(requestedTarget)) {
+      throw new BadRequestException('The person to keep was not found, or you cannot change them');
+    }
+    const targetId = requestedTarget;
+    const sourceIds = requestedSources.filter((id) => allowed.has(id));
+    results.set(targetId, { id: targetId, success: true });
+    const merged = await BaseService.create(FamilyPeopleService, this).merge(auth, targetId, sourceIds);
+    for (const id of merged) {
+      results.set(id, { id, success: true });
+      this.logger.log(`Merged ${id} into ${targetId}`);
     }
 
     return results.values().toArray();
@@ -743,7 +749,15 @@ export class PersonService extends BaseService {
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
-    return dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id);
+    const face = await this.personRepository.getFaceById(id, { viewingUserId: auth.user.id });
+    await (dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id));
+
+    // a person whose cover was this face gets another face (or none) and a new picture
+    if (!face.personGroupId) {
+      return;
+    }
+    const { familyId } = await this.requireMembership(auth);
+    await BaseService.create(FamilyPeopleService, this).repairCovers(familyId, face.personGroupId);
   }
 
   private vacuum(...tables: (keyof DB)[]): Promise<unknown> {

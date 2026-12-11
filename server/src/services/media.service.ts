@@ -24,6 +24,7 @@ import {
   VideoCodec,
   VideoContainer,
 } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { BoundingBox } from 'src/repositories/machine-learning.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -93,12 +94,9 @@ export class MediaService extends BaseService {
       for (const person of people) {
         const { personGroupId } = person;
         if (!person.faceAssetId) {
-          const face = await this.personRepository.getRandomFace(personGroupId);
-          if (!face) {
-            continue;
-          }
-
-          await this.personRepository.update(personGroupId, { faceAssetId: face.id });
+          // only a face the family may see becomes a cover (it queues the picture job itself)
+          await BaseService.create(FamilyPeopleService, this).repairCovers(person.familyId, personGroupId);
+          continue;
         }
 
         jobs.push({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
@@ -390,8 +388,15 @@ export class MediaService extends BaseService {
     const { image } = await this.getConfig({ withCache: true });
     const data = await this.personRepository.getDataForThumbnailGenerationJob(personGroupId);
     if (!data) {
-      this.logger.error(`Could not generate person thumbnail for ${personGroupId}: missing data`);
-      return JobStatus.Failed;
+      // the cover is gone or no longer on a photo the family may see: forget it, and cut a picture from a face
+      // that is (nothing is served for a person who has none)
+      const person = await this.personRepository.getFamilyIdOfPerson(personGroupId);
+      if (!person) {
+        this.logger.error(`Could not generate person thumbnail for ${personGroupId}: missing data`);
+        return JobStatus.Failed;
+      }
+      await BaseService.create(FamilyPeopleService, this).repairCovers(person.familyId, personGroupId);
+      return JobStatus.Skipped;
     }
 
     const { x1, y1, x2, y2, oldWidth, oldHeight, exifOrientation, previewPath, originalPath } = data;
@@ -448,6 +453,8 @@ export class MediaService extends BaseService {
       // the picture used to live in a user's folder: the new one is the person's own
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [previousPath] } });
     }
+    // after an upgrade, the old pictures are deleted once everyone has a new one
+    await BaseService.create(FamilyPeopleService, this).queueOldFileCleanup(data.familyId);
 
     return JobStatus.Success;
   }
