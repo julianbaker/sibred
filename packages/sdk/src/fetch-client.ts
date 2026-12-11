@@ -3873,58 +3873,6 @@ export type SyncAssetExifV1 = {
     /** Time zone */
     timeZone: string | null;
 };
-export type SyncAssetFaceDeleteV1 = {
-    /** Asset face ID */
-    assetFaceId: string;
-};
-export type SyncAssetFaceV1 = {
-    /** Asset ID */
-    assetId: string;
-    /** Bounding box X1 */
-    boundingBoxX1: number;
-    /** Bounding box X2 */
-    boundingBoxX2: number;
-    /** Bounding box Y1 */
-    boundingBoxY1: number;
-    /** Bounding box Y2 */
-    boundingBoxY2: number;
-    /** Asset face ID */
-    id: string;
-    /** Image height */
-    imageHeight: number;
-    /** Image width */
-    imageWidth: number;
-    /** Person ID */
-    personId: string | null;
-    /** Source type */
-    sourceType: string;
-};
-export type SyncAssetFaceV3 = {
-    /** Asset ID */
-    assetId: string;
-    /** Bounding box X1 */
-    boundingBoxX1: number;
-    /** Bounding box X2 */
-    boundingBoxX2: number;
-    /** Bounding box Y1 */
-    boundingBoxY1: number;
-    /** Bounding box Y2 */
-    boundingBoxY2: number;
-    /** Face deleted at */
-    deletedAt: string | null;
-    /** Asset face ID */
-    id: string;
-    /** Image height */
-    imageHeight: number;
-    /** Image width */
-    imageWidth: number;
-    /** Is the face visible in the asset */
-    isVisible: boolean;
-    /** Person ID */
-    personId: string | null;
-    /** Source type */
-    sourceType: string;
-};
 export type SyncAssetMetadataDeleteV1 = {
     /** Asset ID */
     assetId: string;
@@ -9536,10 +9484,6 @@ export enum SyncEntityType {
     MemoryToAssetDeleteV1 = "MemoryToAssetDeleteV1",
     StackV1 = "StackV1",
     StackDeleteV1 = "StackDeleteV1",
-    AssetFaceV1 = "AssetFaceV1",
-    AssetFaceV2 = "AssetFaceV2",
-    AssetFaceV3 = "AssetFaceV3",
-    AssetFaceDeleteV1 = "AssetFaceDeleteV1",
     UserMetadataV1 = "UserMetadataV1",
     UserMetadataDeleteV1 = "UserMetadataDeleteV1",
     SyncAckV1 = "SyncAckV1",
@@ -9568,9 +9512,6 @@ export enum SyncRequestType {
     MemoryToAssetsV2 = "MemoryToAssetsV2",
     StacksV1 = "StacksV1",
     UsersV1 = "UsersV1",
-    AssetFacesV1 = "AssetFacesV1",
-    AssetFacesV2 = "AssetFacesV2",
-    AssetFacesV3 = "AssetFacesV3",
     UserMetadataV1 = "UserMetadataV1"
 }
 export enum AssetOrderBy {

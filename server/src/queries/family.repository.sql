@@ -1136,6 +1136,7 @@ where
 -- FamilyRepository.getPeopleWithoutCover
 select
   "family_person"."personGroupId",
+  "family_person"."name",
   "family_person"."faceAssetId",
   "family_person"."thumbnailPath",
   "cover"."faceId"

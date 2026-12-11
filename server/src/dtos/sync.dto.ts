@@ -324,31 +324,6 @@ const SyncStackDeleteV1Schema = z
   .object({ stackId: z.uuidv4().describe('Stack ID') })
   .meta({ id: 'SyncStackDeleteV1' });
 
-const SyncAssetFaceV1Schema = z
-  .object({
-    id: z.uuidv4().describe('Asset face ID'),
-    assetId: z.uuidv4().describe('Asset ID'),
-    personId: z.string().nullable().describe('Person ID'),
-    imageWidth: z.int().describe('Image width'),
-    imageHeight: z.int().describe('Image height'),
-    boundingBoxX1: z.int().describe('Bounding box X1'),
-    boundingBoxY1: z.int().describe('Bounding box Y1'),
-    boundingBoxX2: z.int().describe('Bounding box X2'),
-    boundingBoxY2: z.int().describe('Bounding box Y2'),
-    sourceType: z.string().describe('Source type'),
-  })
-  .meta({ id: 'SyncAssetFaceV1' });
-
-// same shape as V2, but scoped to the whole cluster group instead of the user's own assets
-const SyncAssetFaceV3Schema = SyncAssetFaceV1Schema.extend({
-  deletedAt: isoDatetimeToDate.nullable().describe('Face deleted at'),
-  isVisible: z.boolean().describe('Is the face visible in the asset'),
-}).meta({ id: 'SyncAssetFaceV3' });
-
-const SyncAssetFaceDeleteV1Schema = z
-  .object({ assetFaceId: z.uuidv4().describe('Asset face ID') })
-  .meta({ id: 'SyncAssetFaceDeleteV1' });
-
 const SyncUserMetadataV1Schema = z
   .object({
     userId: z.uuidv4().describe('User ID'),
@@ -420,12 +395,6 @@ class SyncStackDeleteV1 extends createZodDto(SyncStackDeleteV1Schema) {}
 @ExtraModel()
 @ExtraModel()
 @ExtraModel()
-class SyncAssetFaceV1 extends createZodDto(SyncAssetFaceV1Schema) {}
-@ExtraModel()
-class SyncAssetFaceV3 extends createZodDto(SyncAssetFaceV3Schema) {}
-@ExtraModel()
-class SyncAssetFaceDeleteV1 extends createZodDto(SyncAssetFaceDeleteV1Schema) {}
-@ExtraModel()
 class SyncUserMetadataV1 extends createZodDto(SyncUserMetadataV1Schema) {}
 @ExtraModel()
 class SyncUserMetadataDeleteV1 extends createZodDto(SyncUserMetadataDeleteV1Schema) {}
@@ -473,10 +442,6 @@ export type SyncItem = {
   [SyncEntityType.MemoryToAssetDeleteV1]: SyncMemoryAssetDeleteV1;
   [SyncEntityType.StackV1]: SyncStackV1;
   [SyncEntityType.StackDeleteV1]: SyncStackDeleteV1;
-  [SyncEntityType.AssetFaceV1]: SyncAssetFaceV1;
-  [SyncEntityType.AssetFaceV2]: SyncAssetFaceV3;
-  [SyncEntityType.AssetFaceV3]: SyncAssetFaceV3;
-  [SyncEntityType.AssetFaceDeleteV1]: SyncAssetFaceDeleteV1;
   [SyncEntityType.UserMetadataV1]: SyncUserMetadataV1;
   [SyncEntityType.UserMetadataDeleteV1]: SyncUserMetadataDeleteV1;
   [SyncEntityType.SyncAckV1]: SyncAckV1;

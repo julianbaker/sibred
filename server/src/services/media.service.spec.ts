@@ -120,7 +120,7 @@ describe(MediaService.name, () => {
       // only the one with a face the family may see gets a cover (and its picture queued by the repair)
       mocks.family.clearPrivateCovers.mockResolvedValue([]);
       mocks.family.getPeopleWithoutCover.mockResolvedValueOnce([
-        { personGroupId: person1.personGroupId, faceAssetId: null, thumbnailPath: '', faceId: newUuid() },
+        { personGroupId: person1.personGroupId, name: '', faceAssetId: null, thumbnailPath: '', faceId: newUuid() },
       ]);
       mocks.family.getPeopleWithoutCover.mockResolvedValueOnce([]);
 

@@ -473,6 +473,14 @@ where
   "asset_face"."id" = $2
   and "asset_face"."deletedAt" is null
 
+-- PersonRepository.getFacePersonGroupId
+select
+  "asset_face"."personGroupId"
+from
+  "asset_face"
+where
+  "asset_face"."id" = $1
+
 -- PersonRepository.getFaceForFacialRecognitionJob
 select
   "asset_face"."id",

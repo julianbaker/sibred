@@ -749,11 +749,11 @@ export class PersonService extends BaseService {
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
-    const face = await this.personRepository.getFaceById(id, { viewingUserId: auth.user.id });
+    const face = await this.personRepository.getFacePersonGroupId(id);
     await (dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id));
 
     // a person whose cover was this face gets another face (or none) and a new picture
-    if (!face.personGroupId) {
+    if (!face?.personGroupId) {
       return;
     }
     const { familyId } = await this.requireMembership(auth);

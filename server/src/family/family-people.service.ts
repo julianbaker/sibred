@@ -793,8 +793,9 @@ export class FamilyPeopleService extends BaseService {
 
   /**
   The picture files of the per-member person copies the upgrade deleted, deleted by a job in batches. They wait
-  until every person who can have a picture has a new one (so nobody is left without), and a file that a person
-  still points to is never deleted. Called at startup and after each picture is cut.
+  never block on a picture that cannot be cut (a missing preview file fails on every attempt): a person still
+  without one is named in the log, and a file that a person still points to is never deleted. Called at startup and
+  after each picture is cut.
   */
   async queueOldFileCleanup(familyId: string) {
     const stored = await this.systemMetadataRepository.get(SystemMetadataKey.FamilyPersonFileCleanup);
@@ -806,8 +807,11 @@ export class FamilyPeopleService extends BaseService {
       return;
     }
     const pending = await this.familyRepository.getPeopleWithoutCover(familyId);
-    if (pending.length > 0) {
-      return;
+    for (const person of pending) {
+      this.logger.warn(
+        `Person ${person.personGroupId}${person.name ? ` ("${person.name}")` : ''} has no picture yet; ` +
+          'deleting the old per-member picture files anyway',
+      );
     }
     const referenced = await this.familyRepository.getReferencedPicturePaths(stale);
     const list = stale.filter((path) => !referenced.has(path));

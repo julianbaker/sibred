@@ -429,6 +429,16 @@ export class PersonRepository {
       .executeTakeFirstOrThrow();
   }
 
+  /** The person a face belongs to, whether or not the face was soft-deleted (a forced delete removes those too). */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getFacePersonGroupId(id: string) {
+    return this.db
+      .selectFrom('asset_face')
+      .select('asset_face.personGroupId')
+      .where('asset_face.id', '=', id)
+      .executeTakeFirst();
+  }
+
   /** The face to recognize, with the photo's owner and the family that owner belongs to (a removed member still does). */
   @GenerateSql({ params: [DummyValue.UUID] })
   getFaceForFacialRecognitionJob(id: string) {

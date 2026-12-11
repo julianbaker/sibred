@@ -58,7 +58,7 @@ export class SyncRepository {
   asset: AssetSync;
   assetExif: AssetExifSync;
   assetEdit: AssetEditSync;
-  assetFace: AssetFaceSync;
+  assetFace: AssetFaceAuditCleanup;
   assetMetadata: AssetMetadataSync;
   assetOcr: AssetOcrSync;
   authUser: AuthUserSync;
@@ -78,7 +78,7 @@ export class SyncRepository {
     this.asset = new AssetSync(this.db);
     this.assetExif = new AssetExifSync(this.db);
     this.assetEdit = new AssetEditSync(this.db);
-    this.assetFace = new AssetFaceSync(this.db);
+    this.assetFace = new AssetFaceAuditCleanup(this.db);
     this.assetMetadata = new AssetMetadataSync(this.db);
     this.assetOcr = new AssetOcrSync(this.db);
     this.authUser = new AuthUserSync(this.db);
@@ -432,63 +432,10 @@ class AuthUserSync extends BaseSync {
   }
 }
 
-/** A photo uploaded by this user or by anyone in their family (people and faces belong to the family). */
-const ownedByFamilyOf = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
-  eb.or([
-    eb('asset.ownerId', '=', userId),
-    eb('asset.ownerId', 'in', (qb) =>
-      qb
-        .selectFrom('family_member as uploader')
-        .select('uploader.userId')
-        .where('uploader.familyId', 'in', (inner) =>
-          inner.selectFrom('family_member as me').select('me.familyId').where('me.userId', '=', userId),
-        ),
-    ),
-  ]);
-
-class AssetFaceSync extends BaseSync {
-  // TODO(v5) drop when AssetFacesV2 is removed
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletesV2(options: SyncQueryOptions) {
-    return this.auditQuery('asset_face_audit', options)
-      .select(['asset_face_audit.id', 'assetFaceId'])
-      .leftJoin('asset', 'asset.id', 'asset_face_audit.assetId')
-      .where('asset.ownerId', '=', options.userId)
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletesV3(options: SyncQueryOptions) {
-    return this.auditQuery('asset_face_audit', options)
-      .select(['asset_face_audit.id', 'assetFaceId'])
-      .innerJoin('asset', 'asset.id', 'asset_face_audit.assetId')
-      .where((eb) => ownedByFamilyOf(eb, options.userId))
-      .stream();
-  }
-
+// Face sync was removed; the audit table is still filled by its trigger, so keep pruning it.
+class AssetFaceAuditCleanup extends BaseSync {
   cleanupAuditTable(daysAgo: number) {
     return this.auditCleanup('asset_face_audit', daysAgo);
-  }
-
-  // TODO(v5) drop when AssetFacesV2 is removed
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpsertsV2(options: SyncQueryOptions) {
-    return this.upsertQuery('asset_face', options)
-      .select(columns.syncAssetFace)
-      .select('asset_face.updateId')
-      .leftJoin('asset', 'asset.id', 'asset_face.assetId')
-      .where('asset.ownerId', '=', options.userId)
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpsertsV3(options: SyncQueryOptions) {
-    return this.upsertQuery('asset_face', options)
-      .select(columns.syncAssetFace)
-      .select('asset_face.updateId')
-      .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-      .where((eb) => ownedByFamilyOf(eb, options.userId))
-      .stream();
   }
 }
 

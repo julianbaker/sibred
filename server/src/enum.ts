@@ -1049,11 +1049,6 @@ export enum SyncRequestType {
   /** @deprecated */
   StacksV1 = 'StacksV1',
   UsersV1 = 'UsersV1',
-  /** @deprecated */
-  AssetFacesV1 = 'AssetFacesV1',
-  /** @deprecated */
-  AssetFacesV2 = 'AssetFacesV2',
-  AssetFacesV3 = 'AssetFacesV3',
   UserMetadataV1 = 'UserMetadataV1',
 }
 
@@ -1119,13 +1114,6 @@ export enum SyncEntityType {
 
   StackV1 = 'StackV1',
   StackDeleteV1 = 'StackDeleteV1',
-
-  /** @deprecated */
-  AssetFaceV1 = 'AssetFaceV1',
-  /** @deprecated */
-  AssetFaceV2 = 'AssetFaceV2',
-  AssetFaceV3 = 'AssetFaceV3',
-  AssetFaceDeleteV1 = 'AssetFaceDeleteV1',
 
   UserMetadataV1 = 'UserMetadataV1',
   UserMetadataDeleteV1 = 'UserMetadataDeleteV1',

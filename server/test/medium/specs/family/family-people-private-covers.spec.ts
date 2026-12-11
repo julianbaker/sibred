@@ -1,5 +1,6 @@
 /* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping */
 import { Kysely } from 'kysely';
+import { vi } from 'vitest';
 import { AssetVisibility, JobName, SourceType } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -305,31 +306,46 @@ describe('deleting a face', () => {
     await sut.deleteFace(auth, second.faceId, { force: false });
     expect(await person(personGroupId)).toEqual({ faceAssetId: null, thumbnailPath: '' });
   });
+
+  it('force-deletes a face that was already soft-deleted', async () => {
+    const { sut, ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const personGroupId = await repo.createPerson(familyId, { name: 'Amy' });
+    const { faceId } = await addFace(ctx, { ownerId: admin.id, personGroupId });
+    const auth = (await import('test/small.factory.js')).factory.auth({ user: admin });
+
+    await sut.deleteFace(auth, faceId, { force: false });
+    await sut.deleteFace(auth, faceId, { force: true });
+
+    expect(await repo.getFacePersonGroupId(faceId)).toBeUndefined();
+  });
 });
 
 describe('FamilyPeopleService old files', () => {
-  it('waits for every new picture, and never deletes a file a person still points to', async () => {
+  it('does not wait for a picture that cannot be cut, names the person, and never deletes a file a person points to', async () => {
     const { sut, ctx, jobs } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
       sut: FamilyPeopleService;
     };
     const { familyId, admin } = await newFamily(ctx);
     const repo = ctx.get(PersonRepository);
-    const personGroupId = await repo.createPerson(familyId, { name: 'Amy' });
-    const { faceId } = await addFace(ctx, { ownerId: admin.id, personGroupId });
-    await repo.update(personGroupId, { faceAssetId: faceId });
+    const amy = await repo.createPerson(familyId, { name: 'Amy' });
+    const ben = await repo.createPerson(familyId, { name: 'Ben' });
+    const amyFace = await addFace(ctx, { ownerId: admin.id, personGroupId: amy });
+    const benFace = await addFace(ctx, { ownerId: admin.id, personGroupId: ben });
+    await repo.update(amy, { faceAssetId: amyFace.faceId, thumbnailPath: '/data/thumbs/people/amy.jpeg' });
+    // Ben has a face but his picture can never be cut
+    await repo.update(ben, { faceAssetId: benFace.faceId });
     const metadata = ctx.get(SystemMetadataRepository);
     await metadata.set(
       'family-person-file-cleanup' as never,
       { paths: ['/data/thumbs/old/a.jpeg', '/data/thumbs/people/amy.jpeg'] } as never,
     );
+    const warn = vi.spyOn((sut as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn');
 
-    // Amy has a cover face but no picture yet: nothing is deleted
     await sut.queueOldFileCleanup(familyId);
-    expect(jobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
 
-    // once she has one, the old files go; the one she points to stays
-    await repo.update(personGroupId, { thumbnailPath: '/data/thumbs/people/amy.jpeg' });
-    await sut.queueOldFileCleanup(familyId);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ben'));
     expect(jobs.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: ['/data/thumbs/old/a.jpeg'] } });
     expect(await metadata.get('family-person-file-cleanup' as never)).toBeFalsy();
   });
