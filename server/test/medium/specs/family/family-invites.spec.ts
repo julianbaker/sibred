@@ -90,14 +90,9 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
   await defaultDatabase.deleteFrom('partner').execute();
   await setServerAddress(setup(), 'https://photos.example.com');
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe(FamilyInviteService.name, () => {

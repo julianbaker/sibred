@@ -3,7 +3,6 @@ import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AssetVisibility } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FamilyHistoryAction } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { extractTimeZone } from 'src/utils/date.js';
@@ -51,7 +50,7 @@ export const familyBeforeAssetUpdate = async (
   ids: string[],
   dto: AssetUpdateFields,
 ): Promise<() => Promise<void>> => {
-  if (!isFamilyEnabled() || ids.length === 0) {
+  if (ids.length === 0) {
     return noRecord;
   }
 
@@ -133,7 +132,7 @@ export const familySplitAssetDelete = async (
   if (!force) {
     return { forever: [], trash: ids };
   }
-  if (!isFamilyEnabled() || ids.length === 0) {
+  if (ids.length === 0) {
     return { forever: ids, trash: [] };
   }
   // only the owner deletes a photo for good; anyone else's permanent delete (an admin's) goes to the
@@ -146,8 +145,6 @@ export const familySplitAssetDelete = async (
 Public sharing is off in a family archive (owner decision 2026-11-25): photos leave the family by being
 downloaded, never through a public link. Refuses creating links or adding photos to one.
 */
-export const familyRefuseSharedLinks = () => {
-  if (isFamilyEnabled()) {
-    throw new ForbiddenException('Public sharing is turned off. Download the photos to share them.');
-  }
+export const familyRefuseSharedLinks = (): never => {
+  throw new ForbiddenException('Public sharing is turned off. Download the photos to share them.');
 };

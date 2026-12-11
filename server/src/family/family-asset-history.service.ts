@@ -1,16 +1,9 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { JobName } from 'src/enum.js';
 import { FamilyAssetHistoryEntryDto, FamilyAssetHistoryRevertDto } from 'src/family/family-asset-history.dto.js';
 import { fieldValues, fieldsOf, matchesCurrent } from 'src/family/family-asset-history.js';
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { BaseService } from 'src/services/base.service.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 
@@ -89,9 +82,6 @@ export class FamilyAssetHistoryService extends BaseService {
 
   /** Family admins and the photo's owner, for a photo the family still shares. Anything else is 403. */
   private async requireHistoryAccess(auth: AuthDto, assetId: string) {
-    if (!isFamilyEnabled()) {
-      throw new BadRequestException('Family features are not enabled on this server');
-    }
     const membership = await this.familyRepository.getMembership(auth.user.id);
     const asset = membership && (await this.familyRepository.getSharedAssetOwner(membership.familyId, assetId));
     if (!membership || !asset || (membership.role !== FamilyRole.Admin && asset.ownerId !== auth.user.id)) {

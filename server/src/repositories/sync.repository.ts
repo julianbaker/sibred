@@ -5,7 +5,6 @@ import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { MemoryType } from 'src/enum.js';
 import { familyReadablePhoto } from 'src/family/family-access.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 import type { SyncAck } from 'src/types.js';
 import { isFavoriteOf } from 'src/utils/database.js';
@@ -97,27 +96,16 @@ member's trashed photo, a Locked one, or a Hidden video half with no readable st
 `asset` in scope.
 */
 const albumReadable = (userId: string) => (eb: ExpressionBuilder<DB, 'asset'>) =>
-  isFamilyEnabled()
-    ? eb.and([
-        eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', userId)]),
-        familyReadablePhoto(userId)(eb),
-      ])
-    : eb.lit(true);
+  eb.and([
+    eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', userId)]),
+    familyReadablePhoto(userId)(eb),
+  ]);
 
 /**
 family fork: `isFavorite` in sync is the requester's own favorite (see isFavoriteOf), never the owner's old flag
-on the photo, which would show one member what another picked. With the family features off, stock rules.
+on the photo, which would show one member what another picked.
 */
-const albumAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
-  isFamilyEnabled()
-    ? isFavoriteOf(eb, userId)
-    : eb
-        .case()
-        .when('asset.ownerId', '=', userId)
-        .then(eb.ref('asset.isFavorite'))
-        .else(eb.val(false))
-        .end()
-        .$castTo<boolean>();
+const albumAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) => isFavoriteOf(eb, userId);
 
 export class BaseSync {
   constructor(protected db: Kysely<DB>) {}

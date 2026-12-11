@@ -71,16 +71,11 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   // one family per server: each test starts without one
   await defaultDatabase.deleteFrom('family').execute();
   // people that earlier tests left behind would be taken into the new family
   await defaultDatabase.deleteFrom('person_group').execute();
   await defaultDatabase.deleteFrom('partner').execute();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe(FamilyService.name, () => {
@@ -136,13 +131,6 @@ describe(FamilyService.name, () => {
       await expect(ctx.sut.create(factory.auth({ user: { ...other, isAdmin: true } }), {})).rejects.toThrow(
         'A family already exists',
       );
-    });
-
-    it('is refused while the feature is off', async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'false';
-      const { sut, ctx } = setup();
-      const { user } = await ctx.newUser({ isAdmin: true });
-      await expect(sut.create(factory.auth({ user: { ...user, isAdmin: true } }), {})).rejects.toThrow('not enabled');
     });
   });
 

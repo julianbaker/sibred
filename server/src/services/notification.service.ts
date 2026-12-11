@@ -23,7 +23,6 @@ import {
   QueueName,
 } from 'src/enum.js';
 import { isSignInLocked } from 'src/family/family-membership.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { EmailTemplate } from 'src/repositories/email.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -259,7 +258,7 @@ export class NotificationService extends BaseService {
   }
 
   private async getRemovedUserIds(userIds: string[]): Promise<Set<string>> {
-    return isFamilyEnabled() ? this.familyRepository.getRemovedUserIds(userIds) : new Set();
+    return this.familyRepository.getRemovedUserIds(userIds);
   }
 
   @OnEvent({ name: 'SessionDelete' })

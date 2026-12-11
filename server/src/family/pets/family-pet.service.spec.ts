@@ -9,14 +9,9 @@ describe(FamilyPetService.name, () => {
   const familyId = newUuid();
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(FamilyPetService));
     mocks.family.removePetFacesOnPrivatePhotos.mockResolvedValue(0);
     mocks.family.getUngroupedPetFaceIds.mockResolvedValue([]);
-  });
-
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   it('drops waiting previews and asks to back off when there is no family yet', async () => {

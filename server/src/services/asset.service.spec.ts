@@ -66,14 +66,6 @@ describe(AssetService.name, () => {
     });
 
     describe('with the family on', () => {
-      beforeEach(() => {
-        process.env.IMMICH_FAMILY_ENABLED = 'true';
-      });
-
-      afterEach(() => {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      });
-
       it("should count the family's photos, but only your own for Archive, Hidden, Locked and trash", async () => {
         const auth = AuthFactory.create();
         mocks.asset.getStatistics.mockResolvedValue(stats);
@@ -208,9 +200,9 @@ describe(AssetService.name, () => {
       mocks.asset.getById.mockResolvedValue(getForAsset(asset));
       mocks.asset.update.mockResolvedValue(getForAsset(asset));
 
-      await sut.update(authStub.admin, asset.id, { isFavorite: true });
+      await sut.update(authStub.admin, asset.id, { visibility: AssetVisibility.Archive });
 
-      expect(mocks.asset.update).toHaveBeenCalledWith({ id: asset.id, isFavorite: true });
+      expect(mocks.asset.update).toHaveBeenCalledWith({ id: asset.id, visibility: AssetVisibility.Archive });
       expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
         'on_asset_update',
         authStub.admin.user.id,
@@ -221,13 +213,9 @@ describe(AssetService.name, () => {
     describe('family history', () => {
       const familyId = 'family-1';
       beforeEach(() => {
-        process.env.IMMICH_FAMILY_ENABLED = 'true';
         mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: 'cg', role: FamilyRole.Member });
         mocks.family.clearPrivateCovers.mockResolvedValue([]);
         mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
-      });
-      afterEach(() => {
-        delete process.env.IMMICH_FAMILY_ENABLED;
       });
 
       it('should record an edit only after it went through', async () => {
@@ -478,6 +466,8 @@ describe(AssetService.name, () => {
       const stillAsset = AssetFactory.create();
       mocks.access.asset.checkOwnerAccess
         .mockResolvedValueOnce(new Set([stillAsset.id]))
+        // family fork: the owner-only check on livePhotoVideoId asks about the still photo too
+        .mockResolvedValueOnce(new Set([stillAsset.id]))
         .mockResolvedValueOnce(new Set([motionAsset.id]))
         .mockResolvedValue(new Set([stillAsset.id]));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
@@ -619,7 +609,6 @@ describe(AssetService.name, () => {
         duplicateId: undefined,
         rating: undefined,
       });
-      expect(mocks.asset.updateAll).toHaveBeenCalled();
       expect(mocks.asset.updateAllExif).toHaveBeenCalledWith(['asset-1'], {
         dateTimeOriginal,
         latitude: 30,
@@ -680,42 +669,32 @@ describe(AssetService.name, () => {
     });
 
     it("should send a force delete of someone else's photo to the owner's trash", async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-      try {
-        mocks.access.asset.checkOwnerAccess.mockResolvedValueOnce(new Set(['asset1']));
-        mocks.access.family.checkAssetTrashAccess.mockResolvedValue(new Set(['asset2']));
-        mocks.access.asset.checkOwnerAccess.mockResolvedValueOnce(new Set(['asset1']));
+      mocks.access.asset.checkOwnerAccess.mockResolvedValueOnce(new Set(['asset1']));
+      mocks.access.family.checkAssetTrashAccess.mockResolvedValue(new Set(['asset2']));
+      mocks.access.asset.checkOwnerAccess.mockResolvedValueOnce(new Set(['asset1']));
 
-        await sut.deleteAll(authStub.user1, { ids: ['asset1', 'asset2'], force: true });
+      await sut.deleteAll(authStub.user1, { ids: ['asset1', 'asset2'], force: true });
 
-        expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset1'], {
-          deletedAt: expect.any(Date),
-          status: AssetStatus.Deleted,
-        });
-        expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset2'], {
-          deletedAt: expect.any(Date),
-          status: AssetStatus.Trashed,
-        });
-      } finally {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      }
+      expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset1'], {
+        deletedAt: expect.any(Date),
+        status: AssetStatus.Deleted,
+      });
+      expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset2'], {
+        deletedAt: expect.any(Date),
+        status: AssetStatus.Trashed,
+      });
     });
 
     it('should let a family admin move another member photo to the owner trash', async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-      try {
-        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
-        mocks.access.family.checkAssetTrashAccess.mockResolvedValue(new Set(['asset2']));
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+      mocks.access.family.checkAssetTrashAccess.mockResolvedValue(new Set(['asset2']));
 
-        await sut.deleteAll(authStub.user1, { ids: ['asset2'], force: false });
+      await sut.deleteAll(authStub.user1, { ids: ['asset2'], force: false });
 
-        expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset2'], {
-          deletedAt: expect.any(Date),
-          status: AssetStatus.Trashed,
-        });
-      } finally {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      }
+      expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset2'], {
+        deletedAt: expect.any(Date),
+        status: AssetStatus.Trashed,
+      });
     });
 
     it('should soft delete a batch of assets', async () => {

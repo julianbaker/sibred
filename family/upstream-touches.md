@@ -37,7 +37,7 @@ Every upstream file the fork changes, and why. Check these first when merging an
 | `server/src/services/partner.service.ts` | `search` leaves out family members; `remove` and `update` refuse family pairs | the partner rows between members are managed by the server and never exposed |
 | `server/src/repositories/websocket.repository.ts` | `clientSend` accepts a list of rooms | one send reaches every family member |
 | `server/src/services/job.service.ts` | upload-ready events go to `getUploadRecipients(...)` (the owner, plus family members when the feature is on) | members see each other's new photos live |
-| `server/src/dtos/config.dto.ts` | default `map.lightStyle`/`darkStyle` go through `familyMapStyles(...)` | OpenFreeMap instead of tiles.immich.cloud when the family feature is on |
+| `server/src/dtos/config.dto.ts` | default `map.lightStyle`/`darkStyle` come from `familyMapStyles()` | OpenFreeMap instead of tiles.immich.cloud |
 | `server/src/services/map.service.ts` | map markers always include the user's family members | relatives don't have to switch on "include partners" for the map |
 | `packages/sdk/src/fetch-client.ts` | regenerated with oazapfts from the spec (additions only) | web uses the `/family` endpoints |
 | `server/helmet.json` | `connect-src` allows `https://tiles.openfreemap.org` | otherwise the browser blocks the OpenFreeMap tiles and the map is blank |

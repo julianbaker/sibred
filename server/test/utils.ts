@@ -395,6 +395,16 @@ export const getMocks = () => {
   // every new user gets a cluster group, which is incidental to most tests
   mocks.clusterGroup.getOrCreateScope.mockResolvedValue(randomUUID());
 
+  // family fork: no property of a photo is waiting for its sidecar write, unless a test says so
+  mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+
+  // family fork: unless a test says otherwise, nobody is in a family: no other uploaders, outsiders, viewers or removed members
+  mocks.family.getFamilyUploaderIds.mockResolvedValue([]);
+  mocks.family.getUsersOutsideFamilyOf.mockResolvedValue([]);
+  mocks.family.getViewersInOwnerFamily.mockResolvedValue(new Set());
+  mocks.family.getRemovedUserIds.mockResolvedValue(new Set());
+  mocks.family.getMemberIds.mockResolvedValue([]);
+
   return mocks;
 };
 

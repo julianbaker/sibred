@@ -323,12 +323,7 @@ describe(AssetMediaService.name, () => {
       size: 42,
     };
 
-    afterEach(() => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
-    });
-
     it('should refuse an upload straight into the Locked folder for a family member', async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
       mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: FamilyRole.Member });
 
       await expect(

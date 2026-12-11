@@ -1,6 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 
@@ -13,7 +12,7 @@ photo the family shares, and nobody else sees them. They live in `family_asset_f
 Called before a photo update that carries `isFavorite`. Returns true when the favorite has been saved here,
 so the caller drops `isFavorite` from the update (and skips the update altogether if nothing else is left:
 a viewer may favorite but may not edit). Someone in no family yet can favorite their own photos the same way.
-Returns false only when the family features are off; stock Immich then keeps the favorite on the photo.
+Returns false only when the update carries no favorite.
 */
 export const familySetFavorite = async (
   { access, family }: Deps,
@@ -21,7 +20,7 @@ export const familySetFavorite = async (
   ids: string[],
   isFavorite: boolean | undefined,
 ): Promise<boolean> => {
-  if (!isFamilyEnabled() || isFavorite === undefined) {
+  if (isFavorite === undefined) {
     return false;
   }
   if (ids.length === 0) {
@@ -42,13 +41,13 @@ export const familySetFavorite = async (
   return true;
 };
 
-/** Which of these photos the signed-in user has marked as favorites; null when stock Immich's flag applies. */
+/** Which of these photos the signed-in user has marked as favorites; null when nobody is signed in. */
 export const familyFavoriteIds = async (
   { family }: Pick<Deps, 'family'>,
   auth: AuthDto | undefined,
   ids: string[],
 ): Promise<Set<string> | null> => {
-  if (!isFamilyEnabled() || !auth?.user) {
+  if (!auth?.user) {
     return null;
   }
   return family.getFavoriteAssetIds(auth.user.id, ids);
@@ -103,7 +102,7 @@ export const familyApplyFavorites = async (
   auth: AuthDto | undefined,
   body: unknown,
 ): Promise<void> => {
-  if (!isFamilyEnabled() || !auth?.user || auth.sharedLink) {
+  if (!auth?.user || auth.sharedLink) {
     return;
   }
   const assets = collectAssetResponses(body);

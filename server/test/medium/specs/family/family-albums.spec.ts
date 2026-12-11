@@ -1,4 +1,4 @@
-/* eslint-disable unicorn/no-await-expression-member, unicorn/prefer-iterator-to-array */
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely, sql } from 'kysely';
 import request from 'supertest';
 import { ReactionType } from 'src/dtos/activity.dto.js';
@@ -138,12 +138,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe('albums in a family', () => {

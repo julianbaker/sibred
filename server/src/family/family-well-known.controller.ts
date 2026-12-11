@@ -1,6 +1,5 @@
 import { Controller, Get, Header, NotFoundException } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 
 /**
@@ -11,7 +10,7 @@ IMMICH_FAMILY_IOS_APP_ID is set (team ID and bundle ID, e.g. `ABCDE12345.design.
 */
 export const getAppleAppSiteAssociation = () => {
   const appId = process.env.IMMICH_FAMILY_IOS_APP_ID;
-  if (!isFamilyEnabled() || !appId) {
+  if (!appId) {
     return null;
   }
 

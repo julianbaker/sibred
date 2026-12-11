@@ -26,7 +26,6 @@ import {
   AssetVisibility,
   CalendarHeatmapType,
 } from 'src/enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 import { AssetAudioTable, AssetKeyframeTable, AssetVideoTable } from 'src/schema/tables/asset-av.table.js';
 import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
@@ -840,10 +839,8 @@ export class AssetRepository {
             'asset.duration',
             'asset.id',
             'asset.visibility',
-            // family fork: the signed-in member's own favorite (stock: the owner's flag, for the owner only)
-            isFamilyEnabled()
-              ? isFavoriteOf(eb, auth.user.id).as('isFavorite')
-              : sql<boolean>`asset."isFavorite" and asset."ownerId" = ${auth.user.id}`.as('isFavorite'),
+            // family fork: the signed-in member's own favorite
+            isFavoriteOf(eb, auth.user.id).as('isFavorite'),
             sql`asset.type = 'IMAGE'`.as('isImage'),
             sql`asset."deletedAt" is not null`.as('isTrashed'),
             // family fork: when it was trashed, for the days a trashed photo has left (the app's Trash)

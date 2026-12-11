@@ -135,7 +135,6 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   http.reset();
@@ -145,10 +144,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.useRealTimers();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe('GET /family/feed', () => {

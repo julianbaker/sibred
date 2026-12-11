@@ -23,7 +23,6 @@ import {
   SourceType,
 } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { ReverseGeocodeResult } from 'src/repositories/map.repository.js';
 import { ImmichTags } from 'src/repositories/metadata.repository.js';
@@ -371,9 +370,7 @@ export class MetadataService extends BaseService {
 
     // family fork: a date or place a family member just changed (still waiting for its sidecar write) is not
     // replaced by what the file says; the extraction that follows the sidecar write reads the new value
-    const locked = isFamilyEnabled()
-      ? await this.assetJobRepository.getLockedPropertiesForMetadataExtraction(asset.id)
-      : [];
+    const locked = await this.assetJobRepository.getLockedPropertiesForMetadataExtraction(asset.id);
     const dateLocked = locked.includes('dateTimeOriginal');
     if (locked.includes('latitude') || locked.includes('longitude')) {
       delete exifData.city;

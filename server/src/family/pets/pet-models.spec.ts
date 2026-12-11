@@ -73,14 +73,11 @@ describe(overlap.name, () => {
 
 describe('petSettings', () => {
   afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
     delete process.env.IMMICH_FAMILY_PETS;
     delete process.env.IMMICH_FAMILY_PET_MAX_DISTANCE;
   });
 
-  it('is on with the family feature, unless turned off', () => {
-    expect(petSettings().enabled).toBe(false);
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
+  it('is on, unless turned off', () => {
     expect(petSettings().enabled).toBe(true);
     process.env.IMMICH_FAMILY_PETS = 'false';
     expect(petSettings().enabled).toBe(false);

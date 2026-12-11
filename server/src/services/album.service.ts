@@ -17,7 +17,6 @@ import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
 import { AlbumUserRole, Permission } from 'src/enum.js';
 import { requireFamilyAlbumUsers, requireFamilyOnlyAlbum } from 'src/family/family-membership.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireFamilyWriter } from 'src/utils/access.js';
@@ -99,7 +98,7 @@ export class AlbumService extends BaseService {
       return [];
     }
 
-    return this.mapRepository.getAlbumMapMarkers(id, isFamilyEnabled() ? auth.user.id : undefined);
+    return this.mapRepository.getAlbumMapMarkers(id, auth.user.id);
   }
 
   async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
@@ -231,7 +230,7 @@ export class AlbumService extends BaseService {
     album: { isPublished?: boolean; albumUsers: { user: { id: string } }[] },
   ): Promise<{ userIds: string[]; recipientIds: string[] }> {
     const userIds = new Set(album.albumUsers.map(({ user }) => user.id));
-    if (isFamilyEnabled() && album.isPublished) {
+    if (album.isPublished) {
       const membership = await this.familyRepository.getMembership(auth.user.id);
       if (membership) {
         for (const memberId of await this.familyRepository.getMemberIds(membership.familyId)) {
@@ -425,14 +424,12 @@ export class AlbumService extends BaseService {
   }
 
   /**
-  Family fork: remembers who added photos to an album (kept only while the family features are on). Recorded
+  Family fork: remembers who added photos to an album. Recorded
   after the insert; when two people add the same photo at the same moment the first to record it is its adder,
   which is true of both of them.
   */
   private async recordFamilyAlbumAssets(albumId: string, assetIds: string[], userId: string) {
-    if (isFamilyEnabled()) {
-      await this.familyRepository.recordAlbumAssets(albumId, assetIds, userId);
-    }
+    await this.familyRepository.recordAlbumAssets(albumId, assetIds, userId);
   }
 
   /**
@@ -440,9 +437,6 @@ export class AlbumService extends BaseService {
   ones they added (photos from before this was recorded have no adder, so only the owner removes those).
   */
   private async familyRemovableAssets(auth: AuthDto, albumId: string, assetIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled()) {
-      return assetIds;
-    }
     const state = await this.familyRepository.getAlbumFamilyState(albumId);
     if (!state?.familyId) {
       return assetIds;
@@ -457,7 +451,7 @@ export class AlbumService extends BaseService {
     ownerId: string,
     albumUsers: T[],
   ): Promise<T[]> {
-    if (!isFamilyEnabled() || albumUsers.length === 0) {
+    if (albumUsers.length === 0) {
       return albumUsers;
     }
     const viewers = await this.familyRepository.getViewersInOwnerFamily(

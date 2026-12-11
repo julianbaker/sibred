@@ -32,21 +32,16 @@ describe(SearchService.name, () => {
       const name = 'foo';
 
       const familyId = newUuid();
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
       mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: newUuid(), role: FamilyRole.Member });
       mocks.person.getByName.mockResolvedValue([]);
 
-      try {
-        await sut.searchPerson(auth, { name, withHidden: false });
+      await sut.searchPerson(auth, { name, withHidden: false });
 
-        expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: false });
+      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: false });
 
-        await sut.searchPerson(auth, { name, withHidden: true });
+      await sut.searchPerson(auth, { name, withHidden: true });
 
-        expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: true });
-      } finally {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      }
+      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: true });
     });
   });
 

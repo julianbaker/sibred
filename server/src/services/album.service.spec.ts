@@ -206,13 +206,6 @@ describe(AlbumService.name, () => {
   });
 
   describe('family viewers', () => {
-    beforeEach(() => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-    });
-    afterEach(() => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
-    });
-
     it('should make a viewer a viewer when creating an album with them as editor', async () => {
       const viewerId = newUuid();
       const album = AlbumFactory.from({ albumName: 'test' }).build();
@@ -566,10 +559,7 @@ describe(AlbumService.name, () => {
 
   describe('addUsers', () => {
     it("should refuse sharing a family member's album with chosen people (albums are published instead)", async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-      onTestFinished(() => {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      });
+      onTestFinished(() => {});
       const album = AlbumFactory.create();
       const { user: owner } = album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)!;
       mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([album.id]));

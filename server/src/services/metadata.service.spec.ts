@@ -197,13 +197,6 @@ describe(MetadataService.name, () => {
     });
 
     describe('family: a date or place a member just changed', () => {
-      beforeEach(() => {
-        process.env.IMMICH_FAMILY_ENABLED = 'true';
-      });
-      afterEach(() => {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      });
-
       it('keeps the photo’s date when the date is still waiting for its sidecar write', async () => {
         const asset = AssetFactory.create();
         mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));

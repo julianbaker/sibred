@@ -1,5 +1,4 @@
 import { AssetVisibility } from 'src/enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 
 /**
@@ -10,18 +9,12 @@ means "uploaded by", so these ids are what a list filters `asset.ownerId` by.
 Locked and trashed photos are not the family's: callers that list them scope to the user alone.
 */
 export const getFamilyUploaderIds = async (family: FamilyRepository, userId: string): Promise<string[]> => {
-  if (!isFamilyEnabled()) {
-    return [userId];
-  }
   const ids = await family.getFamilyUploaderIds(userId);
   return ids.length === 0 ? [userId] : [userId, ...ids.filter((id) => id !== userId)];
 };
 
 /** Who hears about a new upload: the owner, and with the family on, every other current member (not removed ones). */
 export const getUploadRecipients = async (family: FamilyRepository, ownerId: string): Promise<string | string[]> => {
-  if (!isFamilyEnabled()) {
-    return ownerId;
-  }
   const membership = await family.getMembership(ownerId);
   const memberIds = membership ? await family.getMemberIds(membership.familyId) : [];
   const peers = memberIds.filter((id) => id !== ownerId);

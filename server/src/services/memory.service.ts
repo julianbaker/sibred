@@ -14,7 +14,6 @@ import {
 } from 'src/dtos/memory.dto.js';
 import { DatabaseLock, JobName, MemoryType, Permission, QueueName, SystemMetadataKey } from 'src/enum.js';
 import { getFamilyUploaderIds } from 'src/family/family-scope.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { type YearMonthDay } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
@@ -31,9 +30,7 @@ export class MemoryService extends BaseService {
   async onMemoriesCreate() {
     const allUsers = await this.userRepository.getList({ withDeleted: false });
     // family fork: removed members cannot sign in, so they get no memories
-    const removed = isFamilyEnabled()
-      ? await this.familyRepository.getRemovedUserIds(allUsers.map(({ id }) => id))
-      : new Set<string>();
+    const removed = await this.familyRepository.getRemovedUserIds(allUsers.map(({ id }) => id));
     const users = allUsers.filter(({ id }) => !removed.has(id));
 
     await this.databaseRepository.withLock(DatabaseLock.MemoryCreation, async () => {

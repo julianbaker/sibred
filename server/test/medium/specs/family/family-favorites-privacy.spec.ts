@@ -28,13 +28,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
   await defaultDatabase.deleteFrom('partner').execute();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 const real = [

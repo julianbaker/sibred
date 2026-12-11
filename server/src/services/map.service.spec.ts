@@ -37,37 +37,32 @@ describe(MapService.name, () => {
     });
 
     it("should include every family member's assets", async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-      try {
-        const auth = AuthFactory.create();
-        const otherId = newUuid();
+      const auth = AuthFactory.create();
+      const otherId = newUuid();
 
-        const asset = AssetFactory.from()
-          .exif({ latitude: 42, longitude: 69, city: 'city', state: 'state', country: 'country' })
-          .build();
-        const marker = {
-          id: asset.id,
-          lat: asset.exifInfo.latitude!,
-          lon: asset.exifInfo.longitude!,
-          city: asset.exifInfo.city,
-          state: asset.exifInfo.state,
-          country: asset.exifInfo.country,
-        };
-        mocks.family.getFamilyUploaderIds.mockResolvedValue([otherId, auth.user.id]);
-        mocks.map.getMapMarkers.mockResolvedValue([marker]);
+      const asset = AssetFactory.from()
+        .exif({ latitude: 42, longitude: 69, city: 'city', state: 'state', country: 'country' })
+        .build();
+      const marker = {
+        id: asset.id,
+        lat: asset.exifInfo.latitude!,
+        lon: asset.exifInfo.longitude!,
+        city: asset.exifInfo.city,
+        state: asset.exifInfo.state,
+        country: asset.exifInfo.country,
+      };
+      mocks.family.getFamilyUploaderIds.mockResolvedValue([otherId, auth.user.id]);
+      mocks.map.getMapMarkers.mockResolvedValue([marker]);
 
-        const markers = await sut.getMapMarkers(auth, {});
+      const markers = await sut.getMapMarkers(auth, {});
 
-        expect(mocks.map.getMapMarkers).toHaveBeenCalledWith(
-          auth.user.id,
-          [auth.user.id, otherId],
-          expect.arrayContaining([]),
-          {},
-        );
-        expect(markers).toEqual([marker]);
-      } finally {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      }
+      expect(mocks.map.getMapMarkers).toHaveBeenCalledWith(
+        auth.user.id,
+        [auth.user.id, otherId],
+        expect.arrayContaining([]),
+        {},
+      );
+      expect(markers).toEqual([marker]);
     });
 
     it('should include assets from shared albums', async () => {

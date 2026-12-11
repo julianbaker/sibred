@@ -3,7 +3,6 @@ import { AssetIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { mapSharedLink } from 'src/dtos/shared-link.dto.js';
 import { SharedLinkType } from 'src/enum.js';
 import { SharedLinkService } from 'src/services/shared-link.service.js';
-import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { SharedLinkFactory } from 'test/factories/shared-link.factory.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
@@ -128,123 +127,16 @@ describe(SharedLinkService.name, () => {
   });
 
   describe('create', () => {
-    it('should not allow an album shared link without an albumId', async () => {
-      await expect(sut.create(authStub.admin, { type: SharedLinkType.Album, assetIds: [] })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
-    });
-
-    it('should not allow non-owners to create album shared links', async () => {
+    // family fork: public sharing is off in a family archive, so no link is ever created
+    it('should refuse to create a shared link of any type', async () => {
       await expect(
-        sut.create(authStub.admin, { type: SharedLinkType.Album, assetIds: [], albumId: 'album-1' }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('should not allow individual shared links with no assets', async () => {
+        sut.create(authStub.admin, { type: SharedLinkType.Album, albumId: 'album-1', allowDownload: true }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
       await expect(
-        sut.create(authStub.admin, { type: SharedLinkType.Individual, assetIds: [] }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
+        sut.create(authStub.admin, { type: SharedLinkType.Individual, assetIds: ['asset-1'], allowDownload: true }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
 
-    it('should require asset ownership to make an individual shared link', async () => {
-      await expect(
-        sut.create(authStub.admin, { type: SharedLinkType.Individual, assetIds: ['asset-1'] }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('should create an album shared link', async () => {
-      const album = AlbumFactory.from().asset().build();
-      const sharedLink = SharedLinkFactory.from().album(album).build();
-      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([album.id]));
-      mocks.sharedLink.create.mockResolvedValue(getForSharedLink(sharedLink));
-
-      await sut.create(authStub.admin, { type: SharedLinkType.Album, albumId: album.id });
-
-      expect(mocks.access.album.checkOwnerAccess).toHaveBeenCalledWith(authStub.admin.user.id, new Set([album.id]));
-      expect(mocks.sharedLink.create).toHaveBeenCalledWith({
-        type: SharedLinkType.Album,
-        userId: authStub.admin.user.id,
-        albumId: album.id,
-        allowDownload: true,
-        allowUpload: true,
-        description: null,
-        expiresAt: null,
-        slug: null,
-        showExif: true,
-        key: Buffer.from('random-bytes', 'utf8'),
-      });
-    });
-
-    it('should create an individual shared link', async () => {
-      const asset = AssetFactory.create();
-      const sharedLink = SharedLinkFactory.from()
-        .asset(asset, (builder) => builder.exif())
-        .build();
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.sharedLink.create.mockResolvedValue(getForSharedLink(sharedLink));
-
-      await sut.create(authStub.admin, {
-        type: SharedLinkType.Individual,
-        assetIds: [asset.id],
-        showMetadata: true,
-        allowDownload: true,
-        allowUpload: true,
-      });
-
-      expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(
-        authStub.admin.user.id,
-        new Set([asset.id]),
-        false,
-      );
-      expect(mocks.sharedLink.create).toHaveBeenCalledWith({
-        type: SharedLinkType.Individual,
-        userId: authStub.admin.user.id,
-        albumId: null,
-        allowDownload: true,
-        slug: null,
-        allowUpload: true,
-        assetIds: [asset.id],
-        description: null,
-        expiresAt: null,
-        showExif: true,
-        key: Buffer.from('random-bytes', 'utf8'),
-      });
-    });
-
-    it('should create a shared link with allowDownload set to false when showMetadata is false', async () => {
-      const asset = AssetFactory.create();
-      const sharedLink = SharedLinkFactory.from({ allowDownload: false })
-        .asset(asset, (builder) => builder.exif())
-        .build();
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.sharedLink.create.mockResolvedValue(getForSharedLink(sharedLink));
-
-      await sut.create(authStub.admin, {
-        type: SharedLinkType.Individual,
-        assetIds: [asset.id],
-        showMetadata: false,
-        allowDownload: true,
-        allowUpload: true,
-      });
-
-      expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(
-        authStub.admin.user.id,
-        new Set([asset.id]),
-        false,
-      );
-      expect(mocks.sharedLink.create).toHaveBeenCalledWith({
-        type: SharedLinkType.Individual,
-        userId: authStub.admin.user.id,
-        albumId: null,
-        allowDownload: false,
-        allowUpload: true,
-        assetIds: [asset.id],
-        description: null,
-        expiresAt: null,
-        showExif: false,
-        slug: null,
-        key: Buffer.from('random-bytes', 'utf8'),
-      });
+      expect(mocks.sharedLink.create).not.toHaveBeenCalled();
     });
   });
 
@@ -298,41 +190,12 @@ describe(SharedLinkService.name, () => {
   });
 
   describe('addAssets', () => {
-    it('should not work on album shared links', async () => {
-      const sharedLink = SharedLinkFactory.from().album().build();
-      mocks.sharedLink.get.mockResolvedValue(getForSharedLink(sharedLink));
-
+    it('should refuse to add assets to a shared link', async () => {
       await expect(sut.addAssets(authStub.admin, 'link-1', { assetIds: ['asset-1'] })).rejects.toBeInstanceOf(
-        BadRequestException,
+        ForbiddenException,
       );
-    });
 
-    it('should add assets to a shared link', async () => {
-      const asset = AssetFactory.create();
-      const sharedLink = SharedLinkFactory.from()
-        .asset(asset, (builder) => builder.exif())
-        .build();
-      const newAsset = AssetFactory.create();
-      mocks.sharedLink.get.mockResolvedValue(getForSharedLink(sharedLink));
-      mocks.sharedLink.create.mockResolvedValue(getForSharedLink(sharedLink));
-      mocks.sharedLink.update.mockResolvedValue(getForSharedLink(sharedLink));
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([newAsset.id]));
-
-      await expect(
-        sut.addAssets(authStub.admin, sharedLink.id, { assetIds: [asset.id, 'asset-2', newAsset.id] }),
-      ).resolves.toEqual([
-        { assetId: asset.id, success: false, error: AssetIdErrorReason.DUPLICATE },
-        { assetId: 'asset-2', success: false, error: AssetIdErrorReason.NO_PERMISSION },
-        { assetId: newAsset.id, success: true },
-      ]);
-
-      expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledTimes(1);
-      expect(mocks.sharedLink.update).toHaveBeenCalled();
-      expect(mocks.sharedLink.update).toHaveBeenCalledWith({
-        ...getForSharedLink(sharedLink),
-        slug: null,
-        assetIds: [newAsset.id],
-      });
+      expect(mocks.sharedLink.update).not.toHaveBeenCalled();
     });
   });
 

@@ -261,7 +261,12 @@ describe(SearchService.name, () => {
       const { user } = await ctx.newUser();
       const { asset: oslo } = await ctx.newAsset({ ownerId: user.id });
       await ctx.newExif({ assetId: oslo.id, city: 'Oslo' });
-      const { asset: favorite } = await ctx.newAsset({ ownerId: user.id, isFavorite: true });
+      const { asset: favorite } = await ctx.newAsset({ ownerId: user.id });
+      // family fork: a favorite is the person's own mark (family_asset_favorite), not a flag on the photo
+      await ctx.database
+        .insertInto('family_asset_favorite')
+        .values({ userId: user.id, assetId: favorite.id })
+        .execute();
       await ctx.newAsset({ ownerId: user.id });
 
       const auth = factory.auth({ user: { id: user.id } });

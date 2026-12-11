@@ -57,12 +57,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe('deleting chosen photos from the trash', () => {

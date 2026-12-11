@@ -40,7 +40,6 @@ import {
   ExifOrientation,
   SearchOrderField,
 } from 'src/enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import {
   AssetSearchBuilderOptions,
   AssetSearchBuilderV3Options,
@@ -110,11 +109,11 @@ export const isVideoStreamSessionPkConstraint = (error: unknown) =>
   (error as PostgresError)?.constraint_name === VIDEO_STREAM_SESSION_PK_CONSTRAINT;
 
 /**
-family fork: whether a photo is `userId`'s favorite. With the family features on, favorites are personal and
-live in family_asset_favorite (one row per person per photo); otherwise it is stock Immich's flag on the photo.
+family fork: whether a photo is `userId`'s favorite. Favorites are personal and
+live in family_asset_favorite (one row per person per photo).
 */
 export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string) {
-  if (!isFamilyEnabled() || !userId) {
+  if (!userId) {
     return eb.ref('asset.isFavorite').$castTo<boolean>();
   }
   return eb
@@ -491,7 +490,7 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
           : qb.where('asset.visibility', '=', options.visibility!),
       )
       // family fork: whatever the album scope, another member's trashed photo is theirs alone
-      .$if(!!options.viewingUserId && isFamilyEnabled(), (qb) =>
+      .$if(!!options.viewingUserId, (qb) =>
         qb.where((eb) => eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', options.viewingUserId!)])),
       )
       .$if(!!options.viewingUserId, (qb) =>
@@ -902,16 +901,11 @@ export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuild
       .$if(!!options.withExif, (qb) => qb.select(selectReturnedExifInfo))
       .$if(scopeGlobally, (qb) => qb.where(ownershipPredicate))
       // family fork: whatever the album scope, another member's trashed or Hidden photo is theirs alone
-      .$if(isFamilyEnabled(), (qb) =>
-        qb.where((eb) =>
-          eb.and([
-            eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
-            eb.or([
-              eb('asset.visibility', '!=', AssetVisibility.Hidden),
-              eb('asset.ownerId', '=', scope.lockedOwnerId),
-            ]),
-          ]),
-        ),
+      .where((eb) =>
+        eb.and([
+          eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
+          eb.or([eb('asset.visibility', '!=', AssetVisibility.Hidden), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
+        ]),
       )
       .where((eb) =>
         eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', scope.lockedOwnerId)]),

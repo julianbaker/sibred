@@ -2,7 +2,6 @@ import { ExpressionBuilder, Kysely, sql } from 'kysely';
 import { ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 
 const EDIT_ROLES = [FamilyRole.Admin, FamilyRole.Member];
@@ -71,9 +70,6 @@ export class FamilyAccess {
   /** True when the user is a Viewer in a family: viewers see and download everything and change nothing. */
   @GenerateSql({ params: [DummyValue.UUID] })
   async isViewer(userId: string): Promise<boolean> {
-    if (!isFamilyEnabled()) {
-      return false;
-    }
     const row = await this.db
       .selectFrom('family_member')
       .select('family_member.userId')
@@ -102,7 +98,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   async restrictAlbumGrant(userId: string, granted: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || granted.size === 0) {
+    if (granted.size === 0) {
       return granted;
     }
 
@@ -129,7 +125,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   async checkAssetFileReadAccess(userId: string, fileIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || fileIds.size === 0) {
+    if (fileIds.size === 0) {
       return new Set();
     }
 
@@ -155,7 +151,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   async checkStackReadAccess(userId: string, stackIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || stackIds.size === 0) {
+    if (stackIds.size === 0) {
       return new Set();
     }
 
@@ -181,7 +177,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   async checkTimelineReadAccess(userId: string, uploaderIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || uploaderIds.size === 0) {
+    if (uploaderIds.size === 0) {
       return new Set();
     }
 
@@ -217,7 +213,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   async checkFaceEditAccess(userId: string, assetFaceIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || assetFaceIds.size === 0) {
+    if (assetFaceIds.size === 0) {
       return new Set();
     }
 
@@ -248,7 +244,7 @@ export class FamilyAccess {
     albumIds: Set<string>,
     options: { activityEnabled?: boolean } = {},
   ): Promise<Set<string>> {
-    if (!isFamilyEnabled() || albumIds.size === 0) {
+    if (albumIds.size === 0) {
       return new Set();
     }
 
@@ -278,7 +274,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 0 })
   async getFamilyAlbumIds(albumIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || albumIds.size === 0) {
+    if (albumIds.size === 0) {
       return new Set();
     }
 
@@ -296,7 +292,7 @@ export class FamilyAccess {
   @GenerateSql({ params: [DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 0 })
   async getPrivateFamilyAlbumIds(albumIds: Set<string>): Promise<Set<string>> {
-    if (!isFamilyEnabled() || albumIds.size === 0) {
+    if (albumIds.size === 0) {
       return new Set();
     }
 
@@ -318,7 +314,7 @@ export class FamilyAccess {
     roles: FamilyRole[],
     includeMotionParts = false,
   ): Promise<Set<string>> {
-    if (!isFamilyEnabled() || assetIds.size === 0) {
+    if (assetIds.size === 0) {
       return new Set();
     }
 

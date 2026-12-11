@@ -25,7 +25,6 @@ describe(FamilyInviteService.name, () => {
   };
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(FamilyInviteService));
     mocks.crypto.hashSha256.mockReturnValue(Buffer.from('hash'));
     mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: 'https://photos.example.com' } });
@@ -34,10 +33,6 @@ describe(FamilyInviteService.name, () => {
     mocks.user.getByEmail.mockResolvedValue(void 0);
     mocks.user.getAdmin.mockResolvedValue(UserFactory.create({ isAdmin: true }) as never);
     mocks.clusterGroup.getOrCreateScope.mockResolvedValue(newUuid());
-  });
-
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   describe('accept', () => {

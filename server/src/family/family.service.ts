@@ -16,7 +16,6 @@ import {
   FamilyUpdateDto,
 } from 'src/family/family.dto.js';
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyReport } from 'src/family/family.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -45,7 +44,6 @@ export class FamilyService extends BaseService {
 
   /** A server admin turns their own cluster group into the family and becomes its first family admin. */
   async create(auth: AuthDto, dto: FamilyCreateDto): Promise<FamilyResponseDto> {
-    this.requireEnabled();
     if (!auth.user.isAdmin) {
       throw new ForbiddenException('Only a server admin can create the family');
     }
@@ -71,7 +69,6 @@ export class FamilyService extends BaseService {
   switching a stock Immich server over to the fork. Safe to run again: it then only reports.
   */
   async setupFromCli({ email, name }: { email: string; name?: string }): Promise<FamilyReport> {
-    this.requireEnabled();
     const user = await this.userRepository.getByEmail(email);
     if (!user) {
       throw new BadRequestException(`No user with the email ${email}`);
@@ -93,7 +90,6 @@ export class FamilyService extends BaseService {
 
   /** For `immich-admin family-add-member`: brings an existing account into the family. */
   async addMemberFromCli({ email, role }: { email: string; role: FamilyRole }): Promise<FamilyReport> {
-    this.requireEnabled();
     const family = await this.familyRepository.getAnyFamily();
     if (!family) {
       throw new BadRequestException('Create the family first: immich-admin family-setup --email <admin email>');
@@ -273,7 +269,6 @@ export class FamilyService extends BaseService {
   them, cannot make duplicates. Invite acceptance uses this too.
   */
   async addUserToFamily(membership: FamilyMembership, userId: string, role: FamilyRole, actor: Actor) {
-    this.requireEnabled();
     await this.requireNotRemoved(userId);
     if (await this.familyRepository.getMembership(userId)) {
       throw new BadRequestException('User is already in a family');
@@ -309,9 +304,6 @@ export class FamilyService extends BaseService {
   */
   @OnEvent({ name: 'UserSignup' })
   async onUserSignup({ id }: ArgOf<'UserSignup'>) {
-    if (!isFamilyEnabled()) {
-      return;
-    }
     try {
       const family = await this.familyRepository.getAnyFamily();
       if (!family) {
@@ -331,10 +323,6 @@ export class FamilyService extends BaseService {
   /** Joins accounts that belong to no family at startup. */
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
   async onBootstrap() {
-    if (!isFamilyEnabled()) {
-      return;
-    }
-
     const family = await this.familyRepository.getAnyFamily();
     if (!family) {
       return;
@@ -357,14 +345,7 @@ export class FamilyService extends BaseService {
     }
   }
 
-  private requireEnabled() {
-    if (!isFamilyEnabled()) {
-      throw new BadRequestException('Family features are not enabled on this server');
-    }
-  }
-
   private async requireMembership(auth: AuthDto): Promise<FamilyMembership> {
-    this.requireEnabled();
     const membership = await this.familyRepository.getMembership(auth.user.id);
     if (!membership) {
       throw new BadRequestException('You are not in a family');
@@ -400,10 +381,6 @@ export class FamilyService extends BaseService {
 
   /** Public: the website shows the wordmark on the sign-in page, before anyone signs in. */
   async getBranding(): Promise<FamilyBrandingResponseDto> {
-    // without the family features the site shows stock Immich branding: an empty wordmark says so
-    if (!isFamilyEnabled()) {
-      return { wordmark: '', appUrl: null };
-    }
     const family = await this.familyRepository.getAnyFamily();
     // the same app link the invite page shows, for pages that have no invite (a sign-in link opened
     // on a computer, or on a phone without the app)

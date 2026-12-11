@@ -1,7 +1,6 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
 import { Observable, mergeMap } from 'rxjs';
 import { familyApplyFavorites } from 'src/family/family-favorites.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AuthenticatedRequest } from 'src/middleware/auth.guard.js';
 
@@ -11,7 +10,7 @@ export class FamilyFavoritesInterceptor implements NestInterceptor {
   constructor(private family: FamilyRepository) {}
 
   intercept(context: ExecutionContext, next: CallHandler<unknown>): Observable<unknown> {
-    if (!isFamilyEnabled() || context.getType() !== 'http') {
+    if (context.getType() !== 'http') {
       return next.handle();
     }
 

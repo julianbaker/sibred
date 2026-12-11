@@ -11,7 +11,6 @@ import { AuthFactory } from 'test/factories/auth.factory.js';
 import { OAuthProfileFactory } from 'test/factories/oauth-profile.factory.js';
 import { SessionFactory } from 'test/factories/session.factory.js';
 import { UserFactory } from 'test/factories/user.factory.js';
-import { sharedLinkStub } from 'test/fixtures/shared-link.stub.js';
 import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import { userStub } from 'test/fixtures/user.stub.js';
 import { newUuid } from 'test/small.factory.js';
@@ -385,34 +384,25 @@ describe(AuthService.name, () => {
     });
   });
 
-  describe('validate - shared key', () => {
-    it('should not accept a non-existent key', async () => {
-      mocks.sharedLink.getByKey.mockResolvedValue(void 0);
-
+  describe('validate - shared links', () => {
+    // family fork: public sharing is off, so no share key or slug opens anything (even one made before)
+    it.each([
+      ['a key', { 'x-immich-share-key': 'key' }],
+      ['a slug', { 'x-immich-share-slug': 'slug' }],
+    ])('should refuse %s on a shared route, without looking it up', async (_, headers) => {
       await expect(
         sut.authenticate({
-          headers: { 'x-immich-share-key': 'key' },
+          headers,
           queryParams: {},
           metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
         }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(mocks.sharedLink.getByKey).not.toHaveBeenCalled();
+      expect(mocks.sharedLink.getBySlug).not.toHaveBeenCalled();
     });
 
-    it('should not accept an expired key', async () => {
-      mocks.sharedLink.getByKey.mockResolvedValue(sharedLinkStub.expired as any);
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-key': 'key' },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-
-    it('should not accept a key on a non-shared route', async () => {
-      mocks.sharedLink.getByKey.mockResolvedValue(sharedLinkStub.valid as any);
-
+    it('should refuse a key on a non-shared route', async () => {
       await expect(
         sut.authenticate({
           headers: { 'x-immich-share-key': 'key' },
@@ -420,93 +410,6 @@ describe(AuthService.name, () => {
           metadata: { adminRoute: false, sharedLinkRoute: false, uri: 'test' },
         }),
       ).rejects.toBeInstanceOf(ForbiddenException);
-    });
-
-    it('should not accept a key without a user', async () => {
-      mocks.sharedLink.getByKey.mockResolvedValue(sharedLinkStub.expired as any);
-      mocks.user.get.mockResolvedValue(void 0);
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-key': 'key' },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-
-    it('should accept a base64url key', async () => {
-      const user = UserFactory.create();
-      const sharedLink = { ...sharedLinkStub.valid, user } as any;
-
-      mocks.sharedLink.getByKey.mockResolvedValue(sharedLink);
-      mocks.user.get.mockResolvedValue(user);
-
-      const buffer = sharedLink.key;
-      const key = buffer.toString('base64url');
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-key': key },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).resolves.toEqual({ user, sharedLink });
-
-      expect(mocks.sharedLink.getByKey).toHaveBeenCalledWith(buffer);
-    });
-
-    it('should accept a hex key', async () => {
-      const user = UserFactory.create();
-      const sharedLink = { ...sharedLinkStub.valid, user } as any;
-
-      mocks.sharedLink.getByKey.mockResolvedValue(sharedLink);
-      mocks.user.get.mockResolvedValue(user);
-
-      const buffer = sharedLink.key;
-      const key = buffer.toString('hex');
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-key': key },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).resolves.toEqual({ user, sharedLink });
-
-      expect(mocks.sharedLink.getByKey).toHaveBeenCalledWith(buffer);
-    });
-  });
-
-  describe('validate - shared link slug', () => {
-    it('should not accept a non-existent slug', async () => {
-      mocks.sharedLink.getBySlug.mockResolvedValue(void 0);
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-slug': 'slug' },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-
-    it('should accept a valid slug', async () => {
-      const user = UserFactory.create();
-      const sharedLink = { ...sharedLinkStub.valid, slug: 'slug-123', user } as any;
-
-      mocks.sharedLink.getBySlug.mockResolvedValue(sharedLink);
-      mocks.user.get.mockResolvedValue(user);
-
-      await expect(
-        sut.authenticate({
-          headers: { 'x-immich-share-slug': 'slug-123' },
-          queryParams: {},
-          metadata: { adminRoute: false, sharedLinkRoute: true, uri: 'test' },
-        }),
-      ).resolves.toEqual({ user, sharedLink });
-
-      expect(mocks.sharedLink.getBySlug).toHaveBeenCalledWith('slug-123');
     });
   });
 
@@ -683,12 +586,7 @@ describe(AuthService.name, () => {
 
   describe('removed family member (sign-in locked)', () => {
     beforeEach(() => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
       mocks.family.isLoginRefused.mockResolvedValue(true);
-    });
-
-    afterEach(() => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
     });
 
     it('should refuse a correct password with the same error as a wrong one, still running bcrypt', async () => {
@@ -753,16 +651,6 @@ describe(AuthService.name, () => {
       ).rejects.toBeInstanceOf(BadRequestException);
 
       expect(mocks.user.update).not.toHaveBeenCalled();
-    });
-
-    it('should not ask when the family features are off', async () => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
-      const user = UserFactory.create({ password: 'immich_password' });
-      mocks.user.getByEmail.mockResolvedValue(user);
-      mocks.session.create.mockResolvedValue(SessionFactory.create());
-
-      await expect(sut.login(dto, loginDetails)).resolves.toBeDefined();
-      expect(mocks.family.isLoginRefused).not.toHaveBeenCalled();
     });
   });
 

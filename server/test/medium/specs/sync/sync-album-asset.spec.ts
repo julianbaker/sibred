@@ -327,7 +327,12 @@ describe(SyncRequestType.AlbumAssetsV2, () => {
   it('should sync isFavorite for album assets owned by the requesting user', async () => {
     const { auth, ctx } = await setup();
     const { user: user2 } = await ctx.newUser();
-    const { asset } = await ctx.newAsset({ ownerId: auth.user.id, isFavorite: true });
+    const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
+    // family fork: a favorite is the person's own mark (family_asset_favorite), not a flag on the photo
+    await ctx.database
+      .insertInto('family_asset_favorite')
+      .values({ userId: auth.user.id, assetId: asset.id })
+      .execute();
     const { album } = await ctx.newAlbum({ ownerId: user2.id });
     await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
     await ctx.newAlbumUser({ albumId: album.id, userId: auth.user.id, role: AlbumUserRole.Viewer });

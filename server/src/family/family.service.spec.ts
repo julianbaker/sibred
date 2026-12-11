@@ -12,12 +12,7 @@ describe(FamilyService.name, () => {
   let mocks: ServiceMocks;
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(FamilyService));
-  });
-
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   describe('addMember', () => {
@@ -282,12 +277,6 @@ describe(FamilyService.name, () => {
       });
     });
 
-    it('answers with an empty wordmark (stock branding) when the family features are off', async () => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
-      await expect(sut.getBranding()).resolves.toEqual({ wordmark: '', appUrl: null });
-      expect(mocks.family.getAnyFamily).not.toHaveBeenCalled();
-    });
-
     it('has no app link when none is configured', async () => {
       mocks.family.getAnyFamily.mockResolvedValue(void 0);
 
@@ -297,14 +286,8 @@ describe(FamilyService.name, () => {
 });
 
 describe('familyRefuseSharedLinks', () => {
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
-  });
-
-  it('refuses public links when the family archive is on, and does nothing when it is off', async () => {
+  it('refuses public links', async () => {
     const { familyRefuseSharedLinks } = await import('src/family/family-owner-fields.js');
-    expect(() => familyRefuseSharedLinks()).not.toThrow();
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     expect(() => familyRefuseSharedLinks()).toThrow('Public sharing is turned off');
   });
 });

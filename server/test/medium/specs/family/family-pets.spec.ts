@@ -93,12 +93,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
 });
 
 afterEach(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
   delete process.env.IMMICH_FAMILY_PET_MODELS;
   delete process.env.IMMICH_FAMILY_PET_MIN_PHOTOS;
 });

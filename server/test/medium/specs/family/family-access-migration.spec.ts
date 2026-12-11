@@ -23,13 +23,8 @@ beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
-});
-
 describe('FamilyAccessAllMembers migration', () => {
   it('takes back the family’s sharing and keeps what people chose', async () => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     await defaultDatabase.deleteFrom('family').execute();
     const family = newMediumService(FamilyService, {
       database: defaultDatabase,

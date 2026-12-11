@@ -2,14 +2,7 @@ import { BadRequestException, ForbiddenException, UnauthorizedException } from '
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AssetVisibility } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyRepository } from 'src/family/family.repository.js';
-
-export const requireFamilyEnabled = () => {
-  if (!isFamilyEnabled()) {
-    throw new BadRequestException('Family features are not enabled on this server');
-  }
-};
 
 /** The caller's family membership; refused when they aren't in a family or their role isn't allowed. */
 export const requireFamilyRole = async (
@@ -17,7 +10,6 @@ export const requireFamilyRole = async (
   auth: AuthDto,
   roles: FamilyRole[] = [FamilyRole.Admin, FamilyRole.Member, FamilyRole.Viewer],
 ): Promise<FamilyMembership> => {
-  requireFamilyEnabled();
   const membership = await family.getMembership(auth.user.id);
   if (!membership) {
     throw new BadRequestException('You are not in a family');
@@ -37,7 +29,7 @@ Removing a family member locks their sign-in. Every way of signing in or proving
 OAuth, session token, API key) asks this and fails with its usual generic error, so nothing reveals the lock.
 */
 export const isSignInLocked = async (family: FamilyRepository, userId: string): Promise<boolean> =>
-  isFamilyEnabled() && (await family.isSignInLocked(userId));
+  family.isSignInLocked(userId);
 
 /**
 Signing in (password, OAuth, passkey) is also refused for an account that belongs to no family while one exists, e.g.
@@ -45,7 +37,7 @@ one made in Administration whose join failed: every account on a family server b
 joins the stragglers. Same generic failure as a wrong password.
 */
 export const isLoginRefused = async (family: FamilyRepository, userId: string): Promise<boolean> =>
-  isFamilyEnabled() && (await family.isLoginRefused(userId));
+  family.isLoginRefused(userId);
 
 /**
 Write boundaries refuse a removed member outright, with the same generic error as a dead session: their sessions
@@ -66,7 +58,7 @@ export const requireNotLocked = async (
   auth: AuthDto,
   visibility: AssetVisibility | undefined,
 ) => {
-  if (visibility !== AssetVisibility.Locked || !isFamilyEnabled()) {
+  if (visibility !== AssetVisibility.Locked) {
     return;
   }
   await requireNotRemoved(family, auth.user.id);
@@ -82,7 +74,7 @@ family's photos). Checked when an album is created with users or shared; albums 
 keep the stock rule.
 */
 export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId: string, userIds: string[]) => {
-  if (!isFamilyEnabled() || userIds.length === 0) {
+  if (userIds.length === 0) {
     return;
   }
   await requireNotRemoved(family, ownerId);
@@ -97,9 +89,6 @@ export const requireFamilyAlbumUsers = async (family: FamilyRepository, ownerId:
 
 /** A family member's photos go only into albums whose users are all in their family. */
 export const requireFamilyOnlyAlbum = async (family: FamilyRepository, userId: string, albumId: string) => {
-  if (!isFamilyEnabled()) {
-    return;
-  }
   await requireNotRemoved(family, userId);
   const membership = await family.getMembership(userId);
   if (membership && (await family.albumHasUsersOutsideFamily(albumId, membership.familyId))) {

@@ -1,10 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import {
-  collectAssetResponses,
-  familyApplyFavorites,
-  familyFavoriteIds,
-  familySetFavorite,
-} from 'src/family/family-favorites.js';
+import { collectAssetResponses, familyApplyFavorites, familySetFavorite } from 'src/family/family-favorites.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { clearConfigCache } from 'src/utils/config.js';
 import { newUuid } from 'test/small.factory.js';
@@ -26,7 +21,6 @@ describe('family favorites', () => {
   const deps = { family, access } as never;
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     clearConfigCache();
     vitest.resetAllMocks();
     family.getMembership.mockResolvedValue({ familyId, clusterGroupId: newUuid(), role: FamilyRole.Viewer });
@@ -36,7 +30,6 @@ describe('family favorites', () => {
   });
 
   afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
     clearConfigCache();
   });
 
@@ -86,15 +79,6 @@ describe('family favorites', () => {
       await expect(familySetFavorite(deps, auth, [newUuid()], undefined)).resolves.toBe(false);
       expect(family.setFavorites).not.toHaveBeenCalled();
     });
-
-    it('leaves it to stock Immich when the family features are off', async () => {
-      delete process.env.IMMICH_FAMILY_ENABLED;
-      clearConfigCache();
-
-      await expect(familySetFavorite(deps, auth, [newUuid()], true)).resolves.toBe(false);
-      await expect(familyFavoriteIds(deps, auth, [newUuid()])).resolves.toBeNull();
-      expect(family.setFavorites).not.toHaveBeenCalled();
-    });
   });
 
   describe('collectAssetResponses', () => {
@@ -132,14 +116,11 @@ describe('family favorites', () => {
       expect(theirs.isFavorite).toBe(false);
     });
 
-    it('asks nothing when the response has no photos, for a shared link, or with the family features off', async () => {
+    it('asks nothing when the response has no photos, or for a shared link', async () => {
       const one = photo('one', true);
 
       await familyApplyFavorites(deps, auth, { people: [] });
       await familyApplyFavorites(deps, { user: { id: me }, sharedLink: { id: newUuid() } } as never, [one]);
-      delete process.env.IMMICH_FAMILY_ENABLED;
-      clearConfigCache();
-      await familyApplyFavorites(deps, auth, [one]);
 
       expect(family.getFavoriteAssetIds).not.toHaveBeenCalled();
       expect(one.isFavorite).toBe(true);

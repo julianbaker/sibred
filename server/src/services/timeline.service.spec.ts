@@ -190,14 +190,6 @@ describe(TimelineService.name, () => {
     });
 
     describe('with the family on', () => {
-      beforeEach(() => {
-        process.env.IMMICH_FAMILY_ENABLED = 'true';
-      });
-
-      afterEach(() => {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      });
-
       it("should cover every family member's photos (a removed member's too) when no user is named", async () => {
         const json = `[{ id: ['asset-id'] }]`;
         const ids = [authStub.admin.user.id, 'member-id', 'removed-id'];

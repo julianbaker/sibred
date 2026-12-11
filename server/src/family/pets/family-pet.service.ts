@@ -4,7 +4,6 @@ import { Injectable } from '@nestjs/common';
 import { Insertable } from 'kysely';
 import { OnEvent } from 'src/decorators.js';
 import { ImmichWorker, JobName, SourceType } from 'src/enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { PET_MODEL_VERSION, PetModelError, PetModels, type PetBox } from 'src/family/pets/pet-models.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
@@ -17,7 +16,7 @@ const number = (name: string, fallback: number) => {
 
 /** Settings, from the environment (read on each use so tests can change them). */
 export const petSettings = () => ({
-  enabled: isFamilyEnabled() && process.env.IMMICH_FAMILY_PETS !== 'false',
+  enabled: process.env.IMMICH_FAMILY_PETS !== 'false',
   /** Where the two model files are (baked into the server image). */
   models: process.env.IMMICH_FAMILY_PET_MODELS || '/usr/src/app/sibred-models',
   /** How sure the detector must be that it's a dog or cat (0-1). */

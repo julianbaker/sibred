@@ -89,13 +89,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
   await defaultDatabase.deleteFrom('partner').execute();
-});
-
-afterAll(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe('family guarantees', () => {
@@ -213,15 +208,6 @@ describe('family guarantees', () => {
       const { assetFace } = await setupResult.ctx.newAssetFace({ assetId: family.adminAsset.id });
       expect(await granted(setupResult.access, family.member, Permission.FaceDelete, assetFace.id)).toBe(true);
       expect(await granted(setupResult.access, family.viewer, Permission.FaceDelete, assetFace.id)).toBe(false);
-    });
-
-    it('grants nothing extra while the feature is off', async () => {
-      const setupResult = setup();
-      const family = await newFamilyWithOutsider(setupResult);
-      process.env.IMMICH_FAMILY_ENABLED = 'false';
-      expect(await granted(setupResult.access, family.member, Permission.AssetUpdate, family.adminAsset.id)).toBe(
-        false,
-      );
     });
   });
 

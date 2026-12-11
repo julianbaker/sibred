@@ -696,11 +696,8 @@ export const defaults = Object.freeze<SystemConfig>({
   },
   map: {
     enabled: true,
-    // family fork: OpenFreeMap when the family feature is on
-    ...familyMapStyles({
-      lightStyle: 'https://tiles.immich.cloud/v1/style/light.json',
-      darkStyle: 'https://tiles.immich.cloud/v1/style/dark.json',
-    }),
+    // family fork: OpenFreeMap instead of Immich's tile server
+    ...familyMapStyles(),
   },
   reverseGeocoding: {
     enabled: true,

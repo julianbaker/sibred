@@ -128,15 +128,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   // the database is shared by the specs of this file: start from no people and no faces
   await defaultDatabase.deleteFrom('family').execute();
   await defaultDatabase.deleteFrom('person_group').execute();
   await defaultDatabase.deleteFrom('asset_face').execute();
-});
-
-afterEach(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 describe(PersonService.name, () => {

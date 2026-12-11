@@ -31,7 +31,6 @@ describe(PersonService.name, () => {
   const allowPeople = (...ids: string[]) => mocks.access.person.checkFamilyAccess.mockResolvedValue(new Set(ids));
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(PersonService));
     mocks.family.getMembership.mockResolvedValue({
       familyId: FAMILY_ID,
@@ -39,10 +38,6 @@ describe(PersonService.name, () => {
       role: FamilyRole.Member,
     });
     mocks.family.getRelations.mockResolvedValue([]);
-  });
-
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   it('should be defined', () => {

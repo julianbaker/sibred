@@ -155,6 +155,12 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
       if (options.mock.includes(dep)) {
         return newMockRepository(dep);
       }
+
+      // family fork: the family code is always on, so every service gets the real family repository unless a spec
+      // mocks it
+      if (dep === FamilyRepository) {
+        return this.get(dep);
+      }
     }) as unknown as ClassConstructorsToInstances<BaseServiceDeps>;
   }
 

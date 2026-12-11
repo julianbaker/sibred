@@ -33,7 +33,6 @@ import {
   validateRelation,
 } from 'src/family/family-relations.js';
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
-import { familyFlagWarning, isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyRepository } from 'src/family/family.repository.js';
 import { ageOnPartial, endOfPeriod, isPartialDate } from 'src/family/partial-date.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
@@ -761,13 +760,6 @@ export class FamilyPeopleService extends BaseService {
   */
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
   async onBootstrap() {
-    const warning = familyFlagWarning();
-    if (warning) {
-      this.logger.warn(warning);
-    }
-    if (!isFamilyEnabled()) {
-      return;
-    }
     try {
       await this.logFoldReport();
       const family = await this.familyRepository.getAnyFamily();
@@ -828,9 +820,6 @@ export class FamilyPeopleService extends BaseService {
   face from a photo the family can see, if there is one.
   */
   async onAssetsLeftFamilyView(userId: string) {
-    if (!isFamilyEnabled()) {
-      return;
-    }
     const membership = await this.familyRepository.getMembership(userId);
     if (membership) {
       await this.repairCovers(membership.familyId);

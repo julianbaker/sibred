@@ -17,13 +17,8 @@ describe(FamilyPeopleService.name, () => {
   const familyId = newUuid();
 
   beforeEach(() => {
-    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(FamilyPeopleService));
     mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: newUuid(), role: FamilyRole.Admin });
-  });
-
-  afterEach(() => {
-    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   it('should look the photo up among the family shared photos only', async () => {

@@ -21,7 +21,6 @@ import {
   FamilyInviteStatus,
   FamilyRole,
 } from 'src/family/family.enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
@@ -306,10 +305,6 @@ export class FamilyInviteService extends BaseService {
   }
 
   private async findInvite(token: string) {
-    if (!isFamilyEnabled()) {
-      throw new BadRequestException('Family features are not enabled on this server');
-    }
-
     const invite = await this.familyRepository.getInviteByTokenHash(this.cryptoRepository.hashSha256(token));
     if (!invite) {
       throw new BadRequestException('Invite link not found');
@@ -378,10 +373,6 @@ export class FamilyInviteService extends BaseService {
   }
 
   private async requireMembership(auth: AuthDto): Promise<FamilyMembership> {
-    if (!isFamilyEnabled()) {
-      throw new BadRequestException('Family features are not enabled on this server');
-    }
-
     const membership = await this.familyRepository.getMembership(auth.user.id);
     if (!membership) {
       throw new BadRequestException('You are not in a family');
