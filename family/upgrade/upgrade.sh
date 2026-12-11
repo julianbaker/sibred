@@ -76,6 +76,9 @@ for file in $files; do
   fi
 done
 
+# a release can add new files under a removed path; they merge in cleanly, so the loop never sees them
+for path in $REMOVED; do git rm -r -q -f --ignore-unmatch -- "$path" >/dev/null; done
+
 echo
 if [ -n "$manual" ]; then
   echo "Resolve these by hand (the release's version plus the fork's change), then git add:"
