@@ -7,9 +7,6 @@ const makePerson = (overrides: Partial<PersonResponseDto> = {}): PersonResponseD
   thumbnailPath: '',
   isHidden: false,
   birthDate: null,
-  otherPeople: [],
-  sharedBy: [],
-  sharedWith: [],
   ...overrides,
 });
 

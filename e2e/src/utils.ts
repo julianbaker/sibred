@@ -181,7 +181,6 @@ export const utils = {
       'stack',
       'library',
       'shared_link',
-      'person',
       'person_group',
       'cluster_group',
       'album',
@@ -447,7 +446,7 @@ export const utils = {
       return;
     }
 
-    await client.query(`UPDATE "person" set "thumbnailPath" = '/my/awesome/thumbnail.jpg' where "personGroupId" = $1`, [
+    await client.query(`UPDATE "family_person" set "thumbnailPath" = '/my/awesome/thumbnail.jpg' where "personGroupId" = $1`, [
       personId,
     ]);
   },

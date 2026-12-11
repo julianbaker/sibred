@@ -7,7 +7,6 @@
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { oauth } from '#lib/utils.ts';
   import {
-    mdiAccountGroupOutline,
     mdiAccountOutline,
     mdiApi,
     mdiBellOutline,
@@ -31,7 +30,6 @@
   import NotificationsSettings from './NotificationsSettings.svelte';
   import OAuthSettings from './OAuthSettings.svelte';
   import ChangePinCodeSettings from './PinCodeSettings.svelte';
-  import SharingSettings from './SharingSettings.svelte';
   import UserApiKeyList from './UserApiKeyList.svelte';
   import UserPasskeyList from './UserPasskeyList.svelte';
   import UserProfileSettings from './UserProfileSettings.svelte';
@@ -159,17 +157,5 @@
     autoScrollTo={true}
   >
     <ChangePinCodeSettings />
-  </SettingAccordion>
-{/if}
-
-<!-- family fork: the family shares everything (there is no partner sharing) -->
-{#if !familyState.inFamily}
-  <SettingAccordion
-    icon={mdiAccountGroupOutline}
-    key={OpenQueryParam.SHARING}
-    title={$t('sharing')}
-    subtitle={$t('manage_sharing_with_other_users')}
-  >
-    <SharingSettings />
   </SettingAccordion>
 {/if}

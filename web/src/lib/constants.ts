@@ -55,8 +55,6 @@ export enum QueryParameter {
   PREVIOUS_ROUTE = 'previousRoute',
   QUERY = 'query',
   SEARCHED_PEOPLE = 'searchedPeople',
-  SHARED_BY_ID = 'sharedById',
-  SHARED_WITH_ID = 'sharedWithId',
   SMART_SEARCH = 'smartSearch',
   PAGE = 'page',
   PATH = 'path',
@@ -74,7 +72,6 @@ export enum OpenQueryParam {
   STORAGE_TEMPLATE = 'storage-template',
   NOTIFICATIONS = 'notifications',
   PURCHASE_SETTINGS = 'user-purchase-settings',
-  SHARING = 'sharing',
   SERVER = 'server',
 }
 

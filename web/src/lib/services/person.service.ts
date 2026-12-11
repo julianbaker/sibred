@@ -1,20 +1,10 @@
-import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-import PersonEditAccessModal from '#lib/modals/PersonEditAccessModal.svelte';
 import PersonEditModal from '#lib/modals/PersonEditModal.svelte';
 import { handleError } from '#lib/utils/handle-error.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
-import {
-  PersonUpdateStrategy,
-  getPerson,
-  updatePerson,
-  type AssetResponseDto,
-  type PersonResponseDto,
-  type PersonUpdateDto,
-} from '@immich/sdk';
+import { updatePerson, type AssetResponseDto, type PersonResponseDto, type PersonUpdateDto } from '@immich/sdk';
 import { modalManager, toastManager, type ActionItem } from '@immich/ui';
 import {
-  mdiAccountMultipleOutline,
   mdiEyeOffOutline,
   mdiEyeOutline,
   mdiFaceManProfile,
@@ -64,13 +54,7 @@ export const getPersonActions = ($t: MessageFormatter, person: PersonResponseDto
     shortcuts: { key: 'h' },
   };
 
-  const Access: ActionItem = {
-    title: $t('manage_person_access'),
-    icon: mdiAccountMultipleOutline,
-    onAction: () => modalManager.show(PersonEditAccessModal, { person }),
-  };
-
-  return { Edit, Favorite, Unfavorite, HidePerson, ShowPerson, Access };
+  return { Edit, Favorite, Unfavorite, HidePerson, ShowPerson };
 };
 
 export const getPersonAssetActions = ($t: MessageFormatter, person: PersonResponseDto, asset: AssetResponseDto) => {
@@ -124,8 +108,7 @@ export const handleUpdatePerson = async ({ id, ...personUpdateDto }: { id: strin
 
   try {
     const response = await updatePerson({ id, personUpdateDto });
-    const isOtherUser = !!personUpdateDto.userId && personUpdateDto.userId !== authManager.user.id;
-    eventManager.emit('PersonUpdate', isOtherUser ? await getPerson({ id }) : response);
+    eventManager.emit('PersonUpdate', response);
     return response;
   } catch (error) {
     handleError(error, $t('errors.something_went_wrong'));
@@ -144,16 +127,11 @@ const handleShowPerson = async (person: { id: string }) => {
   }
 };
 
-export const withUpdateStrategy = (dto: PersonUpdateDto): PersonUpdateDto =>
-  authManager.preferences.people?.updateStrategy === PersonUpdateStrategy.Self
-    ? { ...dto, userId: authManager.user.id }
-    : dto;
-
 export const handleUpdatePersonName = async (
   { id, name }: { id: string; name: string },
   options?: { notify: boolean },
 ) => {
-  const response = await handleUpdatePerson({ id, ...withUpdateStrategy({ name }) });
+  const response = await handleUpdatePerson({ id, name });
   if (response && options?.notify) {
     const $t = await getFormatter();
     toastManager.primary($t('change_name_successfully'));

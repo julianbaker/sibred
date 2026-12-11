@@ -5,7 +5,6 @@ import {
   AssetTypeEnum,
   AssetVisibility,
   MemoryType,
-  PersonUpdateStrategy,
   ReactionType,
   SharedLinkType,
   UserAvatarColor,
@@ -39,7 +38,7 @@ const preferences = (overrides: Partial<UserPreferencesResponseDto> = {}): UserP
   emailNotifications: { albumInvite: true, albumUpdate: true, enabled: true },
   folders: { enabled: false, sidebarWeb: false },
   memories: { enabled: true, duration: 5, sidebarWeb: false },
-  people: { enabled: true, sidebarWeb: false, updateStrategy: PersonUpdateStrategy.Everyone },
+  people: { enabled: true, sidebarWeb: false },
   purchase: { hideBuyButtonUntil: '2100-02-12T00:00:00.000Z', showSupportBadge: false },
   ratings: { enabled: false },
   sharedLinks: { enabled: true, sidebarWeb: false },
@@ -234,9 +233,6 @@ const person = (overrides: Partial<PersonResponseDto> = {}): PersonResponseDto =
     isFavorite: false,
     thumbnailPath: `/upload/thumbs/${id}.jpeg`,
     updatedAt: '2025-01-01T00:00:00.000Z',
-    otherPeople: [],
-    sharedBy: [],
-    sharedWith: [],
     ...overrides,
   };
 };

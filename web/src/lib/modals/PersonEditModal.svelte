@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { handleUpdatePerson } from '#lib/services/person.service.ts';
-  import { PersonUpdateStrategy, type PersonResponseDto } from '@immich/sdk';
-  import { Checkbox, DatePicker, Field, FormModal, HStack, HelperText, Input, Label, Stack } from '@immich/ui';
+  import { type PersonResponseDto } from '@immich/sdk';
+  import { DatePicker, Field, FormModal, HelperText, Input, Stack } from '@immich/ui';
   import { mdiPencilOutline } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { t } from 'svelte-i18n';
@@ -16,14 +15,12 @@
 
   let name = $state(person.name);
   let birthDate = $state(person.birthDate);
-  let onlyForMe = $state(authManager.preferences.people?.updateStrategy !== PersonUpdateStrategy.Everyone);
 
   const onSubmit = async () => {
     const response = await handleUpdatePerson({
       id: person.id,
       name,
       birthDate,
-      userId: onlyForMe ? authManager.user.id : undefined,
     });
 
     if (response) {
@@ -54,15 +51,5 @@
       />
       <HelperText>{$t('birthdate_set_description')}</HelperText>
     </Field>
-
-    {#if person.otherPeople.length > 0}
-      <div>
-        <HStack gap={4}>
-          <Checkbox id="only-for-me-checkbox" color="secondary" size="small" bind:checked={onlyForMe} />
-          <Label label={$t('person_edit_only_change_for_me')} size="small" for="only-for-me-checkbox" />
-        </HStack>
-        <HelperText>{$t('person_edit_only_change_for_me_description')}</HelperText>
-      </div>
-    {/if}
   </Stack>
 </FormModal>

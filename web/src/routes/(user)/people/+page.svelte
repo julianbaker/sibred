@@ -5,26 +5,17 @@
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import { QueryParameter, SessionStorageKey } from '#lib/constants.ts';
   import SearchBar from '#lib/elements/SearchBar.svelte';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import PeopleFilterModal from '#lib/modals/PeopleFilterModal.svelte';
   import PersonMergeSuggestionModal from '#lib/modals/PersonMergeSuggestionModal.svelte';
   import { Route } from '#lib/route.ts';
-  import { getPeopleUserActions } from '#lib/services/person-user.service.ts';
   import { handleUpdatePersonName } from '#lib/services/person.service.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { websocketEvents } from '#lib/stores/websocket.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { normalizeSearchString } from '#lib/utils/string-utils.ts';
-  import {
-    getAllPeople,
-    getClusterGroupUsers,
-    getPerson,
-    searchPerson,
-    type PersonResponseDto,
-    type UserResponseDto,
-  } from '@immich/sdk';
-  import { ActionButton, Button, Icon, IconButton, modalManager } from '@immich/ui';
+  import { getAllPeople, getPerson, searchPerson, type PersonResponseDto } from '@immich/sdk';
+  import { Button, Icon, IconButton, modalManager } from '@immich/ui';
   import { mdiAccountOff, mdiEyeOutline, mdiTune } from '@mdi/js';
   import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -49,17 +40,6 @@
   let potentialMergePeople: PersonResponseDto[] = $state([]);
   let editingPerson: PersonResponseDto | null = $state(null);
   let innerHeight = $state(0);
-
-  let clusterGroupUsers: UserResponseDto[] = $state([]);
-
-  onMount(async () => {
-    try {
-      const users = await getClusterGroupUsers({ id: authManager.user.clusterGroupId });
-      clusterGroupUsers = users.filter(({ id }) => id !== authManager.user.id);
-    } catch (error) {
-      handleError(error, $t('errors.something_went_wrong'));
-    }
-  });
 
   onMount(() =>
     websocketEvents.on('on_person_thumbnail', (personId: string) => {
@@ -185,8 +165,6 @@
 
     const url = new URL(page.url.href);
     for (const [key, value] of [
-      [QueryParameter.SHARED_BY_ID, filter.sharedById],
-      [QueryParameter.SHARED_WITH_ID, filter.sharedWithId],
       [QueryParameter.IS_FAVORITE, filter.isFavorite],
       [QueryParameter.IS_HIDDEN, filter.isHidden],
     ] as const) {
@@ -203,7 +181,6 @@
   };
 
   let people = $derived(data.people.people);
-  const { ManageAccess } = $derived(getPeopleUserActions($t, clusterGroupUsers, nextPage ? undefined : people));
 
   // hidden people are only shown when explicitly filtering for them
   let visiblePeople = $derived(data.filter.isHidden ? people : people.filter((people) => !people.isHidden));
@@ -316,7 +293,6 @@
         variant="ghost"
         color="secondary">{$t('show_and_hide_people')}</Button
       >
-      <ActionButton action={ManageAccess} />
       <IconButton
         shape="round"
         color="secondary"

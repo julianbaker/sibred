@@ -72,9 +72,6 @@
 
   let numberOfAssets = $derived(data.statistics.assets);
   let person = $derived(data.person);
-  const altNames = $derived([
-    ...new Set(person.otherPeople.map(({ name }) => name).filter((name) => !!name && name !== person.name)),
-  ]);
   let thumbnailData = $derived(getPeopleThumbnailUrl(person));
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
@@ -316,7 +313,7 @@
     await updateAssetCount();
   };
 
-  const { Edit, Favorite, Unfavorite, HidePerson, ShowPerson, Access } = $derived(getPersonActions($t, person));
+  const { Edit, Favorite, Unfavorite, HidePerson, ShowPerson } = $derived(getPersonActions($t, person));
   const SelectFeaturePhoto: ActionItem = {
     title: $t('select_featured_photo'),
     icon: mdiAccountBoxOutline,
@@ -433,12 +430,6 @@
                       aria-label={$t('edit')}
                     />
                   </div>
-                  {#if altNames.length > 0}
-                    <p class="text-sm text-gray-500 dark:text-gray-400">
-                      {$t('also_known_as')}
-                      {new Intl.ListFormat($locale).format(altNames)}
-                    </p>
-                  {/if}
                   <p class="text-sm text-gray-500 dark:text-gray-400">
                     {$t('assets_count', { values: { count: numberOfAssets } })}
                   </p>
@@ -549,7 +540,6 @@
       >
         {#snippet trailing()}
           {#if !familyState.inFamily}
-            <ActionButton action={Access} />
             <ContextMenuButton
               items={[SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge, Favorite, Unfavorite]}
               aria-label={$t('open')}
