@@ -6,6 +6,7 @@ import {
   AssetVisibility,
   CreateAlbumDto,
   CreateLibraryDto,
+  FamilyRole,
   JobCreateDto,
   MaintenanceAction,
   ManualJobName,
@@ -20,8 +21,10 @@ import {
   UserAdminCreateDto,
   UserPreferencesUpdateDto,
   ValidateLibraryDto,
+  addFamilyMember,
   createAlbum,
   createApiKey,
+  createFamily,
   createJob,
   createLibrary,
   createPerson,
@@ -314,11 +317,18 @@ export const utils = {
         { headers: asBearerAuth(response.accessToken) },
       );
     }
+    // a server is one family, and people, faces and recognition belong to it: the administrator starts it
+    await createFamily({ familyCreateDto: {} }, { headers: asBearerAuth(response.accessToken) });
     return response;
   },
 
   userSetup: async (accessToken: string, dto: UserAdminCreateDto) => {
-    await createUserAdmin({ userAdminCreateDto: dto }, { headers: asBearerAuth(accessToken) });
+    const user = await createUserAdmin({ userAdminCreateDto: dto }, { headers: asBearerAuth(accessToken) });
+    // every account is a member of the family
+    await addFamilyMember(
+      { familyMemberCreateDto: { userId: user.id, role: FamilyRole.Member } },
+      { headers: asBearerAuth(accessToken) },
+    );
     return login({
       loginCredentialDto: { email: dto.email, password: dto.password },
     });
@@ -446,9 +456,10 @@ export const utils = {
       return;
     }
 
-    await client.query(`UPDATE "family_person" set "thumbnailPath" = '/my/awesome/thumbnail.jpg' where "personGroupId" = $1`, [
-      personId,
-    ]);
+    await client.query(
+      `UPDATE "family_person" set "thumbnailPath" = '/my/awesome/thumbnail.jpg' where "personGroupId" = $1`,
+      [personId],
+    );
   },
 
   createSharedLink: (accessToken: string, dto: SharedLinkCreateDto) =>
