@@ -464,8 +464,8 @@ from
 where
   "asset_file"."assetId" = $1
   and "asset"."deletedAt" is null
-  and "asset"."visibility" in ('archive', 'timeline')
-  and "asset_file"."type" = $2
+  and "asset"."visibility" in ($2, $3)
+  and "asset_file"."type" = $4
 
 -- AssetJobRepository.streamForSearchDuplicates
 select
