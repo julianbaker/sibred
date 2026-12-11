@@ -153,7 +153,7 @@ export async function up(db: Kysely<any>): Promise<void> {
       (SELECT count(*) FROM "family_relation" r
         WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId") AS "relations",
       EXISTS (SELECT 1 FROM "asset_face" f
-        WHERE f."personGroupId" = fp."personGroupId" AND f."sourceType" = 'pet') AS "hasPet"
+        WHERE f."personGroupId" = fp."personGroupId" AND f."sourceType"::text = 'pet') AS "hasPet"
     FROM "family_person" fp WHERE fp."name" <> ''`.execute(db);
   await sql`CREATE TEMP TABLE "_fp_ranked" AS
     SELECT s.*, first_value(s."personGroupId") OVER w AS "survivorId", row_number() OVER w AS "rank"
@@ -210,6 +210,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`DROP TABLE "_fp_stats"`.execute(db);
 
   // --- 6. the copies and everything that only existed for them
+  await sql`DROP TRIGGER "person_group_delete_audit" ON "person_group";`.execute(db);
   await sql`DROP TABLE "person_user";`.execute(db);
   await sql`DROP TABLE "person";`.execute(db);
   await sql`DROP TABLE "person_audit";`.execute(db);
