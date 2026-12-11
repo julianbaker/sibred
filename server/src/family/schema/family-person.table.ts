@@ -1,6 +1,7 @@
 import {
   Check,
   Column,
+  Index,
   CreateDateColumn,
   ForeignKeyColumn,
   Table,
@@ -10,15 +11,20 @@ import {
 } from '@immich/sql-tools';
 import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
 import { FamilyTable } from 'src/family/schema/family.table.js';
+import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
 import { PersonGroupTable } from 'src/schema/tables/person-group.table.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 
 /**
-The family's shared record of a person (a face-recognition person group). Its name and birth date are
-copied into every member's own `person` row, so stock screens, search and sync show the family's
-names. People without photos (ancestors) are person groups with no faces.
+The family's one record of a person (a face-recognition person group): name, dates, hidden, cover face and its one
+picture. There are no per-member copies. People without photos (ancestors) are person groups with no faces.
 */
 @Table('family_person')
+@Index({
+  name: 'idx_family_person_name_trigram',
+  using: 'gin',
+  expression: 'f_unaccent("name") gin_trgm_ops',
+})
 @UpdatedAtTrigger('family_person_updatedAt')
 @Check({ name: 'family_person_gender_chk', expression: `"gender" IS NULL OR "gender" IN ('female', 'male')` })
 @Check({ name: 'family_person_kind_chk', expression: `"kind" IS NULL OR "kind" IN ('person', 'pet')` })
@@ -65,12 +71,20 @@ export class FamilyPersonTable {
   @Column({ type: 'character varying', nullable: true })
   kind!: string | null;
 
-  /**
-  Hidden from the family's People lists (a stranger, say). Their name still shows on photos. Copied to
-  every member's own person row when it changes, so the website's People page hides them too.
-  */
+  /** Hidden from the family's People lists (a stranger, say), for every member. Their name still shows on photos. */
   @Column({ type: 'boolean', default: false })
   isHidden!: Generated<boolean>;
+
+  /** The face the person's one picture is cut from (their cover); null until they have a shareable face. */
+  @ForeignKeyColumn(() => AssetFaceTable, { onDelete: 'SET NULL', nullable: true })
+  faceAssetId!: string | null;
+
+  /** The cropped picture file of the cover face; empty until the thumbnail job has written it. */
+  @Column({ type: 'character varying', default: '' })
+  thumbnailPath!: Generated<string>;
+
+  @Column({ type: 'character varying', nullable: true })
+  color!: string | null;
 
   /** Simple formatting: paragraphs, **bold**, *italic* and [links](https://...). */
   @Column({ type: 'text', nullable: true })

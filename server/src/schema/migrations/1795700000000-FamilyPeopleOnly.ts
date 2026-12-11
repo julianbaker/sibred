@@ -1,0 +1,235 @@
+import { Kysely, sql } from 'kysely';
+
+// family fork (P172 step 2): `family_person` is the only person record. Every member used to hold a copy of each
+// person (`person`, with its own name, hidden flag, favorite flag, cover face and picture file), and the family kept
+// them in step. The copies go; what only they held moves to the family record:
+//   1. the whole server is one face-recognition scope: every account and every person group in the family's
+//      cluster group (the others, and the join requests between them, are removed)
+//   2. every person group gets a family record (older ones were only copied over on startup)
+//   3. each person's cover face, picture file and color move to the family record
+//   4. each member's starred people move to `family_person_favorite`
+//   5. duplicate people are folded into one, and every fold is written to `family_person_fold_report`
+//   6. the copies, person sharing and the person sync audit tables are dropped; the picture files that nothing
+//      points to any more are listed under the system metadata key below, and deleted by a job at startup (files
+//      are never touched inside a migration)
+// The database backup taken before the upgrade is the way back: `down` refuses.
+
+const FILE_CLEANUP_KEY = 'family-person-file-cleanup';
+
+/** A face the family may show: on a live photo in the Timeline or Archive of a member (Locked and hidden are private). */
+const shareableFace = (face: string, group: string) => `EXISTS (
+    SELECT 1 FROM "asset_face" sf
+    JOIN "asset" sa ON sa."id" = sf."assetId"
+    JOIN "family_member" sm ON sm."userId" = sa."ownerId"
+    WHERE sf."id" = ${face} AND sf."personGroupId" = ${group}
+      AND sf."deletedAt" IS NULL AND sf."isVisible" IS TRUE
+      AND sa."deletedAt" IS NULL AND sa."visibility" IN ('timeline', 'archive')
+  )`;
+
+export async function up(db: Kysely<any>): Promise<void> {
+  const family = await sql<{ id: string; clusterGroupId: string }>`
+    SELECT "id", "clusterGroupId" FROM "family" ORDER BY "createdAt", "id" LIMIT 1`.execute(db);
+  const familyRow = family.rows[0];
+  const { rows: held } = await sql<{ count: string }>`
+    SELECT count(*) AS "count" FROM "person"
+    WHERE "name" <> '' OR "birthDate" IS NOT NULL OR "isFavorite" OR "isHidden"`.execute(db);
+  if (!familyRow && Number(held[0]?.count ?? 0) > 0) {
+    throw new Error(
+      'This server has named, hidden or starred people but no family yet. Set the family up first (the first ' +
+        'administrator creates it), then upgrade, so no name is lost.',
+    );
+  }
+
+  // --- new columns and tables
+  await sql`ALTER TABLE "family_person" ADD "faceAssetId" uuid;`.execute(db);
+  await sql`ALTER TABLE "family_person" ADD "thumbnailPath" character varying NOT NULL DEFAULT '';`.execute(db);
+  await sql`ALTER TABLE "family_person" ADD "color" character varying;`.execute(db);
+  await sql`ALTER TABLE "family_person" ADD CONSTRAINT "family_person_faceAssetId_fkey" FOREIGN KEY ("faceAssetId") REFERENCES "asset_face" ("id") ON UPDATE CASCADE ON DELETE SET NULL;`.execute(
+    db,
+  );
+  await sql`CREATE INDEX "family_person_faceAssetId_idx" ON "family_person" ("faceAssetId");`.execute(db);
+  await sql`CREATE INDEX "idx_family_person_name_trigram" ON "family_person" USING gin (f_unaccent("name") gin_trgm_ops);`.execute(
+    db,
+  );
+  await sql`INSERT INTO "migration_overrides" ("name", "value") VALUES ('index_idx_family_person_name_trigram', '{"type":"index","name":"idx_family_person_name_trigram","sql":"CREATE INDEX \\"idx_family_person_name_trigram\\" ON \\"family_person\\" USING gin (f_unaccent(\\"name\\") gin_trgm_ops);"}'::jsonb);`.execute(
+    db,
+  );
+
+  await sql`CREATE TABLE "family_person_favorite" (
+  "userId" uuid NOT NULL,
+  "personGroupId" uuid NOT NULL,
+  "createdAt" timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT "family_person_favorite_userId_fkey" FOREIGN KEY ("userId") REFERENCES "user" ("id") ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT "family_person_favorite_personGroupId_fkey" FOREIGN KEY ("personGroupId") REFERENCES "person_group" ("id") ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT "family_person_favorite_pkey" PRIMARY KEY ("userId", "personGroupId")
+);`.execute(db);
+  await sql`CREATE INDEX "family_person_favorite_personGroupId_idx" ON "family_person_favorite" ("personGroupId");`.execute(
+    db,
+  );
+  await sql`CREATE INDEX "family_person_favorite_userId_idx" ON "family_person_favorite" ("userId");`.execute(db);
+
+  await sql`CREATE TABLE "family_person_fold_report" (
+  "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
+  "createdAt" timestamp with time zone NOT NULL DEFAULT now(),
+  "action" character varying NOT NULL,
+  "keptPersonGroupId" uuid NOT NULL,
+  "otherPersonGroupId" uuid NOT NULL,
+  "name" character varying NOT NULL,
+  "birthDate" character varying,
+  "facesMoved" integer NOT NULL DEFAULT 0,
+  "detail" text NOT NULL,
+  "loggedAt" timestamp with time zone,
+  CONSTRAINT "family_person_fold_report_pkey" PRIMARY KEY ("id")
+);`.execute(db);
+
+  // --- 1. one cluster scope: the family's own (else the oldest account's)
+  await sql`CREATE TEMP TABLE "_scope" AS SELECT coalesce(
+    (SELECT "clusterGroupId" FROM "family" ORDER BY "createdAt", "id" LIMIT 1),
+    (SELECT "clusterGroupId" FROM "user" ORDER BY "createdAt", "id" LIMIT 1)) AS "id";`.execute(db);
+  await sql`UPDATE "user" SET "clusterGroupId" = (SELECT "id" FROM "_scope")
+    WHERE (SELECT "id" FROM "_scope") IS NOT NULL AND "clusterGroupId" <> (SELECT "id" FROM "_scope")`.execute(db);
+  await sql`UPDATE "person_group" SET "clusterGroupId" = (SELECT "id" FROM "_scope")
+    WHERE (SELECT "id" FROM "_scope") IS NOT NULL AND "clusterGroupId" <> (SELECT "id" FROM "_scope")`.execute(db);
+  await sql`UPDATE "family" SET "clusterGroupId" = (SELECT "id" FROM "_scope")
+    WHERE (SELECT "id" FROM "_scope") IS NOT NULL AND "clusterGroupId" <> (SELECT "id" FROM "_scope")`.execute(db);
+  await sql`DELETE FROM "cluster_group" WHERE "id" <> (SELECT "id" FROM "_scope")`.execute(db);
+  await sql`DROP TABLE "_scope"`.execute(db);
+
+  if (familyRow) {
+    // --- 2. a family record for every person group that has none (the best copy's name and birth date)
+    await sql`
+      INSERT INTO "family_person" ("personGroupId", "familyId", "name", "birthDate", "isHidden")
+      SELECT DISTINCT ON (pg."id") pg."id", ${familyRow.id}::uuid, coalesce(p."name", ''),
+        CASE WHEN p."birthDate" IS NOT NULL THEN to_char(p."birthDate", 'YYYY-MM-DD') END,
+        coalesce(
+          (SELECT bool_and(h."isHidden") FROM "person" h WHERE h."personGroupId" = pg."id"),
+          false)
+      FROM "person_group" pg
+      LEFT JOIN "person" p ON p."personGroupId" = pg."id"
+      LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
+      WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")
+      ORDER BY pg."id", p."name" = '', m."role" = 'admin' DESC, p."birthDate" IS NULL
+      ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
+  }
+
+  // --- 3. cover face, picture file and color, from the best copy: one whose face the family can still show,
+  // with a picture already cut, owned by a current member, most recently updated
+  await sql.raw(`
+    UPDATE "family_person" fp
+    SET "faceAssetId" = best."faceAssetId", "thumbnailPath" = best."thumbnailPath"
+    FROM (
+      SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."faceAssetId", p."thumbnailPath"
+      FROM "person" p
+      JOIN "family_member" m ON m."userId" = p."ownerId"
+      WHERE p."faceAssetId" IS NOT NULL AND ${shareableFace('p."faceAssetId"', 'p."personGroupId"')}
+      ORDER BY p."personGroupId", (p."thumbnailPath" <> '') DESC, (m."removedAt" IS NULL) DESC, p."updatedAt" DESC, p."ownerId"
+    ) best
+    WHERE fp."personGroupId" = best."personGroupId"`).execute(db);
+  await sql`
+    UPDATE "family_person" fp SET "color" = c."color"
+    FROM (
+      SELECT DISTINCT ON ("personGroupId") "personGroupId", "color" FROM "person"
+      WHERE "color" IS NOT NULL ORDER BY "personGroupId", "updatedAt" DESC, "ownerId"
+    ) c
+    WHERE fp."personGroupId" = c."personGroupId"`.execute(db);
+
+  // --- 4. each member's starred people
+  await sql`
+    INSERT INTO "family_person_favorite" ("userId", "personGroupId")
+    SELECT p."ownerId", p."personGroupId" FROM "person" p
+    WHERE p."isFavorite" AND EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = p."personGroupId")
+    ON CONFLICT DO NOTHING`.execute(db);
+
+  // --- 5. duplicates. Rows with the same name and birth date; the survivor is the one with relations, then the
+  // most faces, then the oldest. A duplicate is folded only when it is provably the same record: its details are
+  // empty or equal to the survivor's, it is not an account's "this is me", it has no relations (the family tree is
+  // never touched), it is hidden like the survivor, and a pet is never folded into a person. (a) one with no faces
+  // (the copies left by B265); (b) one with faces, only when the birth date is known and equal. Everything else with
+  // the same name is only reported for a human to look at.
+  await sql`CREATE TEMP TABLE "_fp_stats" AS
+    SELECT fp."personGroupId", fp."name", fp."birthDate", fp."deathDate", fp."gender", fp."kind", fp."bio",
+      fp."isHidden", fp."linkedUserId", fp."thumbnailPath", fp."createdAt",
+      (SELECT count(*) FROM "asset_face" f WHERE f."personGroupId" = fp."personGroupId") AS "faces",
+      (SELECT count(*) FROM "family_relation" r
+        WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId") AS "relations",
+      EXISTS (SELECT 1 FROM "asset_face" f
+        WHERE f."personGroupId" = fp."personGroupId" AND f."sourceType" = 'pet') AS "hasPet"
+    FROM "family_person" fp WHERE fp."name" <> ''`.execute(db);
+  await sql`CREATE TEMP TABLE "_fp_ranked" AS
+    SELECT s.*, first_value(s."personGroupId") OVER w AS "survivorId", row_number() OVER w AS "rank"
+    FROM "_fp_stats" s
+    WINDOW w AS (PARTITION BY s."name", coalesce(s."birthDate", '')
+      ORDER BY (s."relations" > 0) DESC, s."faces" DESC, s."createdAt", s."personGroupId")`.execute(db);
+  await sql`CREATE TEMP TABLE "_fp_fold" AS
+    SELECT r."personGroupId" AS "removedId", r."survivorId" AS "keptId", r."name", r."birthDate",
+      r."faces", r."thumbnailPath",
+      CASE WHEN r."faces" = 0 THEN 'folded: a copy with no faces and no relations (same name and birth date)'
+        ELSE 'folded: same name and the same birth date; no relations on the copy' END AS "detail"
+    FROM "_fp_ranked" r
+    JOIN "_fp_ranked" s ON s."personGroupId" = r."survivorId"
+    WHERE r."rank" > 1 AND r."relations" = 0 AND r."linkedUserId" IS NULL
+      AND (r."faces" = 0 OR r."birthDate" IS NOT NULL)
+      AND (r."deathDate" IS NULL OR r."deathDate" = s."deathDate")
+      AND (r."gender" IS NULL OR r."gender" = s."gender")
+      AND (r."kind" IS NULL OR r."kind" = s."kind")
+      AND (r."bio" IS NULL OR btrim(r."bio") = '' OR r."bio" = s."bio")
+      AND (r."faces" = 0 OR r."isHidden" = s."isHidden")
+      AND (r."faces" = 0 OR r."hasPet" = s."hasPet")`.execute(db);
+
+  await sql`INSERT INTO "family_person_fold_report"
+      ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
+    SELECT 'folded', "keptId", "removedId", "name", "birthDate", "faces"::int, "detail" FROM "_fp_fold"`.execute(db);
+  // same name, not folded: for a person to look at (merge them in People if they are the same)
+  await sql`INSERT INTO "family_person_fold_report"
+      ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
+    SELECT 'review', r."survivorId", r."personGroupId", r."name", r."birthDate", 0,
+      'not folded: same name as another person, but it has relations or faces, or the details differ or are unknown'
+    FROM "_fp_ranked" r
+    WHERE r."rank" > 1 AND NOT EXISTS (SELECT 1 FROM "_fp_fold" f WHERE f."removedId" = r."personGroupId")`.execute(db);
+
+  await sql`INSERT INTO "family_person_favorite" ("userId", "personGroupId")
+    SELECT fav."userId", f."keptId" FROM "family_person_favorite" fav JOIN "_fp_fold" f ON f."removedId" = fav."personGroupId"
+    ON CONFLICT DO NOTHING`.execute(db);
+  await sql`UPDATE "asset_face" SET "personGroupId" = f."keptId" FROM "_fp_fold" f
+    WHERE "asset_face"."personGroupId" = f."removedId"`.execute(db);
+  // a folded record's picture file is no longer wanted; its row, favorites and group go
+  await sql`INSERT INTO "system_metadata" ("key", "value")
+    SELECT ${FILE_CLEANUP_KEY}, jsonb_build_object('paths', coalesce(jsonb_agg(DISTINCT paths."path"), '[]'::jsonb)) FROM (
+      SELECT p."thumbnailPath" AS "path" FROM "person" p
+        WHERE p."thumbnailPath" <> ''
+          AND NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."thumbnailPath" = p."thumbnailPath"
+            AND fp."personGroupId" NOT IN (SELECT "removedId" FROM "_fp_fold"))
+      UNION
+      SELECT f."thumbnailPath" FROM "_fp_fold" f WHERE f."thumbnailPath" <> ''
+    ) paths
+    ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`.execute(db);
+  await sql`DELETE FROM "family_person" WHERE "personGroupId" IN (SELECT "removedId" FROM "_fp_fold")`.execute(db);
+  await sql`DELETE FROM "person_group" WHERE "id" IN (SELECT "removedId" FROM "_fp_fold")`.execute(db);
+  await sql`DROP TABLE "_fp_fold"`.execute(db);
+  await sql`DROP TABLE "_fp_ranked"`.execute(db);
+  await sql`DROP TABLE "_fp_stats"`.execute(db);
+
+  // --- 6. the copies and everything that only existed for them
+  await sql`DROP TABLE "person_user";`.execute(db);
+  await sql`DROP TABLE "person";`.execute(db);
+  await sql`DROP TABLE "person_audit";`.execute(db);
+  await sql`DROP TABLE "person_group_audit";`.execute(db);
+  await sql`DROP TABLE "cluster_group_request";`.execute(db);
+  await sql`DROP FUNCTION "person_delete_audit";`.execute(db);
+  await sql`DROP FUNCTION "person_user_after_insert";`.execute(db);
+  await sql`DROP FUNCTION "person_delete_shares";`.execute(db);
+  await sql`DROP FUNCTION "person_group_delete_audit";`.execute(db);
+  await sql`DROP TYPE "person_user_role_enum";`.execute(db);
+  await sql`DELETE FROM "migration_overrides" WHERE "name" IN (
+    'function_person_delete_audit', 'function_person_delete_shares', 'function_person_group_delete_audit',
+    'function_person_user_after_insert', 'index_idx_person_name_trigram', 'trigger_person_delete_audit',
+    'trigger_person_delete_shares', 'trigger_person_group_delete_audit', 'trigger_person_updatedAt',
+    'trigger_person_user_after_insert', 'trigger_person_user_updatedAt')`.execute(db);
+}
+
+export async function down(): Promise<void> {
+  throw new Error(
+    'Cannot undo this migration: the per-member person copies, person sharing and the person sync tables were ' +
+      'deleted. Restore the database backup taken before the upgrade.',
+  );
+}

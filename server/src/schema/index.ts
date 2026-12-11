@@ -9,6 +9,8 @@ import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-reques
 import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.js';
 import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
 import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
+import { FamilyPersonFoldReportTable } from 'src/family/schema/family-person-fold-report.table.js';
+import { FamilyPersonFavoriteTable } from 'src/family/schema/family-person-favorite.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
@@ -18,7 +20,6 @@ import {
   asset_face_source_type,
   asset_visibility_enum,
   assets_status_enum,
-  person_user_role_enum,
 } from 'src/schema/enums.js';
 import {
   album_user_after_insert,
@@ -35,8 +36,6 @@ import {
   memory_asset_delete_audit,
   memory_delete_audit,
   partner_delete_audit,
-  person_delete_audit,
-  person_group_delete_audit,
   stack_delete_audit,
   updated_at,
   user_delete_audit,
@@ -65,7 +64,6 @@ import { AssetOcrAuditTable } from 'src/schema/tables/asset-ocr-audit.table.js';
 import { AssetOcrTable } from 'src/schema/tables/asset-ocr.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { AuthChallengeTable } from 'src/schema/tables/auth-challenge.table.js';
-import { ClusterGroupRequestTable } from 'src/schema/tables/cluster-group-request.table.js';
 import { ClusterGroupTable } from 'src/schema/tables/cluster-group.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
 import { GeodataPlacesTable } from 'src/schema/tables/geodata-places.table.js';
@@ -82,11 +80,7 @@ import { OcrSearchTable } from 'src/schema/tables/ocr-search.table.js';
 import { PartnerAuditTable } from 'src/schema/tables/partner-audit.table.js';
 import { PartnerTable } from 'src/schema/tables/partner.table.js';
 import { PasskeyTable } from 'src/schema/tables/passkey.table.js';
-import { PersonAuditTable } from 'src/schema/tables/person-audit.table.js';
-import { PersonGroupAuditTable } from 'src/schema/tables/person-group-audit.table.js';
 import { PersonGroupTable } from 'src/schema/tables/person-group.table.js';
-import { PersonUserTable } from 'src/schema/tables/person-user.table.js';
-import { PersonTable } from 'src/schema/tables/person.table.js';
 import { PluginMethodTable } from 'src/schema/tables/plugin-method.table.js';
 import { PluginTable } from 'src/schema/tables/plugin.table.js';
 import { SessionTable } from 'src/schema/tables/session.table.js';
@@ -141,7 +135,6 @@ export class ImmichDatabase {
     AssetFileTable,
     AssetExifTable,
     ClusterGroupTable,
-    ClusterGroupRequestTable,
     // family fork
     FamilyTable,
     FamilyMemberTable,
@@ -150,6 +143,8 @@ export class ImmichDatabase {
     FamilyInviteUseTable,
     FamilyInviteRequestTable,
     FamilyPersonTable,
+    FamilyPersonFavoriteTable,
+    FamilyPersonFoldReportTable,
     FamilyPetScanTable,
     FamilyRelationTable,
     FamilyCommentTable,
@@ -173,11 +168,7 @@ export class ImmichDatabase {
     PartnerAuditTable,
     PartnerTable,
     PasskeyTable,
-    PersonTable,
-    PersonAuditTable,
-    PersonUserTable,
     PersonGroupTable,
-    PersonGroupAuditTable,
     SessionTable,
     SharedLinkAssetTable,
     SharedLinkTable,
@@ -217,8 +208,6 @@ export class ImmichDatabase {
     memory_delete_audit,
     memory_asset_delete_audit,
     stack_delete_audit,
-    person_delete_audit,
-    person_group_delete_audit,
     user_metadata_audit,
     asset_metadata_audit,
     asset_face_audit,
@@ -231,7 +220,6 @@ export class ImmichDatabase {
     assets_status_enum,
     asset_face_source_type,
     asset_visibility_enum,
-    person_user_role_enum,
   ];
 }
 
@@ -300,14 +288,9 @@ export interface DB {
 
   passkey: PasskeyTable;
 
-  person: PersonTable;
-  person_audit: PersonAuditTable;
-  person_user: PersonUserTable;
   person_group: PersonGroupTable;
-  person_group_audit: PersonGroupAuditTable;
 
   cluster_group: ClusterGroupTable;
-  cluster_group_request: ClusterGroupRequestTable;
 
   // family fork
   family: FamilyTable;
@@ -317,6 +300,8 @@ export interface DB {
   family_invite_use: FamilyInviteUseTable;
   family_invite_request: FamilyInviteRequestTable;
   family_person: FamilyPersonTable;
+  family_person_favorite: FamilyPersonFavoriteTable;
+  family_person_fold_report: FamilyPersonFoldReportTable;
   family_pet_scan: FamilyPetScanTable;
   family_relation: FamilyRelationTable;
   family_comment: FamilyCommentTable;
