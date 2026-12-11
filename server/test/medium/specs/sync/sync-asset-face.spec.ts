@@ -8,7 +8,7 @@ import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
-// eslint-disable-next-line unicorn/no-unnecessary-parameters
+ 
 const setup = async (db?: Kysely<DB>) => {
   const ctx = new SyncTestContext(db || defaultDatabase);
   const { auth, user, session } = await ctx.newSyncAuthUser();
@@ -232,7 +232,7 @@ describe(SyncEntityType.AssetFaceV2, () => {
 
 describe(SyncEntityType.AssetFaceV3, () => {
   it('should detect and sync the first asset face', async () => {
-    const { auth, ctx } = await setup();
+    const { auth, ctx } = await setup(await getKyselyDB());
     const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
     const { person } = await ctx.newPerson({ ownerId: auth.user.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
@@ -265,7 +265,7 @@ describe(SyncEntityType.AssetFaceV3, () => {
   });
 
   it('should sync an asset face without a person', async () => {
-    const { auth, ctx } = await setup();
+    const { auth, ctx } = await setup(await getKyselyDB());
     const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id });
 
@@ -280,9 +280,11 @@ describe(SyncEntityType.AssetFaceV3, () => {
     ]);
   });
 
-  it('should sync an asset face belonging to another user in the same cluster group', async () => {
-    const { auth, user, ctx } = await setup();
-    const { user: user2 } = await ctx.newUser({ clusterGroupId: user.clusterGroupId });
+  it('should sync an asset face belonging to another member of the family', async () => {
+    const { auth, user, ctx } = await setup(await getKyselyDB());
+    const { user: user2 } = await ctx.newUser();
+    // people and faces belong to the family: the second user is a member of the same one
+    await ctx.newPerson({ ownerId: user.id });
     const { asset } = await ctx.newAsset({ ownerId: user2.id });
     const { person } = await ctx.newPerson({ ownerId: user2.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
@@ -301,10 +303,12 @@ describe(SyncEntityType.AssetFaceV3, () => {
     await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetFacesV3]);
   });
 
-  it('should detect and sync an updated asset face for another user in the same cluster group', async () => {
-    const { auth, user, ctx } = await setup();
+  it('should detect and sync an updated asset face for another member of the family', async () => {
+    const { auth, user, ctx } = await setup(await getKyselyDB());
     const personRepo = ctx.get(PersonRepository);
-    const { user: user2 } = await ctx.newUser({ clusterGroupId: user.clusterGroupId });
+    const { user: user2 } = await ctx.newUser();
+    // people and faces belong to the family: the second user is a member of the same one
+    await ctx.newPerson({ ownerId: user.id });
     const { asset } = await ctx.newAsset({ ownerId: user2.id });
     const { person } = await ctx.newPerson({ ownerId: user2.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
@@ -330,7 +334,7 @@ describe(SyncEntityType.AssetFaceV3, () => {
   });
 
   it('should detect and sync a deleted asset face', async () => {
-    const { auth, ctx } = await setup();
+    const { auth, ctx } = await setup(await getKyselyDB());
     const personRepo = ctx.get(PersonRepository);
     const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
     const { person } = await ctx.newPerson({ ownerId: auth.user.id });
@@ -353,10 +357,12 @@ describe(SyncEntityType.AssetFaceV3, () => {
     await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetFacesV3]);
   });
 
-  it('should detect and sync a deleted asset face belonging to another user in the same cluster group', async () => {
-    const { auth, user, ctx } = await setup();
+  it('should detect and sync a deleted asset face belonging to another member of the family', async () => {
+    const { auth, user, ctx } = await setup(await getKyselyDB());
     const personRepo = ctx.get(PersonRepository);
-    const { user: user2 } = await ctx.newUser({ clusterGroupId: user.clusterGroupId });
+    const { user: user2 } = await ctx.newUser();
+    // people and faces belong to the family: the second user is a member of the same one
+    await ctx.newPerson({ ownerId: user.id });
     const { asset } = await ctx.newAsset({ ownerId: user2.id });
     const { person } = await ctx.newPerson({ ownerId: user2.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
@@ -375,8 +381,8 @@ describe(SyncEntityType.AssetFaceV3, () => {
     ]);
   });
 
-  it('should not sync an asset face or asset face delete for a user in a different cluster group', async () => {
-    const { auth, ctx } = await setup();
+  it('should not sync an asset face or asset face delete for someone outside the family', async () => {
+    const { auth, ctx } = await setup(await getKyselyDB());
     const personRepo = ctx.get(PersonRepository);
     const { user: user2 } = await ctx.newUser();
     const { session } = await ctx.newSession({ userId: user2.id });
@@ -405,7 +411,7 @@ describe(SyncEntityType.AssetFaceV3, () => {
     { state: 'trashed', values: { deletedAt: new Date() } },
     { state: 'favorited', values: { isFavorite: true } },
   ])('should not sync an asset face again when its asset is $state', async ({ values }) => {
-    const { auth, ctx } = await setup();
+    const { auth, ctx } = await setup(await getKyselyDB());
     const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
     await ctx.newAssetFace({ assetId: asset.id });
     await ctx.syncAckAll(auth, await ctx.syncStream(auth, [SyncRequestType.AssetFacesV3]));
@@ -416,7 +422,7 @@ describe(SyncEntityType.AssetFaceV3, () => {
   });
 
   it('should detect and sync a deleted asset face without a person', async () => {
-    const { auth, ctx } = await setup();
+    const { auth, ctx } = await setup(await getKyselyDB());
     const personRepo = ctx.get(PersonRepository);
     const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
     const { assetFace } = await ctx.newAssetFace({ assetId: asset.id });

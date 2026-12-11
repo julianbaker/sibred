@@ -432,6 +432,20 @@ class AuthUserSync extends BaseSync {
   }
 }
 
+/** A photo uploaded by this user or by anyone in their family (people and faces belong to the family). */
+const ownedByFamilyOf = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
+  eb.or([
+    eb('asset.ownerId', '=', userId),
+    eb('asset.ownerId', 'in', (qb) =>
+      qb
+        .selectFrom('family_member as uploader')
+        .select('uploader.userId')
+        .where('uploader.familyId', 'in', (inner) =>
+          inner.selectFrom('family_member as me').select('me.familyId').where('me.userId', '=', userId),
+        ),
+    ),
+  ]);
+
 class AssetFaceSync extends BaseSync {
   // TODO(v5) drop when AssetFacesV2 is removed
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
@@ -448,10 +462,7 @@ class AssetFaceSync extends BaseSync {
     return this.auditQuery('asset_face_audit', options)
       .select(['asset_face_audit.id', 'assetFaceId'])
       .innerJoin('asset', 'asset.id', 'asset_face_audit.assetId')
-      .innerJoin('user as owner', 'owner.id', 'asset.ownerId')
-      .where('owner.clusterGroupId', '=', ({ selectFrom }) =>
-        selectFrom('user').select('user.clusterGroupId').where('user.id', '=', options.userId),
-      )
+      .where((eb) => ownedByFamilyOf(eb, options.userId))
       .stream();
   }
 
@@ -476,10 +487,7 @@ class AssetFaceSync extends BaseSync {
       .select(columns.syncAssetFace)
       .select('asset_face.updateId')
       .innerJoin('asset', 'asset.id', 'asset_face.assetId')
-      .innerJoin('user as owner', 'owner.id', 'asset.ownerId')
-      .where('owner.clusterGroupId', '=', ({ selectFrom }) =>
-        selectFrom('user').select('user.clusterGroupId').where('user.id', '=', options.userId),
-      )
+      .where((eb) => ownedByFamilyOf(eb, options.userId))
       .stream();
   }
 }
