@@ -1,5 +1,5 @@
-import { Person } from 'src/database.js';
 import { Selectable } from 'kysely';
+import { Person } from 'src/database.js';
 import { OAuthRawProfile } from 'src/repositories/oauth.repository.js';
 import { ActivityTable } from 'src/schema/tables/activity.table.js';
 import { AlbumUserTable } from 'src/schema/tables/album-user.table.js';

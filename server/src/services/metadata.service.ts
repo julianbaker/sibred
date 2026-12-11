@@ -1015,11 +1015,9 @@ export class MetadataService extends BaseService {
       await this.personRepository.refreshFaces(facesToAdd, facesToRemove);
     }
 
-    if (missingWithFaceAsset.length > 0) {
-      // the cover face exists only once the faces are saved
-      for (const { personGroupId, faceAssetId } of missingWithFaceAsset) {
-        await this.personRepository.update(personGroupId, { faceAssetId });
-      }
+    // the cover face exists only once the faces are saved
+    for (const { personGroupId, faceAssetId } of missingWithFaceAsset) {
+      await this.personRepository.update(personGroupId, { faceAssetId });
     }
   }
 

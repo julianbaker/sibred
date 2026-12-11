@@ -32,9 +32,12 @@ const PersonUpdateBaseSchema = PersonCreateSchema.extend({
   featureFaceAssetId: z.uuidv4().optional().describe('Asset ID used for feature face thumbnail'),
 });
 
-const PersonUpdateSchema = PersonUpdateBaseSchema.refine((dto) => Object.values(dto).some((value) => value !== undefined), {
-  message: `At least one of the following fields is required: ${Object.keys(PersonUpdateBaseSchema.shape).join(', ')}`,
-}).meta({ id: 'PersonUpdateDto' });
+const PersonUpdateSchema = PersonUpdateBaseSchema.refine(
+  (dto) => Object.values(dto).some((value) => value !== undefined),
+  {
+    message: `At least one of the following fields is required: ${Object.keys(PersonUpdateBaseSchema.shape).join(', ')}`,
+  },
+).meta({ id: 'PersonUpdateDto' });
 
 const PeopleUpdateItemSchema = PersonUpdateSchema.extend({
   id: z.uuidv4().describe('Person ID'),

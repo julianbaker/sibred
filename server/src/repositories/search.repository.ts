@@ -1,5 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Kysely, type SqlBool, type OrderByDirection, type Selectable, type ShallowDehydrateObject } from 'kysely';
+import {
+  sql,
+  type Kysely,
+  type OrderByDirection,
+  type Selectable,
+  type ShallowDehydrateObject,
+  type SqlBool,
+} from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { columns } from 'src/database.js';

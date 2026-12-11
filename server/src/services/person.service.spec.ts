@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/consistent-function-scoping */
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { mapFaces, mapPerson } from 'src/dtos/person.dto.js';
 import { AssetFileType, CacheControl, JobName, JobStatus, SourceType, SystemMetadataKey } from 'src/enum.js';
@@ -8,7 +9,6 @@ import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
-import { authStub } from 'test/fixtures/auth.stub.js';
 import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import {
   FAMILY_ID,
@@ -20,7 +20,7 @@ import {
   getForFaceSearch,
   getForFacialRecognitionJob,
 } from 'test/mappers.js';
-import { newDate, newUuid } from 'test/small.factory.js';
+import { newUuid } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 describe(PersonService.name, () => {
@@ -316,7 +316,7 @@ describe(PersonService.name, () => {
       expect(mocks.person.delete).not.toHaveBeenCalled();
     });
 
-    it("should delete a person and their picture, for the whole family", async () => {
+    it('should delete a person and their picture, for the whole family', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
       allowPeople(person.personGroupId);
@@ -537,9 +537,7 @@ describe(PersonService.name, () => {
       mocks.family.clearPrivateCovers.mockResolvedValue([]);
       mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
 
-      await expect(
-        sut.mergePeople(auth, { ids: [target.personGroupId, source.personGroupId] }),
-      ).resolves.toEqual([
+      await expect(sut.mergePeople(auth, { ids: [target.personGroupId, source.personGroupId] })).resolves.toEqual([
         { id: target.personGroupId, success: true },
         { id: source.personGroupId, success: true },
       ]);

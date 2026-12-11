@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member, unicorn/no-unnecessary-parameters */
 import { Kysely } from 'kysely';
 import { AssetVisibility, SourceType } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -32,7 +33,13 @@ const newFamily = async (ctx: MediumTestContext, size = 2) => {
     .executeTakeFirstOrThrow();
   await ctx.database
     .insertInto('family_member')
-    .values(users.map((user, index) => ({ userId: user.id, familyId: family.id, role: index === 0 ? FamilyRole.Admin : FamilyRole.Member })))
+    .values(
+      users.map((user, index) => ({
+        userId: user.id,
+        familyId: family.id,
+        role: index === 0 ? FamilyRole.Admin : FamilyRole.Member,
+      })),
+    )
     .execute();
   return { familyId: family.id, users };
 };
@@ -80,7 +87,11 @@ describe(PersonRepository.name, () => {
         .where('id', '=', personGroupId)
         .executeTakeFirstOrThrow();
       expect(group.clusterGroupId).toBe(users[0].clusterGroupId);
-      const rows = await ctx.database.selectFrom('family_person').select(['familyId', 'name']).where('personGroupId', '=', personGroupId).execute();
+      const rows = await ctx.database
+        .selectFrom('family_person')
+        .select(['familyId', 'name'])
+        .where('personGroupId', '=', personGroupId)
+        .execute();
       expect(rows).toEqual([{ familyId, name: 'Amy' }]);
     });
   });
@@ -93,7 +104,11 @@ describe(PersonRepository.name, () => {
       await addFaces(ctx, users[0].id, personGroupId, 2);
       await addFaces(ctx, users[1].id, personGroupId, 1);
       await addFaces(ctx, users[2].id, personGroupId, 3);
-      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[2].id).execute();
+      await ctx.database
+        .updateTable('family_member')
+        .set({ removedAt: new Date() })
+        .where('userId', '=', users[2].id)
+        .execute();
 
       const items = await listFor(sut, familyId, users[0].id);
 
@@ -150,7 +165,10 @@ describe(PersonRepository.name, () => {
     it('stars a person for one member only, and lists their stars first', async () => {
       const { ctx, sut } = setup();
       const { familyId, users } = await newFamily(ctx);
-      const [first, second] = [await sut.createPerson(familyId, { name: 'Ann' }), await sut.createPerson(familyId, { name: 'Zed' })];
+      const [first, second] = [
+        await sut.createPerson(familyId, { name: 'Ann' }),
+        await sut.createPerson(familyId, { name: 'Zed' }),
+      ];
       await addFaces(ctx, users[0].id, first);
       await addFaces(ctx, users[0].id, second);
       await sut.setFavorite(users[1].id, second, true);
@@ -166,7 +184,9 @@ describe(PersonRepository.name, () => {
         ['Zed', true],
         ['Ann', false],
       ]);
-      expect((await listFor(sut, familyId, users[1].id, { isFavorite: true })).map((item) => item.name)).toEqual(['Zed']);
+      expect((await listFor(sut, familyId, users[1].id, { isFavorite: true })).map((item) => item.name)).toEqual([
+        'Zed',
+      ]);
       expect(await listFor(sut, familyId, users[0].id, { isFavorite: true })).toEqual([]);
     });
 
@@ -237,7 +257,13 @@ describe(PersonRepository.name, () => {
       const withFace = await sut.createPerson(familyId, {});
       await ctx.database
         .insertInto('family_relation')
-        .values({ familyId, personGroupId: related, relatedPersonGroupId: named, type: 'friend', createdById: users[0].id })
+        .values({
+          familyId,
+          personGroupId: related,
+          relatedPersonGroupId: named,
+          type: 'friend',
+          createdById: users[0].id,
+        })
         .execute();
       await addFaces(ctx, users[0].id, withFace);
 
@@ -260,9 +286,23 @@ describe(PersonRepository.name, () => {
         { personGroupId, thumbnailPath: '/data/thumbs/people/am/y.jpeg' },
       ]);
 
-      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', personGroupId).execute()).toEqual([]);
-      expect(await ctx.database.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', personGroupId).execute()).toEqual([]);
-      expect(await ctx.database.selectFrom('family_person_favorite').select('userId').where('personGroupId', '=', personGroupId).execute()).toEqual([]);
+      expect(
+        await ctx.database.selectFrom('person_group').select('id').where('id', '=', personGroupId).execute(),
+      ).toEqual([]);
+      expect(
+        await ctx.database
+          .selectFrom('family_person')
+          .select('personGroupId')
+          .where('personGroupId', '=', personGroupId)
+          .execute(),
+      ).toEqual([]);
+      expect(
+        await ctx.database
+          .selectFrom('family_person_favorite')
+          .select('userId')
+          .where('personGroupId', '=', personGroupId)
+          .execute(),
+      ).toEqual([]);
     });
   });
 
@@ -270,7 +310,11 @@ describe(PersonRepository.name, () => {
     it("gives the photo's family, also for a removed member's photo", async () => {
       const { ctx, sut } = setup();
       const { familyId, users } = await newFamily(ctx);
-      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[1].id).execute();
+      await ctx.database
+        .updateTable('family_member')
+        .set({ removedAt: new Date() })
+        .where('userId', '=', users[1].id)
+        .execute();
       const { asset } = await ctx.newAsset({ ownerId: users[1].id });
       const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, sourceType: SourceType.MachineLearning });
 

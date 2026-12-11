@@ -4,7 +4,6 @@ import { Injectable } from '@nestjs/common';
 import { Insertable } from 'kysely';
 import { OnEvent } from 'src/decorators.js';
 import { ImmichWorker, JobName, SourceType } from 'src/enum.js';
-import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { PET_MODEL_VERSION, PetModelError, PetModels, type PetBox } from 'src/family/pets/pet-models.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
@@ -178,7 +177,6 @@ export class FamilyPetService extends BaseService {
     if (removed > 0) {
       this.logger.log(`Removed ${removed} pet faces from photos the family no longer shares`);
     }
-    let changed = removed > 0;
     // new previews first, then the library a batch at a time, until nothing is left
     for (;;) {
       if (this.stopped) {
@@ -200,7 +198,7 @@ export class FamilyPetService extends BaseService {
           return 'done';
         }
         try {
-          changed = (await this.scan(family.id, id)) || changed;
+          await this.scan(family.id, id);
         } catch (error) {
           if (error instanceof PetModelError) {
             // not this photo's fault: keep what is left for the next try and stop the pass
@@ -217,7 +215,7 @@ export class FamilyPetService extends BaseService {
       }
     }
     // animals seen too few times to start a pet of their own may have enough company now
-    changed = (await this.groupLeftovers(family.id)) || changed;
+    await this.groupLeftovers(family.id);
     return 'done';
   }
 

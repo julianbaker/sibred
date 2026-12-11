@@ -1,9 +1,9 @@
 import {
   Check,
   Column,
-  Index,
   CreateDateColumn,
   ForeignKeyColumn,
+  Index,
   Table,
   UpdateDateColumn,
   type Generated,

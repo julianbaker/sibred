@@ -1886,7 +1886,11 @@ export class FamilyRepository {
         )
         .onConflict((oc) => oc.doNothing())
         .execute();
-      await trx.deleteFrom('family_person').where('familyId', '=', familyId).where('personGroupId', '=', anyUuid(mergedIds)).execute();
+      await trx
+        .deleteFrom('family_person')
+        .where('familyId', '=', familyId)
+        .where('personGroupId', '=', anyUuid(mergedIds))
+        .execute();
       await trx.deleteFrom('person_group').where('id', '=', anyUuid(mergedIds)).execute();
       const files = sources
         .filter((source) => source.thumbnailPath && source !== adopted)
@@ -1901,15 +1905,7 @@ export class FamilyRepository {
       .updateTable('family_person_fold_report')
       .set({ loggedAt: new Date() })
       .where('loggedAt', 'is', null)
-      .returning([
-        'action',
-        'keptPersonGroupId',
-        'otherPersonGroupId',
-        'name',
-        'birthDate',
-        'facesMoved',
-        'detail',
-      ])
+      .returning(['action', 'keptPersonGroupId', 'otherPersonGroupId', 'name', 'birthDate', 'facesMoved', 'detail'])
       .execute();
   }
 
@@ -2371,15 +2367,15 @@ export class FamilyRepository {
             .as('cover'),
         (join) => join.onTrue(),
       )
-      .select(['family_person.personGroupId', 'family_person.faceAssetId', 'family_person.thumbnailPath', 'cover.faceId'])
+      .select([
+        'family_person.personGroupId',
+        'family_person.faceAssetId',
+        'family_person.thumbnailPath',
+        'cover.faceId',
+      ])
       .where('family_person.familyId', '=', familyId)
       .$if(!!personGroupId, (qb) => qb.where('family_person.personGroupId', '=', personGroupId!))
-      .where((eb) =>
-        eb.or([
-          eb('family_person.faceAssetId', 'is', null),
-          eb('family_person.thumbnailPath', '=', ''),
-        ]),
-      )
+      .where((eb) => eb.or([eb('family_person.faceAssetId', 'is', null), eb('family_person.thumbnailPath', '=', '')]))
       .execute();
   }
 

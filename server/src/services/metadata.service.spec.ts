@@ -17,11 +17,10 @@ import {
   SourceType,
   StorageFolder,
 } from 'src/enum.js';
-import { ImmichTags } from 'src/repositories/metadata.repository.js';
 import { FamilyRole } from 'src/family/family.enum.js';
+import { ImmichTags } from 'src/repositories/metadata.repository.js';
 import { MetadataService, firstDateTime } from 'src/services/metadata.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
-import { PersonGroupFactory } from 'test/factories/person-group.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
 import { videoInfoStub } from 'test/fixtures/media.stub.js';
 import { tagStub } from 'test/fixtures/tag.stub.js';
@@ -1556,7 +1555,9 @@ describe(MetadataService.name, () => {
       await sut.handleMetadataExtraction({ id: asset.id });
       expect(mocks.assetJob.getForMetadataExtraction).toHaveBeenCalledWith(asset.id);
       expect(mocks.person.getDistinctNames).toHaveBeenCalledWith(familyId, { withHidden: true });
-      expect(mocks.person.createPeople).toHaveBeenCalledWith(familyId, [expect.objectContaining({ name: person.name })]);
+      expect(mocks.person.createPeople).toHaveBeenCalledWith(familyId, [
+        expect.objectContaining({ name: person.name }),
+      ]);
       expect(mocks.person.refreshFaces).toHaveBeenCalledWith(
         [
           {
@@ -1685,7 +1686,9 @@ describe(MetadataService.name, () => {
           expect(mocks.person.getDistinctNames).toHaveBeenCalledWith(familyId, {
             withHidden: true,
           });
-          expect(mocks.person.createPeople).toHaveBeenCalledWith(familyId, [expect.objectContaining({ name: person.name })]);
+          expect(mocks.person.createPeople).toHaveBeenCalledWith(familyId, [
+            expect.objectContaining({ name: person.name }),
+          ]);
           expect(mocks.person.refreshFaces).toHaveBeenCalledWith(
             [
               {

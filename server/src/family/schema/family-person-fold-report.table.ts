@@ -1,4 +1,11 @@
-import { Column, CreateDateColumn, PrimaryGeneratedColumn, Table, type Generated, type Timestamp } from '@immich/sql-tools';
+import {
+  Column,
+  CreateDateColumn,
+  PrimaryGeneratedColumn,
+  Table,
+  type Generated,
+  type Timestamp,
+} from '@immich/sql-tools';
 
 /**
 What the upgrade that made `family_person` the only person record did with people who looked like duplicates: one row

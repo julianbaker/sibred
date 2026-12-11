@@ -267,8 +267,9 @@ export function withFilePath(eb: ExpressionBuilder<DB, 'asset'>, type: AssetFile
 }
 
 // a stock screen's birth date is a whole day; a family date known only to the year or month shows as none
-const stockBirthDate = sql<string | null>`case when length("family_person"."birthDate") = 10 then "family_person"."birthDate" end`;
-
+const stockBirthDate = sql<
+  string | null
+>`case when length("family_person"."birthDate") = 10 then "family_person"."birthDate" end`;
 
 /**
 The columns of a person as the stock screens know them, read from the family's one record. `isFavorite` is the

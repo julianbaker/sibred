@@ -1,6 +1,6 @@
+/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping, unicorn/no-unnecessary-parameters */
 import { NotFoundException } from '@nestjs/common';
 import { Kysely } from 'kysely';
-import { DateTime } from 'luxon';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
 import { AssetFaceCreateDto } from 'src/dtos/person.dto.js';
 import { AssetFileType, JobName, SourceType } from 'src/enum.js';
@@ -26,7 +26,7 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { PersonService } from 'src/services/person.service.js';
 import { MediumTestContext, newMediumService } from 'test/medium.factory.js';
-import { factory, newUuid } from 'test/small.factory.js';
+import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
@@ -88,7 +88,12 @@ const embedding = (axis: number) => '[' + Array.from({ length: 512 }, (_, index)
 
 const addFace = async (
   ctx: Ctx,
-  { ownerId, axis, personGroupId = null, sourceType = SourceType.MachineLearning }: {
+  {
+    ownerId,
+    axis,
+    personGroupId = null,
+    sourceType = SourceType.MachineLearning,
+  }: {
     ownerId: string;
     axis: number;
     personGroupId?: string | null;
@@ -98,14 +103,22 @@ const addFace = async (
   const { asset } = await ctx.newAsset({ ownerId });
   const id = factory.uuid();
   await ctx.database.insertInto('asset_face').values({ id, assetId: asset.id, sourceType, personGroupId }).execute();
-  await ctx.database.insertInto('face_search').values({ faceId: id, embedding: embedding(axis) }).execute();
+  await ctx.database
+    .insertInto('face_search')
+    .values({ faceId: id, embedding: embedding(axis) })
+    .execute();
   return id;
 };
 
 const countRows = async (ctx: Ctx) => {
   const count = async (table: 'person_group' | 'family_person') =>
     Number(
-      (await ctx.database.selectFrom(table).select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+      (
+        await ctx.database
+          .selectFrom(table)
+          .select((eb) => eb.fn.countAll().as('n'))
+          .executeTakeFirstOrThrow()
+      ).n,
     );
   return { groups: await count('person_group'), people: await count('family_person') };
 };
@@ -135,16 +148,20 @@ describe(PersonService.name, () => {
       const { user: stranger } = await ctx.newUser();
 
       await expect(sut.getById(factory.auth({ user: stranger }), personGroupId)).rejects.toThrow();
-      await expect(
-        sut.getAll(factory.auth({ user: stranger }), { page: 1, size: 10 }),
-      ).rejects.toThrow('not in a family');
+      await expect(sut.getAll(factory.auth({ user: stranger }), { page: 1, size: 10 })).rejects.toThrow(
+        'not in a family',
+      );
     });
 
     it('refuses a removed member', async () => {
       const { ctx, sut } = setup();
       const { familyId, users, auths } = await newFamily(ctx);
       const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
-      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[1].id).execute();
+      await ctx.database
+        .updateTable('family_member')
+        .set({ removedAt: new Date() })
+        .where('userId', '=', users[1].id)
+        .execute();
 
       await expect(sut.getById(auths[1], personGroupId)).rejects.toThrow();
     });
@@ -262,7 +279,11 @@ describe(PersonService.name, () => {
 
       await sut.reassignFacesById(auths[0], personGroupId, { id: assetFace.id });
 
-      const face = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', assetFace.id).executeTakeFirstOrThrow();
+      const face = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', '=', assetFace.id)
+        .executeTakeFirstOrThrow();
       expect(face.personGroupId).toBe(personGroupId);
     });
 
@@ -289,14 +310,32 @@ describe(PersonService.name, () => {
       ];
       await ctx.database
         .insertInto('family_relation')
-        .values({ familyId, personGroupId: related, relatedPersonGroupId: other, type: RelationType.Friend, createdById: users[0].id })
+        .values({
+          familyId,
+          personGroupId: related,
+          relatedPersonGroupId: other,
+          type: RelationType.Friend,
+          createdById: users[0].id,
+        })
         .execute();
 
       await expect(sut.delete(auths[1], related)).rejects.toThrow('family tree');
       await sut.delete(auths[1], lonely);
 
-      expect(await ctx.database.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', lonely).execute()).toEqual([]);
-      expect(await ctx.database.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', related).execute()).toHaveLength(1);
+      expect(
+        await ctx.database
+          .selectFrom('family_person')
+          .select('personGroupId')
+          .where('personGroupId', '=', lonely)
+          .execute(),
+      ).toEqual([]);
+      expect(
+        await ctx.database
+          .selectFrom('family_person')
+          .select('personGroupId')
+          .where('personGroupId', '=', related)
+          .execute(),
+      ).toHaveLength(1);
     });
 
     it('is refused for a viewer', async () => {
@@ -323,7 +362,13 @@ describe(PersonService.name, () => {
       await repository.update(source, { faceAssetId: sourceFace, thumbnailPath: '/data/thumbs/people/so/urce.jpeg' });
       await ctx.database
         .insertInto('family_relation')
-        .values({ familyId, personGroupId: source, relatedPersonGroupId: friend, type: RelationType.Friend, createdById: users[0].id })
+        .values({
+          familyId,
+          personGroupId: source,
+          relatedPersonGroupId: friend,
+          type: RelationType.Friend,
+          createdById: users[0].id,
+        })
         .execute();
       await repository.setFavorite(users[1].id, source, true);
       await repository.setFavorite(users[0].id, target, true);
@@ -334,7 +379,10 @@ describe(PersonService.name, () => {
         { id: target, success: true },
         { id: source, success: true },
       ]);
-      const people = await ctx.database.selectFrom('family_person').select(['personGroupId', 'faceAssetId', 'thumbnailPath']).execute();
+      const people = await ctx.database
+        .selectFrom('family_person')
+        .select(['personGroupId', 'faceAssetId', 'thumbnailPath'])
+        .execute();
       expect(people.map((person) => person.personGroupId).sort()).toEqual([target, friend].sort());
       // the target had no cover, so it took the source's, picture file and all
       expect(people.find((person) => person.personGroupId === target)).toEqual(
@@ -342,14 +390,21 @@ describe(PersonService.name, () => {
       );
       const faces = await ctx.database.selectFrom('asset_face').select('personGroupId').execute();
       expect(faces.every((face) => face.personGroupId === target)).toBe(true);
-      const relations = await ctx.database.selectFrom('family_relation').select(['personGroupId', 'relatedPersonGroupId']).execute();
-      expect(relations).toEqual([{ personGroupId: target, relatedPersonGroupId: friend }]);
-      const favorites = await ctx.database.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
-      expect(favorites.map((favorite) => [favorite.userId, favorite.personGroupId]).sort()).toEqual(
-        [
-          [users[0].id, target],
-          [users[1].id, target],
-        ].sort(),
+      const relations = await ctx.database
+        .selectFrom('family_relation')
+        .select(['personGroupId', 'relatedPersonGroupId'])
+        .execute();
+      // a friendship has no direction: the pair is stored in either order
+      expect(relations).toHaveLength(1);
+      expect([relations[0].personGroupId, relations[0].relatedPersonGroupId].toSorted()).toEqual(
+        [target, friend].toSorted(),
+      );
+      const favorites = await ctx.database
+        .selectFrom('family_person_favorite')
+        .select(['userId', 'personGroupId'])
+        .execute();
+      expect(favorites.map((favorite) => [favorite.userId, favorite.personGroupId].join('/')).toSorted()).toEqual(
+        [`${users[0].id}/${target}`, `${users[1].id}/${target}`].toSorted(),
       );
       expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', source).execute()).toEqual([]);
     });
@@ -388,7 +443,11 @@ describe(PersonService.name, () => {
 
       await recognize(sut, faces);
 
-      const rows = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', 'in', faces).execute();
+      const rows = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', 'in', faces)
+        .execute();
       expect(new Set(rows.map((row) => row.personGroupId)).size).toBe(1);
       expect(rows[0].personGroupId).not.toBeNull();
       expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
@@ -400,13 +459,20 @@ describe(PersonService.name, () => {
       const known = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
       await addFace(ctx, { ownerId: users[0].id, axis: 3, personGroupId: known });
       const { user: newcomer } = await ctx.newUser({ clusterGroupId });
-      await ctx.database.insertInto('family_member').values({ userId: newcomer.id, familyId, role: FamilyRole.Member }).execute();
+      await ctx.database
+        .insertInto('family_member')
+        .values({ userId: newcomer.id, familyId, role: FamilyRole.Member })
+        .execute();
       const before = await countRows(ctx);
       const face = await addFace(ctx, { ownerId: newcomer.id, axis: 3 });
 
       await recognize(sut, [face]);
 
-      const row = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', face).executeTakeFirstOrThrow();
+      const row = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', '=', face)
+        .executeTakeFirstOrThrow();
       expect(row.personGroupId).toBe(known);
       expect(await countRows(ctx)).toEqual(before);
     });
@@ -416,12 +482,20 @@ describe(PersonService.name, () => {
       const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin, FamilyRole.Member]);
       const known = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
       await addFace(ctx, { ownerId: users[1].id, axis: 5, personGroupId: known });
-      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[1].id).execute();
+      await ctx.database
+        .updateTable('family_member')
+        .set({ removedAt: new Date() })
+        .where('userId', '=', users[1].id)
+        .execute();
       const face = await addFace(ctx, { ownerId: users[0].id, axis: 5 });
 
       await recognize(sut, [face]);
 
-      const row = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', face).executeTakeFirstOrThrow();
+      const row = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', '=', face)
+        .executeTakeFirstOrThrow();
       expect(row.personGroupId).toBe(known);
       expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
     });
@@ -437,8 +511,16 @@ describe(PersonService.name, () => {
       await sut.handleRecognizeFaces({ id: pet, deferred: true });
       await sut.handleRecognizeFaces({ id: human, deferred: true });
 
-      const petRow = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', pet).executeTakeFirstOrThrow();
-      const humanRow = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', human).executeTakeFirstOrThrow();
+      const petRow = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', '=', pet)
+        .executeTakeFirstOrThrow();
+      const humanRow = await ctx.database
+        .selectFrom('asset_face')
+        .select('personGroupId')
+        .where('id', '=', human)
+        .executeTakeFirstOrThrow();
       expect(petRow.personGroupId).toBeNull();
       expect(humanRow.personGroupId).toBe(person);
     });
@@ -480,8 +562,11 @@ describe(PersonService.name, () => {
 
       const remaining = await ctx.database.selectFrom('family_person').select('personGroupId').execute();
       expect(remaining).toEqual([{ personGroupId: named }]);
-      const queued = jobRepo.queueAll.mock.calls.flat(2).map((job) => (job as { data: { id: string } }).data.id);
-      expect(queued.sort()).toEqual([faceA, faceB].sort());
+      const queued = jobRepo.queueAll.mock.calls
+        .flat()
+        .flat()
+        .map((job) => (job as { data: { id: string } }).data.id);
+      expect(queued.toSorted()).toEqual([faceA, faceB].toSorted());
     });
   });
 

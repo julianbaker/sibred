@@ -65,13 +65,17 @@ export class PersonService extends BaseService {
       skip: (page - 1) * size,
     };
     const { familyId } = await this.requireMembership(auth);
-    const { items, hasNextPage, total, hidden } = await this.personRepository.getAllForFamily(pagination, auth.user.id, {
-      familyId,
-      withHidden,
-      closestFaceAssetId: closestAssetId,
-      closestPersonId,
-      ...filters,
-    });
+    const { items, hasNextPage, total, hidden } = await this.personRepository.getAllForFamily(
+      pagination,
+      auth.user.id,
+      {
+        familyId,
+        withHidden,
+        closestFaceAssetId: closestAssetId,
+        closestPersonId,
+        ...filters,
+      },
+    );
 
     return {
       people: items.map((person) => mapPerson(person)),
@@ -243,8 +247,7 @@ export class PersonService extends BaseService {
         throw new BadRequestException('Person not found');
       }
       // a stock screen sends a whole day, or none: saving "none" back never wipes a year or month the family knows
-      const birthDateChange =
-        birthDate === undefined ? undefined : stockBirthDateChange(birthDate, before.birthDate);
+      const birthDateChange = birthDate === undefined ? undefined : stockBirthDateChange(birthDate, before.birthDate);
       const familyPeople = BaseService.create(FamilyPeopleService, this);
       await familyPeople.update(auth, personGroupId, {
         name: name === before.name ? undefined : name,
@@ -303,12 +306,8 @@ export class PersonService extends BaseService {
     const { familyId } = await this.requireMembership(auth);
     await this.requirePersonAccess({ auth, permission: Permission.PersonDelete, ids });
     // a person in the family tree is not deleted by accident: take their relations away first
-    const related = new Set(
-      (await this.familyRepository.getRelations(familyId)).flatMap((relation) => [
-        relation.personGroupId,
-        relation.relatedPersonGroupId,
-      ]),
-    );
+    const relations = await this.familyRepository.getRelations(familyId);
+    const related = new Set(relations.flatMap((relation) => [relation.personGroupId, relation.relatedPersonGroupId]));
     if (ids.some((id) => related.has(id))) {
       throw new BadRequestException('Someone in the family tree cannot be deleted; remove their relations first');
     }

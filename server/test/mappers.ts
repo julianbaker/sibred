@@ -59,11 +59,11 @@ export const FAMILY_ID = newUuid();
 export const getForFacialRecognitionJob = (
   face: ReturnType<AssetFaceFactory['build']>,
   asset:
-    (Pick<Selectable<AssetTable>, 'ownerId' | 'visibility' | 'fileCreatedAt'> & {
-      clusterGroupId?: string;
-      familyId?: string;
-    })
-  | null,
+    | (Pick<Selectable<AssetTable>, 'ownerId' | 'visibility' | 'fileCreatedAt'> & {
+        clusterGroupId?: string;
+        familyId?: string;
+      })
+    | null,
 ) => ({
   ...face,
   asset: asset

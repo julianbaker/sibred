@@ -355,7 +355,6 @@ export class FamilyService extends BaseService {
         this.logger.error(`Could not add ${account.email} to the family (retried at the next start): ${error}`);
       }
     }
-
   }
 
   private requireEnabled() {

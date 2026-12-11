@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping */
 import { Kysely } from 'kysely';
 import { AssetVisibility, JobName, SourceType } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
@@ -104,7 +105,12 @@ const getPersonRow = (ctx: Setup['ctx'], personGroupId: string) =>
 
 const countGroups = async (ctx: Setup['ctx']) =>
   Number(
-    (await ctx.database.selectFrom('person_group').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+    (
+      await ctx.database
+        .selectFrom('person_group')
+        .select((eb) => eb.fn.countAll().as('n'))
+        .executeTakeFirstOrThrow()
+    ).n,
   );
 
 beforeAll(async () => {
@@ -163,7 +169,7 @@ describe(FamilyPeopleService.name, () => {
   describe('people without photos', () => {
     it('adds an ancestor every member can see', async () => {
       const setupResult = setup();
-      const { member, memberAuth, adminAuth } = await newFamily(setupResult);
+      const { memberAuth, adminAuth } = await newFamily(setupResult);
 
       const ancestor = await setupResult.sut.create(memberAuth, {
         name: 'Great-grandma Rose',
@@ -319,7 +325,9 @@ describe(FamilyPeopleService.name, () => {
         .where('personGroupId', '=', stray.personGroupId)
         .execute();
       expect(strayRows).toEqual([]);
-      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', stray.personGroupId).execute()).toEqual([]);
+      expect(
+        await ctx.database.selectFrom('person_group').select('id').where('id', '=', stray.personGroupId).execute(),
+      ).toEqual([]);
     });
   });
 
@@ -563,7 +571,9 @@ describe(FamilyPeopleService.name, () => {
         .where('personGroupId', '=', twin.id)
         .execute();
       expect(leftovers).toEqual([]);
-      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', twin.id).execute()).toEqual([]);
+      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', twin.id).execute()).toEqual(
+        [],
+      );
       // the kept person's details win; the merged one fills the gaps
       const amy = await sut.get(memberAuth, amyId);
       expect(amy).toEqual(

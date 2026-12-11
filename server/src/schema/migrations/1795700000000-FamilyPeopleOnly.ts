@@ -228,9 +228,10 @@ export async function up(db: Kysely<any>): Promise<void> {
     'trigger_person_user_after_insert', 'trigger_person_user_updatedAt')`.execute(db);
 }
 
-export async function down(): Promise<void> {
-  throw new Error(
+export function down(): Promise<void> {
+  return Promise.reject(new Error(
     'Cannot undo this migration: the per-member person copies, person sharing and the person sync tables were ' +
       'deleted. Restore the database backup taken before the upgrade.',
+    ),
   );
 }

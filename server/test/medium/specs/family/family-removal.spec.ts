@@ -1,14 +1,11 @@
+/* eslint-disable unicorn/no-await-expression-member */
 import { UnauthorizedException } from '@nestjs/common';
 import { hash } from 'bcrypt';
 import { Kysely } from 'kysely';
 import { AlbumUserRole, AssetVisibility, JobName, JobStatus, Permission, UserStatus } from 'src/enum.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { FamilyInviteService } from 'src/family/family-invite.service.js';
-import {
-  requireFamilyAlbumUsers,
-  requireNotLocked,
-  requireNotRemoved,
-} from 'src/family/family-membership.js';
+import { requireFamilyAlbumUsers, requireNotLocked, requireNotRemoved } from 'src/family/family-membership.js';
 import { FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
@@ -40,7 +37,7 @@ import { AuthService } from 'src/services/auth.service.js';
 import { NotificationService } from 'src/services/notification.service.js';
 import { checkAccess } from 'src/utils/access.js';
 import { mediumFactory, newMediumService } from 'test/medium.factory.js';
-import { factory, newUuid } from 'test/small.factory.js';
+import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 /**
@@ -1097,7 +1094,7 @@ describe('editors of an album and a removed member', () => {
 });
 
 describe('people through removal and restore', () => {
-  it("makes no new person group or family person when a member is removed and added again", async () => {
+  it('makes no new person group or family person when a member is removed and added again', async () => {
     const s = setup();
     const { user: admin } = await s.ctx.newUser({ isAdmin: true });
     const { user: member } = await s.ctx.newUser();
@@ -1107,10 +1104,20 @@ describe('people through removal and restore', () => {
     await s.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
     const counts = async () => ({
       groups: Number(
-        (await defaultDatabase.selectFrom('person_group').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+        (
+          await defaultDatabase
+            .selectFrom('person_group')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .executeTakeFirstOrThrow()
+        ).n,
       ),
       people: Number(
-        (await defaultDatabase.selectFrom('family_person').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+        (
+          await defaultDatabase
+            .selectFrom('family_person')
+            .select((eb) => eb.fn.countAll().as('n'))
+            .executeTakeFirstOrThrow()
+        ).n,
       ),
     });
     const before = await counts();

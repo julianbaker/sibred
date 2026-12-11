@@ -111,7 +111,11 @@ const familyFaces = (familyId: string) =>
   selectFrom('asset_face')
     .where('asset_face.deletedAt', 'is', null)
     .where('asset_face.isVisible', 'is', true)
-    .where('asset_face.assetVisibility', 'in', FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)))
+    .where(
+      'asset_face.assetVisibility',
+      'in',
+      FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
+    )
     .where('asset_face.assetDeletedAt', 'is', null)
     .where('asset_face.ownerId', 'in', (eb) =>
       eb.selectFrom('family_member').select('family_member.userId').where('family_member.familyId', '=', familyId),
@@ -151,7 +155,11 @@ export class PersonRepository {
 
   @GenerateSql({ params: [{ sourceType: SourceType.MachineLearning }] })
   async unassignFaces({ sourceType }: UnassignFacesOptions): Promise<void> {
-    await this.db.updateTable('asset_face').set({ personGroupId: null }).where('asset_face.sourceType', '=', sourceType).execute();
+    await this.db
+      .updateTable('asset_face')
+      .set({ personGroupId: null })
+      .where('asset_face.sourceType', '=', sourceType)
+      .execute();
   }
 
   /** Deletes people (their person group, relations and stars go with them); returns the picture files to remove. */
@@ -272,7 +280,10 @@ export class PersonRepository {
       .where(sql<SqlBool>`length("family_person"."birthDate") = 10`)
       .where((eb) => {
         const bornOn = (month: number, day: number) =>
-          eb.and([eb(sql`date_part('month', ${born})::int`, '=', month), eb(sql`date_part('day', ${born})::int`, '=', day)]);
+          eb.and([
+            eb(sql`date_part('month', ${born})::int`, '=', month),
+            eb(sql`date_part('day', ${born})::int`, '=', day),
+          ]);
 
         return isLeapDayBirthday ? eb.or([bornOn(month, day), bornOn(2, 29)]) : bornOn(month, day);
       })
@@ -323,9 +334,7 @@ export class PersonRepository {
           .select(personColumns(userId))
           .select('faces.faceCount')
           .where('family_person.familyId', '=', options.familyId)
-          .where((eb) =>
-            eb.or([eb('family_person.name', '!=', ''), eb('faces.faceCount', '>=', minimumFaces(userId))]),
-          )
+          .where((eb) => eb.or([eb('family_person.name', '!=', ''), eb('faces.faceCount', '>=', minimumFaces(userId))]))
           .$if(options.isFavorite !== undefined, (qb) =>
             qb.where((eb) => {
               const starred = eb.exists(
@@ -338,9 +347,7 @@ export class PersonRepository {
               return options.isFavorite ? starred : eb.not(starred);
             }),
           )
-          .$if(options.isHidden !== undefined, (qb) =>
-            qb.where('family_person.isHidden', '=', options.isHidden!),
-          )
+          .$if(options.isHidden !== undefined, (qb) => qb.where('family_person.isHidden', '=', options.isHidden!))
           .$if(options.name !== undefined, (qb) =>
             qb.where(sql<SqlBool>`f_unaccent("family_person"."name") %> ${unaccentWithThreshold(options.name!)}`),
           ),
@@ -529,7 +536,10 @@ export class PersonRepository {
   getStatistics(personGroupId: string, familyId: string): Promise<PersonStatistics> {
     return this.db
       .selectFrom(
-        familyFaces(familyId).select('asset_face.assetId').where('asset_face.personGroupId', '=', personGroupId).as('visible'),
+        familyFaces(familyId)
+          .select('asset_face.assetId')
+          .where('asset_face.personGroupId', '=', personGroupId)
+          .as('visible'),
       )
       .select((eb) => eb.fn.count<number>('visible.assetId').distinct().as('assets'))
       .executeTakeFirstOrThrow();

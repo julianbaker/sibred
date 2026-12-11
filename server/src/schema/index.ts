@@ -9,8 +9,8 @@ import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-reques
 import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.js';
 import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
 import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
-import { FamilyPersonFoldReportTable } from 'src/family/schema/family-person-fold-report.table.js';
 import { FamilyPersonFavoriteTable } from 'src/family/schema/family-person-favorite.table.js';
+import { FamilyPersonFoldReportTable } from 'src/family/schema/family-person-fold-report.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
@@ -215,12 +215,7 @@ export class ImmichDatabase {
     album_user_delete,
   ];
 
-  enum = [
-    album_user_role_enum,
-    assets_status_enum,
-    asset_face_source_type,
-    asset_visibility_enum,
-  ];
+  enum = [album_user_role_enum, assets_status_enum, asset_face_source_type, asset_visibility_enum];
 }
 
 export interface Migrations {

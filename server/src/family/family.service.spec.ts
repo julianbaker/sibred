@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ForbiddenException } from '@nestjs/common';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';

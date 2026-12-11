@@ -1601,9 +1601,9 @@ describe(MediaService.name, () => {
         info: { width: 1000, height: 1000 } as OutputInfo,
       });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: 'person-group-1' }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: 'person-group-1' })).resolves.toBe(
+        JobStatus.Success,
+      );
       expect(mocks.media.generateThumbnail).toHaveBeenCalled();
     });
 
@@ -1632,9 +1632,9 @@ describe(MediaService.name, () => {
       const info = { width: 1000, height: 1000 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.person.getDataForThumbnailGenerationJob).toHaveBeenCalledWith(person.personGroupId);
       expect(mocks.storage.mkdirSync).toHaveBeenCalledWith(expect.any(String));
@@ -1699,9 +1699,9 @@ describe(MediaService.name, () => {
       const info = { width: 1000, height: 1000 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.person.getDataForThumbnailGenerationJob).toHaveBeenCalledWith(person.personGroupId);
       expect(mocks.storage.mkdirSync).toHaveBeenCalledWith(expect.any(String));
@@ -1746,9 +1746,9 @@ describe(MediaService.name, () => {
       const info = { width: 2160, height: 3840 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.newThumbnailStart.originalPath, {
         colorspace: Colorspace.P3,
@@ -1791,9 +1791,9 @@ describe(MediaService.name, () => {
       const info = { width: 1000, height: 1000 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.newThumbnailEnd.originalPath, {
         colorspace: Colorspace.P3,
@@ -1836,9 +1836,9 @@ describe(MediaService.name, () => {
       const info = { width: 4624, height: 3080 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.negativeCoordinate.originalPath, {
         colorspace: Colorspace.P3,
@@ -1881,9 +1881,9 @@ describe(MediaService.name, () => {
       const info = { width: 4624, height: 3080 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.overflowingCoordinate.originalPath, {
         colorspace: Colorspace.P3,
@@ -1930,9 +1930,9 @@ describe(MediaService.name, () => {
       mocks.media.decodeImage.mockResolvedValue({ data, info });
       mocks.media.getImageMetadata.mockResolvedValue({ width: 2160, height: 3840, isTransparent: false });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.extract).toHaveBeenCalledWith(personThumbnailStub.rawEmbeddedThumbnail.originalPath);
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(extracted, {
@@ -1975,9 +1975,9 @@ describe(MediaService.name, () => {
       const info = { width: 2160, height: 3840 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.extract).not.toHaveBeenCalled();
       expect(mocks.media.generateThumbnail).toHaveBeenCalled();
@@ -1993,9 +1993,9 @@ describe(MediaService.name, () => {
       const info = { width: 2160, height: 3840 } as OutputInfo;
       mocks.media.decodeImage.mockResolvedValue({ data, info });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.extract).toHaveBeenCalledWith(personThumbnailStub.rawEmbeddedThumbnail.originalPath);
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.rawEmbeddedThumbnail.originalPath, {
@@ -2019,9 +2019,9 @@ describe(MediaService.name, () => {
       mocks.media.extract.mockResolvedValue({ buffer: extracted, format: RawExtractedFormat.Jpeg });
       mocks.media.getImageMetadata.mockResolvedValue({ width: 1000, height: 1000, isTransparent: false });
 
-      await expect(
-        sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId }),
-      ).resolves.toBe(JobStatus.Success);
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Success,
+      );
 
       expect(mocks.media.extract).toHaveBeenCalledWith(personThumbnailStub.rawEmbeddedThumbnail.originalPath);
       expect(mocks.media.decodeImage).toHaveBeenCalledWith(personThumbnailStub.rawEmbeddedThumbnail.originalPath, {

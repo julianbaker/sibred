@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member */
 import { Insertable, Kysely } from 'kysely';
 import { DateTime } from 'luxon';
 import { createHash, randomBytes } from 'node:crypto';
@@ -21,6 +22,7 @@ import {
 } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
+import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ActivityRepository } from 'src/repositories/activity.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
@@ -82,7 +84,6 @@ import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
 import { MemoryTable } from 'src/schema/tables/memory.table.js';
 import { PasskeyTable } from 'src/schema/tables/passkey.table.js';
-import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { SessionTable } from 'src/schema/tables/session.table.js';
 import { StackTable } from 'src/schema/tables/stack.table.js';
 import { TagAssetTable } from 'src/schema/tables/tag-asset.table.js';
@@ -351,18 +352,30 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
             .onConflict((oc) => oc.doNothing())
             .execute();
         } else {
-          const owner = await this.database.selectFrom('user').select('clusterGroupId').where('id', '=', ownerId).executeTakeFirstOrThrow();
+          const owner = await this.database
+            .selectFrom('user')
+            .select('clusterGroupId')
+            .where('id', '=', ownerId)
+            .executeTakeFirstOrThrow();
           familyId = (await familyRepository.createFamilyWithAdmin(owner.clusterGroupId, undefined, ownerId)).id;
         }
       }
     }
     const { clusterGroupId } = await this.database
-      .selectFrom('family').select('clusterGroupId').where('id', '=', familyId)
+      .selectFrom('family')
+      .select('clusterGroupId')
+      .where('id', '=', familyId)
       .executeTakeFirstOrThrow();
 
-    const personGroupId = values.personGroupId ?? (
-      await this.database.insertInto('person_group').values({ clusterGroupId }).returning('id').executeTakeFirstOrThrow()
-    ).id;
+    const personGroupId =
+      values.personGroupId ??
+      (
+        await this.database
+          .insertInto('person_group')
+          .values({ clusterGroupId })
+          .returning('id')
+          .executeTakeFirstOrThrow()
+      ).id;
     if (values.personGroupId) {
       await this.database
         .insertInto('person_group')
@@ -377,7 +390,11 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
       personGroupId,
       birthDate: birthDate instanceof Date ? birthDate.toISOString().slice(0, 10) : (birthDate ?? null),
     };
-    const result = await this.database.insertInto('family_person').values(person).returningAll().executeTakeFirstOrThrow();
+    const result = await this.database
+      .insertInto('family_person')
+      .values(person)
+      .returningAll()
+      .executeTakeFirstOrThrow();
     return { person: result, result };
   }
 

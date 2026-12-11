@@ -273,11 +273,7 @@ describe(FamilyPeopleService.name, () => {
       // target is the grandchild of source
       const mid = newUuid();
       mocks.family.mergeFamilyPeople.mockImplementation((_family, targetId, ids, build) => {
-        build(
-          [row(target), row(source), row(mid)],
-          [relation(source, mid), relation(mid, target)],
-          ids,
-        );
+        build([row(target), row(source), row(mid)], [relation(source, mid), relation(mid, target)], ids);
         return Promise.resolve({ mergedIds: [], files: [] });
       });
       await expect(sut.merge(auth, target, [source])).rejects.toThrow('cannot be merged');

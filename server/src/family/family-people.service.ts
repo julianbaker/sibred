@@ -35,7 +35,7 @@ import {
 import { FamilyHistoryAction, FamilyRole } from 'src/family/family.enum.js';
 import { familyFlagWarning, isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyRepository } from 'src/family/family.repository.js';
-import { ageOnPartial, endOfPeriod, isPartialDate, stockBirthDateChange } from 'src/family/partial-date.js';
+import { ageOnPartial, endOfPeriod, isPartialDate } from 'src/family/partial-date.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
