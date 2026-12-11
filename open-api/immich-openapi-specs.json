@@ -20914,10 +20914,6 @@
       "description": "Notification administrative endpoints."
     },
     {
-      "name": "Partners",
-      "description": "A partner is a link with another user that allows sharing of assets between two users."
-    },
-    {
       "name": "Passkeys",
       "description": "A passkey is a WebAuthn credential that can be used to login without a password."
     },
@@ -35891,18 +35887,6 @@
           "AssetMetadataDeleteV1",
           "AssetOcrV1",
           "AssetOcrDeleteV1",
-          "PartnerV1",
-          "PartnerDeleteV1",
-          "PartnerAssetV1",
-          "PartnerAssetV2",
-          "PartnerAssetBackfillV1",
-          "PartnerAssetBackfillV2",
-          "PartnerAssetDeleteV1",
-          "PartnerAssetExifV1",
-          "PartnerAssetExifBackfillV1",
-          "PartnerStackBackfillV1",
-          "PartnerStackDeleteV1",
-          "PartnerStackV1",
           "AlbumV1",
           "AlbumV2",
           "AlbumDeleteV1",
@@ -36191,53 +36175,6 @@
         ],
         "type": "object"
       },
-      "SyncPartnerDeleteV1": {
-        "properties": {
-          "sharedById": {
-            "description": "Shared by ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "sharedWithId": {
-            "description": "Shared with ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "sharedById",
-          "sharedWithId"
-        ],
-        "type": "object"
-      },
-      "SyncPartnerV1": {
-        "properties": {
-          "inTimeline": {
-            "description": "In timeline",
-            "type": "boolean"
-          },
-          "sharedById": {
-            "description": "Shared by ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "sharedWithId": {
-            "description": "Shared with ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "inTimeline",
-          "sharedById",
-          "sharedWithId"
-        ],
-        "type": "object"
-      },
       "SyncPersonDeleteV1": {
         "properties": {
           "personId": {
@@ -36347,11 +36284,6 @@
           "MemoriesV2",
           "MemoryToAssetsV1",
           "MemoryToAssetsV2",
-          "PartnersV1",
-          "PartnerAssetsV1",
-          "PartnerAssetsV2",
-          "PartnerAssetExifsV1",
-          "PartnerStacksV1",
           "StacksV1",
           "UsersV1",
           "PeopleV1",

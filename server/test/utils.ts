@@ -52,7 +52,6 @@ import { MoveRepository } from 'src/repositories/move.repository.js';
 import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { OAuthRepository } from 'src/repositories/oauth.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
 import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
@@ -273,7 +272,6 @@ export type ServiceOverrides = {
   notification: NotificationRepository;
   ocr: OcrRepository;
   oauth: OAuthRepository;
-  partner: PartnerRepository;
   passkey: PasskeyRepository;
   person: PersonRepository;
   personUser: PersonUserRepository;
@@ -365,7 +363,6 @@ export const getMocks = () => {
     notification: automock(NotificationRepository),
     ocr: automock(OcrRepository, { strict: false }),
     oauth: automock(OAuthRepository, { args: [loggerMock] }),
-    partner: automock(PartnerRepository, { strict: false }),
     passkey: automock(PasskeyRepository),
     person: automock(PersonRepository, { strict: false }),
     personUser: automock(PersonUserRepository, { strict: false }),
@@ -444,7 +441,6 @@ export const newTestService = <T extends BaseService>(
     overrides.notification || (mocks.notification as As<NotificationRepository>),
     overrides.oauth || (mocks.oauth as As<OAuthRepository>),
     overrides.ocr || (mocks.ocr as As<OcrRepository>),
-    overrides.partner || (mocks.partner as As<PartnerRepository>),
     overrides.passkey || (mocks.passkey as As<PasskeyRepository>),
     overrides.person || (mocks.person as As<PersonRepository>),
     overrides.personUser || (mocks.personUser as As<PersonUserRepository>),

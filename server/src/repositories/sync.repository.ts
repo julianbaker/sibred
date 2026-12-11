@@ -3,7 +3,8 @@ import { sql, type ExpressionBuilder, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { AssetVisibility, MemoryType } from 'src/enum.js';
+import { MemoryType } from 'src/enum.js';
+import { familyReadablePhoto } from 'src/family/family-access.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
 import type { SyncAck } from 'src/types.js';
@@ -63,10 +64,7 @@ export class SyncRepository {
   authUser: AuthUserSync;
   memory: MemorySync;
   memoryToAsset: MemoryToAssetSync;
-  partner: PartnerSync;
-  partnerAsset: PartnerAssetsSync;
-  partnerAssetExif: PartnerAssetExifsSync;
-  partnerStack: PartnerStackSync;
+  partnerAudit: PartnerAuditSync;
   person: PersonSync;
   personGroup: PersonGroupSync;
   stack: StackSync;
@@ -88,10 +86,7 @@ export class SyncRepository {
     this.authUser = new AuthUserSync(this.db);
     this.memory = new MemorySync(this.db);
     this.memoryToAsset = new MemoryToAssetSync(this.db);
-    this.partner = new PartnerSync(this.db);
-    this.partnerAsset = new PartnerAssetsSync(this.db);
-    this.partnerAssetExif = new PartnerAssetExifsSync(this.db);
-    this.partnerStack = new PartnerStackSync(this.db);
+    this.partnerAudit = new PartnerAuditSync(this.db);
     this.person = new PersonSync(this.db);
     this.personGroup = new PersonGroupSync(this.db);
     this.stack = new StackSync(this.db);
@@ -101,9 +96,21 @@ export class SyncRepository {
 }
 
 /**
+Family fork: an album shares the photos in it with its members, but not what the family rule withholds: another
+member's trashed photo, a Locked one, or a Hidden video half with no readable still. Only for queries that have
+`asset` in scope.
+*/
+const albumReadable = (userId: string) => (eb: ExpressionBuilder<DB, 'asset'>) =>
+  isFamilyEnabled()
+    ? eb.and([
+        eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', userId)]),
+        familyReadablePhoto(userId)(eb),
+      ])
+    : eb.lit(true);
+
+/**
 family fork: `isFavorite` in sync is the requester's own favorite (see isFavoriteOf), never the owner's old flag
-on the photo, which would show one member what another picked. With the family features off, stock rules: a
-partner's photo is never a favorite.
+on the photo, which would show one member what another picked. With the family features off, stock rules.
 */
 const albumAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
   isFamilyEnabled()
@@ -115,9 +122,6 @@ const albumAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) 
         .else(eb.val(false))
         .end()
         .$castTo<boolean>();
-
-const partnerAssetFavorite = (eb: ExpressionBuilder<DB, 'asset'>, userId: string) =>
-  isFamilyEnabled() ? isFavoriteOf(eb, userId) : eb.val(false).$castTo<boolean>();
 
 export class BaseSync {
   constructor(protected db: Kysely<DB>) {}
@@ -227,6 +231,7 @@ class AlbumAssetSync extends BaseSync {
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
+      .where(albumReadable(userId))
       .stream();
   }
 
@@ -241,6 +246,7 @@ class AlbumAssetSync extends BaseSync {
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send updates for assets that the client already knows about
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
+      .where(albumReadable(userId))
       .stream();
   }
 
@@ -254,18 +260,21 @@ class AlbumAssetSync extends BaseSync {
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
+      .where(albumReadable(userId))
       .stream();
   }
 }
 
 class AlbumAssetExifSync extends BaseSync {
-  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, albumId: string) {
+  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
+  getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
     return this.backfillQuery('album_asset', options)
       .innerJoin('asset_exif', 'asset_exif.assetId', 'album_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAssetExif)
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
+      .where(albumReadable(userId))
       .stream();
   }
 
@@ -279,6 +288,8 @@ class AlbumAssetExifSync extends BaseSync {
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send exif updates for assets that the client already knows about
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .where(albumReadable(userId))
       .stream();
   }
 
@@ -292,16 +303,20 @@ class AlbumAssetExifSync extends BaseSync {
       .innerJoin('album', 'album.id', 'album_asset.albumId')
       .leftJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .where(albumReadable(userId))
       .stream();
   }
 }
 
 class AlbumToAssetSync extends BaseSync {
-  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, albumId: string) {
+  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
+  getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
     return this.backfillQuery('album_asset', options)
       .select(['album_asset.assetId as assetId', 'album_asset.albumId as albumId', 'album_asset.updateId'])
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .where('album_asset.albumId', '=', albumId)
+      .where(albumReadable(userId))
       .stream();
   }
 
@@ -330,7 +345,9 @@ class AlbumToAssetSync extends BaseSync {
     return this.upsertQuery('album_asset', options)
       .select(['album_asset.assetId as assetId', 'album_asset.albumId as albumId', 'album_asset.updateId'])
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .where('album_user.userId', '=', userId)
+      .where(albumReadable(userId))
       .stream();
   }
 }
@@ -620,112 +637,10 @@ class MemoryToAssetSync extends BaseSync {
   }
 }
 
-class PartnerSync extends BaseSync {
-  @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
-      .selectFrom('partner')
-      .select(['sharedById', 'createId'])
-      .where('sharedWithId', '=', userId)
-      .$if(!!afterCreateId, (qb) => qb.where('createId', '>=', afterCreateId!))
-      .where('createId', '<', nowId)
-      .orderBy('partner.createId', 'asc')
-      .execute();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletes(options: SyncQueryOptions) {
-    const userId = options.userId;
-    return this.auditQuery('partner_audit', options)
-      .select(['id', 'sharedById', 'sharedWithId'])
-      .where((eb) => eb.or([eb('sharedById', '=', userId), eb('sharedWithId', '=', userId)]))
-      .stream();
-  }
-
+/** The partner tables outlive partner sharing (they are dropped with the sync reset); their audit rows still age out. */
+class PartnerAuditSync extends BaseSync {
   cleanupAuditTable(daysAgo: number) {
     return this.auditCleanup('partner_audit', daysAgo);
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions) {
-    const userId = options.userId;
-    return this.upsertQuery('partner', options)
-      .select(['sharedById', 'sharedWithId', 'inTimeline', 'updateId'])
-      .where((eb) => eb.or([eb('sharedById', '=', userId), eb('sharedWithId', '=', userId)]))
-      .stream();
-  }
-}
-
-/**
- * Partners (family members) never receive Locked photos' rows: those are the owner's alone. Hidden stays: it marks the
- * video half of a Live Photo, which a partner needs to play the photo they can see.
- */
-const LOCKED = AssetVisibility.Locked;
-
-class PartnerAssetsSync extends BaseSync {
-  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, partnerId: string, userId: string) {
-    return this.backfillQuery('asset', options)
-      .select(columns.syncPartnerAsset)
-      .select((eb) => partnerAssetFavorite(eb, userId).as('isFavorite'))
-      .select('asset.updateId')
-      .where('ownerId', '=', partnerId)
-      .where('asset.visibility', '!=', LOCKED)
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletes(options: SyncQueryOptions) {
-    return this.auditQuery('asset_audit', options)
-      .select(['id', 'assetId'])
-      .where('ownerId', 'in', (eb) =>
-        eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
-      )
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions) {
-    const userId = options.userId;
-    return this.upsertQuery('asset', options)
-      .select(columns.syncPartnerAsset)
-      .select((eb) => partnerAssetFavorite(eb, userId).as('isFavorite'))
-      .select('asset.updateId')
-      .where('asset.visibility', '!=', LOCKED)
-      .where('ownerId', 'in', (eb) =>
-        eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
-      )
-      .stream();
-  }
-}
-
-class PartnerAssetExifsSync extends BaseSync {
-  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, partnerId: string) {
-    return this.backfillQuery('asset_exif', options)
-      .select(columns.syncAssetExif)
-      .select('asset_exif.updateId')
-      .innerJoin('asset', 'asset.id', 'asset_exif.assetId')
-      .where('asset.ownerId', '=', partnerId)
-      .where('asset.visibility', '!=', LOCKED)
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions) {
-    return this.upsertQuery('asset_exif', options)
-      .select(columns.syncAssetExif)
-      .select('asset_exif.updateId')
-      .where('assetId', 'in', (eb) =>
-        eb
-          .selectFrom('asset')
-          .select('id')
-          .where('visibility', '!=', LOCKED)
-          .where('ownerId', 'in', (eb) =>
-            eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
-          ),
-      )
-      .stream();
   }
 }
 
@@ -748,38 +663,6 @@ class StackSync extends BaseSync {
       .select(columns.syncStack)
       .select('updateId')
       .where('ownerId', '=', options.userId)
-      .stream();
-  }
-}
-
-class PartnerStackSync extends BaseSync {
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getDeletes(options: SyncQueryOptions) {
-    return this.auditQuery('stack_audit', options)
-      .select(['id', 'stackId'])
-      .where('userId', 'in', (eb) =>
-        eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
-      )
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID], stream: true })
-  getBackfill(options: SyncBackfillOptions, partnerId: string) {
-    return this.backfillQuery('stack', options)
-      .select(columns.syncStack)
-      .select('updateId')
-      .where('ownerId', '=', partnerId)
-      .stream();
-  }
-
-  @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions) {
-    return this.upsertQuery('stack', options)
-      .select(columns.syncStack)
-      .select('updateId')
-      .where('ownerId', 'in', (eb) =>
-        eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', options.userId),
-      )
       .stream();
   }
 }

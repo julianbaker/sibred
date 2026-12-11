@@ -2,21 +2,18 @@ import { Kysely, sql } from 'kysely';
 
 // family fork (P172): every current member reads every photo uploaded by anyone in the family, and a published
 // album is readable by every member, through the family rule instead of rows. So the sharing the family wrote to
-// fake that is taken back: the partner rows it created (family_partner_grant records which) and the Viewer album
-// rows it created (family_album_grant records which). Rows the users made themselves were never recorded and stay.
-// Editor rows on published albums are real per-album grants and stay. Then the two record tables are dropped.
+// fake that is taken back: all partner rows, and the Viewer album rows between members of one family (the rows the
+// family recorded in family_album_grant and any older, unrecorded ones). Editor rows are real per-album grants and
+// stay. Then the two record tables are dropped.
 export async function up(db: Kysely<any>): Promise<void> {
-  // a row that existed but was not shown in the timeline goes back to that
+  // partner sharing does not exist on a family server: every partner row goes, the ones the family wrote and
+  // the ones users made themselves. The partner sync streams are gone with them.
+  await sql`DELETE FROM "partner"`.execute(db);
+  // an API key saved with a partner permission could not be saved again once those permissions are gone
   await sql`
-    UPDATE "partner" p SET "inTimeline" = false
-    FROM "family_partner_grant" g
-    WHERE g."previousInTimeline" = false AND p."sharedById" = g."sharedById" AND p."sharedWithId" = g."sharedWithId"
-  `.execute(db);
-  // a row the family created is deleted
-  await sql`
-    DELETE FROM "partner" p
-    USING "family_partner_grant" g
-    WHERE g."previousInTimeline" IS NULL AND p."sharedById" = g."sharedById" AND p."sharedWithId" = g."sharedWithId"
+    UPDATE "api_key"
+    SET "permissions" = ARRAY(SELECT p FROM unnest("permissions") AS p WHERE p NOT LIKE 'partner.%')
+    WHERE EXISTS (SELECT 1 FROM unnest("permissions") AS p WHERE p LIKE 'partner.%')
   `.execute(db);
   // a Viewer row the family created is deleted; one promoted to Editor since (the owner's choice) stays
   await sql`

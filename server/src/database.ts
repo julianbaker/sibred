@@ -212,18 +212,6 @@ export type AuthSession = {
   hasElevatedPermission: boolean;
 };
 
-export type Partner = {
-  sharedById: string;
-  sharedBy: ShallowDehydrateObject<User>;
-  sharedWithId: string;
-  sharedWith: ShallowDehydrateObject<User>;
-  createdAt: Date;
-  createId: string;
-  updatedAt: Date;
-  updateId: string;
-  inTimeline: boolean;
-};
-
 export type Place = {
   admin1Code: string | null;
   admin1Name: string | null;
@@ -463,27 +451,6 @@ export const columns = {
     'asset.fileModifiedAt',
     'asset.createdAt',
     'asset.localDateTime',
-    'asset.type',
-    'asset.deletedAt',
-    'asset.visibility',
-    'asset.duration',
-    'asset.livePhotoVideoId',
-    'asset.stackId',
-    'asset.libraryId',
-    'asset.width',
-    'asset.height',
-    'asset.isEdited',
-  ],
-  syncPartnerAsset: [
-    'asset.id',
-    'asset.ownerId',
-    'asset.originalFileName',
-    'asset.thumbhash',
-    'asset.checksum',
-    'asset.fileCreatedAt',
-    'asset.fileModifiedAt',
-    'asset.localDateTime',
-    'asset.createdAt',
     'asset.type',
     'asset.deletedAt',
     'asset.visibility',

@@ -4274,20 +4274,6 @@ export type SyncMemoryV2 = {
     /** Updated at */
     updatedAt: string;
 };
-export type SyncPartnerDeleteV1 = {
-    /** Shared by ID */
-    sharedById: string;
-    /** Shared with ID */
-    sharedWithId: string;
-};
-export type SyncPartnerV1 = {
-    /** In timeline */
-    inTimeline: boolean;
-    /** Shared by ID */
-    sharedById: string;
-    /** Shared with ID */
-    sharedWithId: string;
-};
 export type SyncPersonDeleteV1 = {
     /** Person ID */
     personId: string;
@@ -9814,18 +9800,6 @@ export enum SyncEntityType {
     AssetMetadataDeleteV1 = "AssetMetadataDeleteV1",
     AssetOcrV1 = "AssetOcrV1",
     AssetOcrDeleteV1 = "AssetOcrDeleteV1",
-    PartnerV1 = "PartnerV1",
-    PartnerDeleteV1 = "PartnerDeleteV1",
-    PartnerAssetV1 = "PartnerAssetV1",
-    PartnerAssetV2 = "PartnerAssetV2",
-    PartnerAssetBackfillV1 = "PartnerAssetBackfillV1",
-    PartnerAssetBackfillV2 = "PartnerAssetBackfillV2",
-    PartnerAssetDeleteV1 = "PartnerAssetDeleteV1",
-    PartnerAssetExifV1 = "PartnerAssetExifV1",
-    PartnerAssetExifBackfillV1 = "PartnerAssetExifBackfillV1",
-    PartnerStackBackfillV1 = "PartnerStackBackfillV1",
-    PartnerStackDeleteV1 = "PartnerStackDeleteV1",
-    PartnerStackV1 = "PartnerStackV1",
     AlbumV1 = "AlbumV1",
     AlbumV2 = "AlbumV2",
     AlbumDeleteV1 = "AlbumDeleteV1",
@@ -9884,11 +9858,6 @@ export enum SyncRequestType {
     MemoriesV2 = "MemoriesV2",
     MemoryToAssetsV1 = "MemoryToAssetsV1",
     MemoryToAssetsV2 = "MemoryToAssetsV2",
-    PartnersV1 = "PartnersV1",
-    PartnerAssetsV1 = "PartnerAssetsV1",
-    PartnerAssetsV2 = "PartnerAssetsV2",
-    PartnerAssetExifsV1 = "PartnerAssetExifsV1",
-    PartnerStacksV1 = "PartnerStacksV1",
     StacksV1 = "StacksV1",
     UsersV1 = "UsersV1",
     PeopleV1 = "PeopleV1",

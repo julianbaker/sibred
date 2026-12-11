@@ -5,7 +5,6 @@ import { AssetFileType } from 'src/enum.js';
 import { FaceSearchResult } from 'src/repositories/search.repository.js';
 import { ActivityTable } from 'src/schema/tables/activity.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
-import { PartnerTable } from 'src/schema/tables/partner.table.js';
 import type { AudioStreamInfo, VideoFormat, VideoStreamInfo } from 'src/types.js';
 import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
@@ -124,14 +123,6 @@ export const getForAsset = (asset: ReturnType<AssetFactory['build']>) => {
     edits: asset.edits.map(({ action, parameters }) => ({ action, parameters })) as AssetEditActionItem[],
   };
 };
-
-export const getForPartner = (
-  partner: Selectable<PartnerTable> & Record<'sharedWith' | 'sharedBy', ReturnType<UserFactory['build']>>,
-) => ({
-  ...partner,
-  sharedBy: getDehydrated(partner.sharedBy),
-  sharedWith: getDehydrated(partner.sharedWith),
-});
 
 export const getForMemory = (memory: ReturnType<MemoryFactory['build']>) => ({
   ...memory,

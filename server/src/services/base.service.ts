@@ -40,7 +40,6 @@ import { MoveRepository } from 'src/repositories/move.repository.js';
 import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { OAuthRepository } from 'src/repositories/oauth.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
 import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
@@ -113,7 +112,6 @@ export const BASE_SERVICE_DEPENDENCIES = [
   NotificationRepository,
   OAuthRepository,
   OcrRepository,
-  PartnerRepository,
   PasskeyRepository,
   PersonRepository,
   PersonUserRepository,
@@ -181,7 +179,6 @@ export class BaseService {
     protected notificationRepository: NotificationRepository,
     protected oauthRepository: OAuthRepository,
     protected ocrRepository: OcrRepository,
-    protected partnerRepository: PartnerRepository,
     protected passkeyRepository: PasskeyRepository,
     protected personRepository: PersonRepository,
     protected personUserRepository: PersonUserRepository,
@@ -258,7 +255,6 @@ export class BaseService {
       ctx.notificationRepository,
       ctx.oauthRepository,
       ctx.ocrRepository,
-      ctx.partnerRepository,
       ctx.passkeyRepository,
       ctx.personRepository,
       ctx.personUserRepository,

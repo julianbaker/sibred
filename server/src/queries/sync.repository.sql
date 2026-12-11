@@ -95,6 +95,39 @@ where
   and "album_asset"."updateId" <= $3
   and "album_asset"."updateId" > $4
   and "album_asset"."albumId" = $5
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $6
+    )
+    and (
+      "asset"."ownerId" = $7
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($8, $9)
+        or (
+          "asset"."visibility" = $10
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($11, $12)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -138,6 +171,39 @@ where
   and "asset"."updateId" > $3
   and "album_asset"."updateId" <= $4
   and "album_user"."userId" = $5
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $6
+    )
+    and (
+      "asset"."ownerId" = $7
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($8, $9)
+        or (
+          "asset"."visibility" = $10
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($11, $12)
+          )
+        )
+      )
+    )
+  )
 order by
   "asset"."updateId" asc
 
@@ -180,6 +246,39 @@ where
   "album_asset"."updateId" < $2
   and "album_asset"."updateId" > $3
   and "album_user"."userId" = $4
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $5
+    )
+    and (
+      "asset"."ownerId" = $6
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($7, $8)
+        or (
+          "asset"."visibility" = $9
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($10, $11)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -214,11 +313,45 @@ select
 from
   "album_asset" as "album_asset"
   inner join "asset_exif" on "asset_exif"."assetId" = "album_asset"."assetId"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   "album_asset"."updateId" < $1
   and "album_asset"."updateId" <= $2
   and "album_asset"."updateId" > $3
   and "album_asset"."albumId" = $4
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $5
+    )
+    and (
+      "asset"."ownerId" = $6
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($7, $8)
+        or (
+          "asset"."visibility" = $9
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($10, $11)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -254,11 +387,45 @@ from
   "asset_exif" as "asset_exif"
   inner join "album_asset" on "album_asset"."assetId" = "asset_exif"."assetId"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   "asset_exif"."updateId" < $1
   and "asset_exif"."updateId" > $2
   and "album_asset"."updateId" <= $3
   and "album_user"."userId" = $4
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $5
+    )
+    and (
+      "asset"."ownerId" = $6
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($7, $8)
+        or (
+          "asset"."visibility" = $9
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($10, $11)
+          )
+        )
+      )
+    )
+  )
 order by
   "asset_exif"."updateId" asc
 
@@ -295,10 +462,44 @@ from
   inner join "asset_exif" on "asset_exif"."assetId" = "album_asset"."assetId"
   inner join "album" on "album"."id" = "album_asset"."albumId"
   left join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   "album_asset"."updateId" < $1
   and "album_asset"."updateId" > $2
   and "album_user"."userId" = $3
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $4
+    )
+    and (
+      "asset"."ownerId" = $5
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($6, $7)
+        or (
+          "asset"."visibility" = $8
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($9, $10)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -309,11 +510,45 @@ select
   "album_asset"."updateId"
 from
   "album_asset" as "album_asset"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   "album_asset"."updateId" < $1
   and "album_asset"."updateId" <= $2
   and "album_asset"."updateId" > $3
   and "album_asset"."albumId" = $4
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $5
+    )
+    and (
+      "asset"."ownerId" = $6
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($7, $8)
+        or (
+          "asset"."visibility" = $9
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($10, $11)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -346,10 +581,44 @@ select
 from
   "album_asset" as "album_asset"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   "album_asset"."updateId" < $1
   and "album_asset"."updateId" > $2
   and "album_user"."userId" = $3
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $4
+    )
+    and (
+      "asset"."ownerId" = $5
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($6, $7)
+        or (
+          "asset"."visibility" = $8
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($9, $10)
+          )
+        )
+      )
+    )
+  )
 order by
   "album_asset"."updateId" asc
 
@@ -833,310 +1102,6 @@ where
   )
 order by
   "memory_asset"."updateId" asc
-
--- SyncRepository.partner.getCreatedAfter
-select
-  "sharedById",
-  "createId"
-from
-  "partner"
-where
-  "sharedWithId" = $1
-  and "createId" >= $2
-  and "createId" < $3
-order by
-  "partner"."createId" asc
-
--- SyncRepository.partner.getDeletes
-select
-  "id",
-  "sharedById",
-  "sharedWithId"
-from
-  "partner_audit" as "partner_audit"
-where
-  "partner_audit"."id" < $1
-  and "partner_audit"."id" > $2
-  and (
-    "sharedById" = $3
-    or "sharedWithId" = $4
-  )
-order by
-  "partner_audit"."id" asc
-
--- SyncRepository.partner.getUpserts
-select
-  "sharedById",
-  "sharedWithId",
-  "inTimeline",
-  "updateId"
-from
-  "partner" as "partner"
-where
-  "partner"."updateId" < $1
-  and "partner"."updateId" > $2
-  and (
-    "sharedById" = $3
-    or "sharedWithId" = $4
-  )
-order by
-  "partner"."updateId" asc
-
--- SyncRepository.partnerAsset.getBackfill
-select
-  "asset"."id",
-  "asset"."ownerId",
-  "asset"."originalFileName",
-  "asset"."thumbhash",
-  "asset"."checksum",
-  "asset"."fileCreatedAt",
-  "asset"."fileModifiedAt",
-  "asset"."localDateTime",
-  "asset"."createdAt",
-  "asset"."type",
-  "asset"."deletedAt",
-  "asset"."visibility",
-  "asset"."duration",
-  "asset"."livePhotoVideoId",
-  "asset"."stackId",
-  "asset"."libraryId",
-  "asset"."width",
-  "asset"."height",
-  "asset"."isEdited",
-  "asset"."isFavorite" as "isFavorite",
-  "asset"."updateId"
-from
-  "asset" as "asset"
-where
-  "asset"."updateId" < $1
-  and "asset"."updateId" <= $2
-  and "asset"."updateId" > $3
-  and "ownerId" = $4
-  and "asset"."visibility" != $5
-order by
-  "asset"."updateId" asc
-
--- SyncRepository.partnerAsset.getDeletes
-select
-  "id",
-  "assetId"
-from
-  "asset_audit" as "asset_audit"
-where
-  "asset_audit"."id" < $1
-  and "asset_audit"."id" > $2
-  and "ownerId" in (
-    select
-      "sharedById"
-    from
-      "partner"
-    where
-      "sharedWithId" = $3
-  )
-order by
-  "asset_audit"."id" asc
-
--- SyncRepository.partnerAsset.getUpserts
-select
-  "asset"."id",
-  "asset"."ownerId",
-  "asset"."originalFileName",
-  "asset"."thumbhash",
-  "asset"."checksum",
-  "asset"."fileCreatedAt",
-  "asset"."fileModifiedAt",
-  "asset"."localDateTime",
-  "asset"."createdAt",
-  "asset"."type",
-  "asset"."deletedAt",
-  "asset"."visibility",
-  "asset"."duration",
-  "asset"."livePhotoVideoId",
-  "asset"."stackId",
-  "asset"."libraryId",
-  "asset"."width",
-  "asset"."height",
-  "asset"."isEdited",
-  exists (
-    select
-      1 as "one"
-    from
-      "family_asset_favorite"
-    where
-      "family_asset_favorite"."assetId" = "asset"."id"
-      and "family_asset_favorite"."userId" = $1
-  ) as "isFavorite",
-  "asset"."updateId"
-from
-  "asset" as "asset"
-where
-  "asset"."updateId" < $2
-  and "asset"."updateId" > $3
-  and "asset"."visibility" != $4
-  and "ownerId" in (
-    select
-      "sharedById"
-    from
-      "partner"
-    where
-      "sharedWithId" = $5
-  )
-order by
-  "asset"."updateId" asc
-
--- SyncRepository.partnerAssetExif.getBackfill
-select
-  "asset_exif"."assetId",
-  "asset_exif"."description",
-  "asset_exif"."exifImageWidth",
-  "asset_exif"."exifImageHeight",
-  "asset_exif"."fileSizeInByte",
-  "asset_exif"."orientation",
-  "asset_exif"."dateTimeOriginal",
-  "asset_exif"."modifyDate",
-  "asset_exif"."timeZone",
-  "asset_exif"."latitude",
-  "asset_exif"."longitude",
-  "asset_exif"."projectionType",
-  "asset_exif"."city",
-  "asset_exif"."state",
-  "asset_exif"."country",
-  "asset_exif"."make",
-  "asset_exif"."model",
-  "asset_exif"."lensModel",
-  "asset_exif"."fNumber",
-  "asset_exif"."focalLength",
-  "asset_exif"."iso",
-  "asset_exif"."exposureTime",
-  "asset_exif"."profileDescription",
-  "asset_exif"."rating",
-  "asset_exif"."fps",
-  "asset_exif"."updateId"
-from
-  "asset_exif" as "asset_exif"
-  inner join "asset" on "asset"."id" = "asset_exif"."assetId"
-where
-  "asset_exif"."updateId" < $1
-  and "asset_exif"."updateId" <= $2
-  and "asset_exif"."updateId" > $3
-  and "asset"."ownerId" = $4
-  and "asset"."visibility" != $5
-order by
-  "asset_exif"."updateId" asc
-
--- SyncRepository.partnerAssetExif.getUpserts
-select
-  "asset_exif"."assetId",
-  "asset_exif"."description",
-  "asset_exif"."exifImageWidth",
-  "asset_exif"."exifImageHeight",
-  "asset_exif"."fileSizeInByte",
-  "asset_exif"."orientation",
-  "asset_exif"."dateTimeOriginal",
-  "asset_exif"."modifyDate",
-  "asset_exif"."timeZone",
-  "asset_exif"."latitude",
-  "asset_exif"."longitude",
-  "asset_exif"."projectionType",
-  "asset_exif"."city",
-  "asset_exif"."state",
-  "asset_exif"."country",
-  "asset_exif"."make",
-  "asset_exif"."model",
-  "asset_exif"."lensModel",
-  "asset_exif"."fNumber",
-  "asset_exif"."focalLength",
-  "asset_exif"."iso",
-  "asset_exif"."exposureTime",
-  "asset_exif"."profileDescription",
-  "asset_exif"."rating",
-  "asset_exif"."fps",
-  "asset_exif"."updateId"
-from
-  "asset_exif" as "asset_exif"
-where
-  "asset_exif"."updateId" < $1
-  and "asset_exif"."updateId" > $2
-  and "assetId" in (
-    select
-      "id"
-    from
-      "asset"
-    where
-      "visibility" != $3
-      and "ownerId" in (
-        select
-          "sharedById"
-        from
-          "partner"
-        where
-          "sharedWithId" = $4
-      )
-  )
-order by
-  "asset_exif"."updateId" asc
-
--- SyncRepository.partnerStack.getDeletes
-select
-  "id",
-  "stackId"
-from
-  "stack_audit" as "stack_audit"
-where
-  "stack_audit"."id" < $1
-  and "stack_audit"."id" > $2
-  and "userId" in (
-    select
-      "sharedById"
-    from
-      "partner"
-    where
-      "sharedWithId" = $3
-  )
-order by
-  "stack_audit"."id" asc
-
--- SyncRepository.partnerStack.getBackfill
-select
-  "stack"."id",
-  "stack"."createdAt",
-  "stack"."updatedAt",
-  "stack"."primaryAssetId",
-  "stack"."ownerId",
-  "updateId"
-from
-  "stack" as "stack"
-where
-  "stack"."updateId" < $1
-  and "stack"."updateId" <= $2
-  and "stack"."updateId" > $3
-  and "ownerId" = $4
-order by
-  "stack"."updateId" asc
-
--- SyncRepository.partnerStack.getUpserts
-select
-  "stack"."id",
-  "stack"."createdAt",
-  "stack"."updatedAt",
-  "stack"."primaryAssetId",
-  "stack"."ownerId",
-  "updateId"
-from
-  "stack" as "stack"
-where
-  "stack"."updateId" < $1
-  and "stack"."updateId" > $2
-  and "ownerId" in (
-    select
-      "sharedById"
-    from
-      "partner"
-    where
-      "sharedWithId" = $3
-  )
-order by
-  "stack"."updateId" asc
 
 -- SyncRepository.person.getDeletes
 select

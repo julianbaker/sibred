@@ -32,7 +32,6 @@ import { MoveRepository } from 'src/repositories/move.repository.js';
 import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { OAuthRepository } from 'src/repositories/oauth.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
 import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
@@ -93,7 +92,6 @@ export const repositories = [
   OAuthRepository,
   OcrRepository,
   ClusterGroupRepository,
-  PartnerRepository,
   PasskeyRepository,
   PersonRepository,
   PersonUserRepository,

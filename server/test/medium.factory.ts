@@ -36,6 +36,7 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CronRepository } from 'src/repositories/cron.repository.js';
 import { CryptoRepository } from 'src/repositories/crypto.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
+import { DownloadRepository } from 'src/repositories/download.repository.js';
 import { DuplicateRepository } from 'src/repositories/duplicate.repository.js';
 import { EmailRepository } from 'src/repositories/email.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
@@ -50,7 +51,6 @@ import { MemoryRepository } from 'src/repositories/memory.repository.js';
 import { MetadataRepository } from 'src/repositories/metadata.repository.js';
 import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
-import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
 import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
@@ -192,7 +192,7 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
 
   async newPartner(dto: { sharedById: string; sharedWithId: string; inTimeline?: boolean }) {
     const partner = { inTimeline: true, ...dto };
-    const result = await this.get(PartnerRepository).create(partner);
+    const result = await this.database.insertInto('partner').values(partner).execute();
     return { partner, result };
   }
 
@@ -523,6 +523,7 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case AssetFileRepository:
     case AssetJobRepository:
     case ClusterGroupRepository:
+    case DownloadRepository:
     case DuplicateRepository:
     case IntegrityRepository:
     case MemoryRepository:
@@ -530,7 +531,6 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case NotificationRepository:
     case OcrRepository:
     case AuthChallengeRepository:
-    case PartnerRepository:
     case PasskeyRepository:
     case PersonRepository:
     case PersonUserRepository:
@@ -614,7 +614,6 @@ const newMockRepository = <T>(key: ClassConstructor<T>) => {
     case IntegrityRepository:
     case NotificationRepository:
     case OcrRepository:
-    case PartnerRepository:
     case PasskeyRepository:
     case PersonRepository:
     case SessionRepository:
