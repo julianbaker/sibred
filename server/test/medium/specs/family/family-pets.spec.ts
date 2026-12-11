@@ -155,13 +155,12 @@ describe('pets in the family', () => {
   it('are reported as pets when their faces were found by pet recognition, and can be set by hand', async () => {
     const setupResult = setup();
     const { ctx, people } = setupResult;
-    const { admin, adminAuth, familyId } = await newFamily(setupResult);
+    const { admin, adminAuth } = await newFamily(setupResult);
     const { asset } = await ctx.newAsset({ ownerId: admin.id });
     const { person: dog } = await ctx.newPerson({ ownerId: admin.id, name: 'Bo' });
     const { person: aunt } = await ctx.newPerson({ ownerId: admin.id, name: 'Ann' });
     await addFace(ctx, asset.id, SourceType.Pet, newEmbedding(), dog.personGroupId);
     await addFace(ctx, asset.id, SourceType.MachineLearning, newEmbedding(), aunt.personGroupId);
-    await people.reconcile(familyId);
 
     const all = await people.getAll(adminAuth);
     expect(all.find((person) => person.id === dog.personGroupId)?.kind).toBe('pet');

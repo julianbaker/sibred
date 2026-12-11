@@ -33,7 +33,7 @@ describe(FamilyInviteService.name, () => {
     mocks.family.consumeInvite.mockResolvedValue({ ...invite, uses: 1 } as never);
     mocks.user.getByEmail.mockResolvedValue(void 0);
     mocks.user.getAdmin.mockResolvedValue(UserFactory.create({ isAdmin: true }) as never);
-    mocks.clusterGroup.create.mockResolvedValue({ id: newUuid() } as never);
+    mocks.clusterGroup.getOrCreateScope.mockResolvedValue(newUuid());
   });
 
   afterEach(() => {

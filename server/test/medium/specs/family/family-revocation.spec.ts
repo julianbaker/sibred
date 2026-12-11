@@ -172,47 +172,31 @@ describe('family revocation', () => {
       const { asset: memberAsset } = await s.ctx.newAsset({ ownerId: member.id });
       const { assetFace: onAdmin } = await s.ctx.newAssetFace({ assetId: adminAsset.id });
       const { assetFace: onMember } = await s.ctx.newAssetFace({ assetId: memberAsset.id });
-      const { person: memberCopy } = await s.ctx.newPerson({
-        ownerId: member.id,
+      const { person: first } = await s.ctx.newPerson({
+        ownerId: admin.id,
         faceAssetId: onAdmin.id,
-        thumbnailPath: '/thumbs/member-of-admin.jpg',
+        thumbnailPath: '/thumbs/first.jpg',
       });
-      const { person: adminCopy } = await s.ctx.newPerson({
+      const { person: second } = await s.ctx.newPerson({
         ownerId: admin.id,
         faceAssetId: onMember.id,
-        thumbnailPath: '/thumbs/admin-of-member.jpg',
+        thumbnailPath: '/thumbs/second.jpg',
       });
 
       await s.sut.removeMember(adminAuth, member.id);
 
       const rows = await s.ctx.database
-        .selectFrom('person')
+        .selectFrom('family_person')
         .select(['personGroupId', 'faceAssetId', 'thumbnailPath'])
-        .where('personGroupId', 'in', [memberCopy.personGroupId, adminCopy.personGroupId])
+        .where('personGroupId', 'in', [first.personGroupId, second.personGroupId])
         .execute();
       const byGroup = new Map(rows.map((row) => [row.personGroupId, row]));
-      expect(byGroup.get(memberCopy.personGroupId)).toEqual(
-        expect.objectContaining({ faceAssetId: onAdmin.id, thumbnailPath: '/thumbs/member-of-admin.jpg' }),
+      expect(byGroup.get(first.personGroupId)).toEqual(
+        expect.objectContaining({ faceAssetId: onAdmin.id, thumbnailPath: '/thumbs/first.jpg' }),
       );
-      expect(byGroup.get(adminCopy.personGroupId)).toEqual(
-        expect.objectContaining({ faceAssetId: onMember.id, thumbnailPath: '/thumbs/admin-of-member.jpg' }),
+      expect(byGroup.get(second.personGroupId)).toEqual(
+        expect.objectContaining({ faceAssetId: onMember.id, thumbnailPath: '/thumbs/second.jpg' }),
       );
-    });
-
-    it("serves a crop cut from the removed member's photo to the remaining members", async () => {
-      const s = setup();
-      const { admin, member, adminAuth } = await newFamily(s);
-      const { asset: memberAsset } = await s.ctx.newAsset({ ownerId: member.id });
-      const { assetFace: onMember } = await s.ctx.newAssetFace({ assetId: memberAsset.id });
-      const { person: adminCopy } = await s.ctx.newPerson({
-        ownerId: admin.id,
-        faceAssetId: onMember.id,
-        thumbnailPath: '/thumbs/admin-of-member.jpg',
-      });
-
-      await s.sut.removeMember(adminAuth, member.id);
-
-      expect(await s.people.canServeOwnThumbnail(adminAuth, adminCopy.personGroupId)).toBe(true);
     });
   });
 });

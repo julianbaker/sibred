@@ -6,7 +6,6 @@ import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { FamilyInviteService } from 'src/family/family-invite.service.js';
 import {
   requireFamilyAlbumUsers,
-  requireNoFamilyClusterChange,
   requireNotLocked,
   requireNotRemoved,
 } from 'src/family/family-membership.js';
@@ -320,9 +319,6 @@ describe('removing a family member', () => {
       expect(await s.family.isSameFamily(admin.id, member.id)).toBe(false);
       expect(await s.family.isSignInLocked(member.id)).toBe(true);
       expect(await s.family.isSignInLocked(admin.id)).toBe(false);
-      // the family's boundary check does not flag them, so startup does not move them out of the group
-      const family = await s.family.getFamily(membership.familyId);
-      expect(await s.family.getClusterOutsiders(family!.clusterGroupId)).toEqual([]);
     });
 
     it('is not moved to a cluster group of their own, at removal or at startup', async () => {
@@ -559,19 +555,6 @@ describe('notifications after a removal', () => {
       await defaultDatabase.selectFrom('notification').select('id').where('userId', '=', member.id).execute(),
     ).toEqual([]);
     expect(n.ctx.getMock(EmailRepository).renderEmail).not.toHaveBeenCalled();
-  });
-
-  it('sends no cluster group request to a removed member', async () => {
-    const s = setup();
-    const { member, adminAuth } = await newFamily(s);
-    const n = setupNotifications();
-    await s.sut.removeMember(adminAuth, member.id);
-
-    await n.sut.onClusterGroupRequest({ clusterGroupId: newUuid(), userId: member.id, senderName: 'Admin' });
-
-    expect(
-      await defaultDatabase.selectFrom('notification').select('id').where('userId', '=', member.id).execute(),
-    ).toEqual([]);
   });
 });
 
@@ -955,8 +938,6 @@ describe('a removed member is refused at write boundaries, not treated as "no fa
     await expect(requireNotLocked(s.family, memberAuth, AssetVisibility.Locked)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
-    // leaving the family's group would break the boundary just as it would for a current member
-    await expect(requireNoFamilyClusterChange(s.family, member.id)).rejects.toThrow('stay in the family');
     // everyone else is unaffected
     await expect(requireNotRemoved(s.family, adminAuth.user.id)).resolves.toBeUndefined();
   });
@@ -1115,39 +1096,41 @@ describe('editors of an album and a removed member', () => {
   });
 });
 
-describe('Restore reconciles the person rows', () => {
-  it("brings a restored member's hidden flags in line with the family's, including isHidden", async () => {
+describe('people through removal and restore', () => {
+  it("makes no new person group or family person when a member is removed and added again", async () => {
     const s = setup();
     const { user: admin } = await s.ctx.newUser({ isAdmin: true });
     const { user: member } = await s.ctx.newUser();
-    const { person: amy } = await s.ctx.newPerson({ ownerId: admin.id, name: 'Amy' });
     const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } });
     await s.sut.create(adminAuth, {});
+    const { person: amy } = await s.ctx.newPerson({ ownerId: admin.id, name: 'Amy' });
     await s.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
-    const personRow = () =>
-      defaultDatabase
-        .selectFrom('person')
-        .select(['isHidden', 'name'])
-        .where('ownerId', '=', member.id)
-        .where('personGroupId', '=', amy.personGroupId!)
-        .executeTakeFirstOrThrow();
-    expect(await personRow()).toEqual({ isHidden: false, name: 'Amy' });
-    const membership = await s.family.getMembership(admin.id);
+    const counts = async () => ({
+      groups: Number(
+        (await defaultDatabase.selectFrom('person_group').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+      ),
+      people: Number(
+        (await defaultDatabase.selectFrom('family_person').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+      ),
+    });
+    const before = await counts();
 
     await s.sut.removeMember(adminAuth, member.id);
-    // the family hides Amy and renames her while they are away: nothing reaches a removed member's rows
+    // the family hides and renames Amy while the member is away
     await defaultDatabase
       .updateTable('family_person')
       .set({ isHidden: true, name: 'Amelia' })
-      .where('personGroupId', '=', amy.personGroupId!)
+      .where('personGroupId', '=', amy.personGroupId)
       .execute();
-    await s.family.mirrorHidden(membership!.familyId, amy.personGroupId!, true);
-    await s.family.mirrorFamilyPeople(membership!.familyId);
-    expect(await personRow()).toEqual({ isHidden: false, name: 'Amy' });
-
     await s.sut.restoreMember(adminAuth, member.id);
 
-    expect(await personRow()).toEqual({ isHidden: true, name: 'Amelia' });
+    expect(await counts()).toEqual(before);
+    const row = await defaultDatabase
+      .selectFrom('family_person')
+      .select(['isHidden', 'name'])
+      .where('personGroupId', '=', amy.personGroupId)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ isHidden: true, name: 'Amelia' });
   });
 });
 

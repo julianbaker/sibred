@@ -9,7 +9,6 @@ import { AssetFace } from 'src/database.js';
 import { AuthDto, LoginResponseDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
 import { AssetEditActionItem, AssetEditsCreateDto } from 'src/dtos/editing.dto.js';
-import { PersonUserRole } from 'src/dtos/person.dto.js';
 import {
   AlbumUserRole,
   AssetType,
@@ -52,7 +51,6 @@ import { MetadataRepository } from 'src/repositories/metadata.repository.js';
 import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
 import { PasskeyRepository } from 'src/repositories/passkey.repository.js';
-import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { PluginRepository } from 'src/repositories/plugin.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
@@ -83,8 +81,7 @@ import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
 import { MemoryTable } from 'src/schema/tables/memory.table.js';
 import { PasskeyTable } from 'src/schema/tables/passkey.table.js';
-import { PersonUserTable } from 'src/schema/tables/person-user.table.js';
-import { PersonTable } from 'src/schema/tables/person.table.js';
+import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { SessionTable } from 'src/schema/tables/session.table.js';
 import { StackTable } from 'src/schema/tables/stack.table.js';
 import { TagAssetTable } from 'src/schema/tables/tag-asset.table.js';
@@ -178,8 +175,9 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
   }
 
   async newUser(dto: Partial<Insertable<UserTable>> = {}) {
-    const clusterGroup = dto.clusterGroupId ? undefined : await this.get(ClusterGroupRepository).create();
-    const user = mediumFactory.userInsert({ ...dto, clusterGroupId: dto.clusterGroupId ?? clusterGroup!.id });
+    // one server is one recognition scope
+    const clusterGroupId = dto.clusterGroupId ?? (await this.get(ClusterGroupRepository).getOrCreateScope());
+    const user = mediumFactory.userInsert({ ...dto, clusterGroupId });
     const result = await this.get(UserRepository).create(user);
     return { user, result };
   }
@@ -317,24 +315,60 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
     return { jobStatus, result };
   }
 
-  async newPerson(dto: Partial<Insertable<PersonTable>> & { ownerId: string }) {
-    const repository = this.get(PersonRepository);
-    let personGroupId = dto.personGroupId;
-    if (!personGroupId) {
-      const group = await repository.createGroup(dto.ownerId);
-      personGroupId = group.id;
+  /**
+  A family person. Give the family, or the member it is for: someone in no family gets one made, so the person has a
+  family to belong to.
+  */
+  async newPerson(
+    dto: Partial<Omit<Insertable<FamilyPersonTable>, 'birthDate'>> & {
+      familyId?: string;
+      ownerId?: string;
+      birthDate?: string | Date | null;
+    },
+  ) {
+    const { familyId: givenFamilyId, ownerId, birthDate, ...values } = dto;
+    let familyId = givenFamilyId;
+    let clusterGroupId: string | undefined;
+    if (!familyId) {
+      if (!ownerId) {
+        throw new Error('newPerson needs a familyId or an ownerId');
+      }
+      const familyRepository = this.get(FamilyRepository);
+      const membership = await familyRepository.getMembership(ownerId);
+      if (membership) {
+        familyId = membership.familyId;
+      } else {
+        const scope = await this.get(ClusterGroupRepository).getOrCreateScope();
+        familyId = (await familyRepository.createFamilyWithAdmin(scope, undefined, ownerId)).id;
+      }
     }
-    const person = mediumFactory.personInsert({ ...dto, personGroupId });
-    const result = await repository.create(person);
-    return { person, result };
+    clusterGroupId = (
+      await this.database.selectFrom('family').select('clusterGroupId').where('id', '=', familyId).executeTakeFirstOrThrow()
+    ).clusterGroupId;
+
+    const personGroupId = values.personGroupId ?? (
+      await this.database.insertInto('person_group').values({ clusterGroupId }).returning('id').executeTakeFirstOrThrow()
+    ).id;
+    if (values.personGroupId) {
+      await this.database
+        .insertInto('person_group')
+        .values({ id: personGroupId, clusterGroupId })
+        .onConflict((oc) => oc.doNothing())
+        .execute();
+    }
+    const person = {
+      name: 'Test Name',
+      ...values,
+      familyId,
+      personGroupId,
+      birthDate: birthDate instanceof Date ? birthDate.toISOString().slice(0, 10) : (birthDate ?? null),
+    };
+    const result = await this.database.insertInto('family_person').values(person).returningAll().executeTakeFirstOrThrow();
+    return { person: result, result };
   }
 
-  async newPersonUser(
-    dto: Partial<Insertable<PersonUserTable>> & { personGroupId: string; sharedById: string; sharedWithId: string },
-  ) {
-    const personUser = mediumFactory.personUserInsert(dto);
-    const [result] = await this.get(PersonUserRepository).createAll([personUser]);
-    return { personUser, result };
+  async newPersonFavorite(dto: { userId: string; personGroupId: string }) {
+    await this.database.insertInto('family_person_favorite').values(dto).execute();
   }
 
   async newSession(dto: Partial<Insertable<SessionTable>> & { userId: string }) {
@@ -533,7 +567,6 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case AuthChallengeRepository:
     case PasskeyRepository:
     case PersonRepository:
-    case PersonUserRepository:
     case SearchRepository:
     case SessionRepository:
     case SharedLinkRepository:
@@ -777,38 +810,6 @@ const assetJobStatusInsert = (
   };
 };
 
-const personInsert = (person: Partial<Insertable<PersonTable>> & { ownerId: string; personGroupId: string }) => {
-  const defaults = {
-    birthDate: person.birthDate || null,
-    color: person.color || null,
-    createdAt: person.createdAt || newDate(),
-    faceAssetId: person.faceAssetId || null,
-    isFavorite: person.isFavorite || false,
-    isHidden: person.isHidden || false,
-    name: person.name || 'Test Name',
-    ownerId: person.ownerId || newUuid(),
-    thumbnailPath: person.thumbnailPath || '/path/to/thumbnail.jpg',
-  };
-  return {
-    ...defaults,
-    ...person,
-  };
-};
-
-const personUserInsert = (
-  personUser: Partial<Insertable<PersonUserTable>> & {
-    personGroupId: string;
-    sharedById: string;
-    sharedWithId: string;
-  },
-) => {
-  const defaults = {
-    role: personUser.role ?? PersonUserRole.Write,
-  };
-
-  return { ...defaults, ...personUser };
-};
-
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 const sessionInsert = ({
@@ -972,8 +973,6 @@ export const mediumFactory = {
   assetJobStatusInsert,
   albumInsert,
   faceInsert,
-  personInsert,
-  personUserInsert,
   passkeyInsert,
   sessionInsert,
   syncStream,

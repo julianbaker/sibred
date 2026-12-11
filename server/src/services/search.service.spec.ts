@@ -3,6 +3,7 @@ import { beforeEach, vitest } from 'vitest';
 import { mapAsset } from 'src/dtos/asset-response.dto.js';
 import { SearchSuggestionType } from 'src/dtos/search.dto.js';
 import { AssetVisibility } from 'src/enum.js';
+import { FamilyRole } from 'src/family/family.enum.js';
 import { SearchService } from 'src/services/search.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
@@ -30,15 +31,22 @@ describe(SearchService.name, () => {
       const auth = AuthFactory.create();
       const name = 'foo';
 
+      const familyId = newUuid();
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: newUuid(), role: FamilyRole.Member });
       mocks.person.getByName.mockResolvedValue([]);
 
-      await sut.searchPerson(auth, { name, withHidden: false });
+      try {
+        await sut.searchPerson(auth, { name, withHidden: false });
 
-      expect(mocks.person.getByName).toHaveBeenCalledWith(auth.user.id, name, { withHidden: false });
+        expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: false });
 
-      await sut.searchPerson(auth, { name, withHidden: true });
+        await sut.searchPerson(auth, { name, withHidden: true });
 
-      expect(mocks.person.getByName).toHaveBeenCalledWith(auth.user.id, name, { withHidden: true });
+        expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: true });
+      } finally {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      }
     });
   });
 

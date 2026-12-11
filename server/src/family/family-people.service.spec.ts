@@ -123,16 +123,6 @@ describe(FamilyPeopleService.name, () => {
     });
   });
 
-  describe('getThumbnailFallback', () => {
-    it('serves only crops the repository vouches for', async () => {
-      const personId = newUuid();
-      mocks.family.getFamilyThumbnailPath.mockResolvedValue(undefined);
-
-      await expect(sut.getThumbnailFallback(auth, personId)).resolves.toBeUndefined();
-      expect(mocks.family.getFamilyThumbnailPath).toHaveBeenCalledWith(familyId, personId);
-    });
-  });
-
   describe('requireInvitablePerson', () => {
     const personId = newUuid();
     const person = (values: Record<string, unknown> = {}) => ({
@@ -209,23 +199,6 @@ describe(FamilyPeopleService.name, () => {
     });
   });
 
-  describe('getPeopleToKeep', () => {
-    it('protects persisted family people whether or not the feature is on (restart with the flag off)', async () => {
-      const ancestor = newUuid();
-      mocks.family.getFamilyPersonGroupIds.mockResolvedValue(new Set([ancestor]));
-
-      // enable -> disable -> cleanup -> re-enable: the lookup never depends on the flag
-      for (const flag of ['true', undefined, 'true']) {
-        if (flag) {
-          process.env.IMMICH_FAMILY_ENABLED = flag;
-        } else {
-          delete process.env.IMMICH_FAMILY_ENABLED;
-        }
-        await expect(sut.getPeopleToKeep([ancestor, newUuid()])).resolves.toEqual(new Set([ancestor]));
-      }
-    });
-  });
-
   describe('relations under the graph lock', () => {
     const [a, b, c, child] = [newUuid(), newUuid(), newUuid(), newUuid()];
 
@@ -299,34 +272,33 @@ describe(FamilyPeopleService.name, () => {
     it('refuses a merge that would make a cycle, before anything is written', async () => {
       // target is the grandchild of source
       const mid = newUuid();
-      mocks.family.getFamilyPeople.mockResolvedValue([row(target), row(source), row(mid)] as never);
-      mocks.family.getRelations.mockResolvedValue([relation(source, mid), relation(mid, target)] as never);
-      await expect(sut.beforeStockMerge(auth, target, [source])).rejects.toThrow('cannot be merged');
-      expect(mocks.family.completeFamilyMerge).not.toHaveBeenCalled();
-      expect(mocks.family.addHistory).not.toHaveBeenCalled();
-    });
-
-    it('writes nothing of the family before the stock merge has run', async () => {
-      mocks.family.getFamilyPeople.mockResolvedValue([row(target), row(source)] as never);
-      mocks.family.getRelations.mockResolvedValue([]);
-      await expect(sut.beforeStockMerge(auth, target, [source])).resolves.toEqual({
-        familyId,
-        sourceIds: [source],
+      mocks.family.mergeFamilyPeople.mockImplementation((_family, targetId, ids, build) => {
+        build(
+          [row(target), row(source), row(mid)],
+          [relation(source, mid), relation(mid, target)],
+          ids,
+        );
+        return Promise.resolve({ mergedIds: [], files: [] });
       });
-      expect(mocks.family.completeFamilyMerge).not.toHaveBeenCalled();
+      await expect(sut.merge(auth, target, [source])).rejects.toThrow('cannot be merged');
       expect(mocks.family.addHistory).not.toHaveBeenCalled();
     });
 
-    it('records no merge when no source merged completely', async () => {
-      mocks.family.completeFamilyMerge.mockResolvedValue([]);
-      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source] });
+    it('records no merge when no source merged', async () => {
+      mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [], files: [] });
+      await expect(sut.merge(auth, target, [source])).resolves.toEqual([]);
       expect(mocks.family.addHistory).not.toHaveBeenCalled();
     });
 
-    it('records the merge once a source has merged completely', async () => {
-      mocks.family.completeFamilyMerge.mockResolvedValue([source]);
-      await sut.afterStockMerge(auth, target, { familyId, sourceIds: [source] });
+    it('records the merge, deletes the merged pictures and repairs the covers once a source has merged', async () => {
+      mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [source], files: ['/thumbs/source.jpeg'] });
+      await expect(sut.merge(auth, target, [source])).resolves.toEqual([source]);
       expect(mocks.family.addHistory).toHaveBeenCalledWith(expect.objectContaining({ entityId: target }));
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.FileDelete,
+        data: { files: ['/thumbs/source.jpeg'] },
+      });
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalled();
     });
   });
 });

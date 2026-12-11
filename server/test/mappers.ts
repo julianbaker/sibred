@@ -54,16 +54,23 @@ export const getAsDetectedFace = (face: ReturnType<AssetFaceFactory['build']>) =
   imageWidth: face.imageWidth,
 });
 
+export const FAMILY_ID = newUuid();
+
 export const getForFacialRecognitionJob = (
   face: ReturnType<AssetFaceFactory['build']>,
   asset:
-    (Pick<Selectable<AssetTable>, 'ownerId' | 'visibility' | 'fileCreatedAt'> & { clusterGroupId?: string }) | null,
+    (Pick<Selectable<AssetTable>, 'ownerId' | 'visibility' | 'fileCreatedAt'> & {
+      clusterGroupId?: string;
+      familyId?: string;
+    })
+  | null,
 ) => ({
   ...face,
   asset: asset
     ? {
         ownerId: asset.ownerId,
         clusterGroupId: asset.clusterGroupId ?? newUuid(),
+        familyId: asset.familyId ?? FAMILY_ID,
         visibility: asset.visibility,
         fileCreatedAt: asset.fileCreatedAt.toISOString(),
       }

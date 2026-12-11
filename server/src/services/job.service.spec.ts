@@ -79,7 +79,7 @@ describe(JobService.name, () => {
         jobs: [],
       },
       {
-        item: { name: JobName.PersonGenerateThumbnail, data: { ownerId: 'owner-1', personGroupId: 'person-group-1' } },
+        item: { name: JobName.PersonGenerateThumbnail, data: { personGroupId: 'person-group-1' } },
         jobs: [],
       },
       {

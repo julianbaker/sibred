@@ -1,18 +1,17 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
-import { PeopleUsersUpsertType, PersonUserRole, mapFaces, mapPerson } from 'src/dtos/person.dto.js';
+import { mapFaces, mapPerson } from 'src/dtos/person.dto.js';
 import { AssetFileType, CacheControl, JobName, JobStatus, SourceType, SystemMetadataKey } from 'src/enum.js';
+import { FamilyRole } from 'src/family/family.enum.js';
 import { PersonService } from 'src/services/person.service.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
 import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
-import { PersonGroupFactory } from 'test/factories/person-group.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
-import { UserFactory } from 'test/factories/user.factory.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import {
+  FAMILY_ID,
   getAsDetectedFace,
   getDehydrated,
   getForAsset,
@@ -24,17 +23,26 @@ import {
 import { newDate, newUuid } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
-const PERSON_READ_ROLES = [PersonUserRole.Read, PersonUserRole.Write, PersonUserRole.Admin];
-const PERSON_WRITE_ROLES = [PersonUserRole.Write, PersonUserRole.Admin];
-
 describe(PersonService.name, () => {
   let sut: PersonService;
   let mocks: ServiceMocks;
 
+  /** The caller is a member of the family; `ids` are the people they may reach. */
+  const allowPeople = (...ids: string[]) => mocks.access.person.checkFamilyAccess.mockResolvedValue(new Set(ids));
+
   beforeEach(() => {
+    process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(PersonService));
-    // family fork: the cleanup asks which people are family people, with or without the feature on
-    mocks.family.getFamilyPersonGroupIds.mockResolvedValue(new Set());
+    mocks.family.getMembership.mockResolvedValue({
+      familyId: FAMILY_ID,
+      clusterGroupId: newUuid(),
+      role: FamilyRole.Member,
+    });
+    mocks.family.getRelations.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    delete process.env.IMMICH_FAMILY_ENABLED;
   });
 
   it('should be defined', () => {
@@ -46,7 +54,7 @@ describe(PersonService.name, () => {
       const auth = AuthFactory.create();
       const [person, hiddenPerson] = [PersonFactory.create(), PersonFactory.create({ isHidden: true })];
 
-      mocks.person.getAllForUser.mockResolvedValue({
+      mocks.person.getAllForFamily.mockResolvedValue({
         items: [getDehydrated({ ...person, faceCount: 3 }), getDehydrated({ ...hiddenPerson, faceCount: 3 })],
         hasNextPage: false,
         total: 2,
@@ -58,62 +66,33 @@ describe(PersonService.name, () => {
         hidden: 1,
         people: [
           expect.objectContaining({ id: person.personGroupId, isHidden: false }),
-          expect.objectContaining({
-            id: hiddenPerson.personGroupId,
-            isHidden: true,
-          }),
+          expect.objectContaining({ id: hiddenPerson.personGroupId, isHidden: true }),
         ],
       });
-      expect(mocks.person.getAllForUser).toHaveBeenCalledWith({ skip: 0, take: 10 }, auth.user.id, {
+      expect(mocks.person.getAllForFamily).toHaveBeenCalledWith({ skip: 0, take: 10 }, auth.user.id, {
+        familyId: FAMILY_ID,
         withHidden: true,
-        partnerIds: [],
-      });
-    });
-
-    it('should get all visible people and favorites should be first in the array', async () => {
-      const auth = AuthFactory.create();
-      const [isFavorite, person] = [PersonFactory.create({ isFavorite: true }), PersonFactory.create()];
-
-      mocks.person.getAllForUser.mockResolvedValue({
-        items: [getDehydrated({ ...isFavorite, faceCount: 3 }), getDehydrated({ ...person, faceCount: 3 })],
-        hasNextPage: false,
-        total: 2,
-        hidden: 1,
-      });
-      await expect(sut.getAll(auth, { withHidden: false, page: 1, size: 10 })).resolves.toEqual({
-        hasNextPage: false,
-        total: 2,
-        hidden: 1,
-        people: [
-          expect.objectContaining({
-            id: isFavorite.personGroupId,
-            isFavorite: true,
-          }),
-          expect.objectContaining({ id: person.personGroupId, isFavorite: false }),
-        ],
-      });
-      expect(mocks.person.getAllForUser).toHaveBeenCalledWith({ skip: 0, take: 10 }, auth.user.id, {
-        withHidden: false,
-        partnerIds: [],
       });
     });
 
     it('should pass the closest person to the query', async () => {
       const auth = AuthFactory.create();
-      const closestPersonId = newUuid();
+      const person = PersonFactory.create();
+      mocks.person.getAllForFamily.mockResolvedValue({ items: [], hasNextPage: false, total: 0, hidden: 0 });
 
-      mocks.person.getAllForUser.mockResolvedValue({ items: [], hasNextPage: false, total: 0, hidden: 0 });
-      await expect(sut.getAll(auth, { closestPersonId, page: 1, size: 10 })).resolves.toEqual({
-        people: [],
-        hasNextPage: false,
-        total: 0,
-        hidden: 0,
-      });
-      expect(mocks.person.getAllForUser).toHaveBeenCalledWith({ skip: 0, take: 10 }, auth.user.id, {
-        withHidden: false,
-        partnerIds: [],
-        closestPersonId,
-      });
+      await sut.getAll(auth, { withHidden: false, closestPersonId: person.personGroupId, page: 1, size: 10 });
+
+      expect(mocks.person.getAllForFamily).toHaveBeenCalledWith(
+        { skip: 0, take: 10 },
+        auth.user.id,
+        expect.objectContaining({ familyId: FAMILY_ID, closestPersonId: person.personGroupId }),
+      );
+    });
+
+    it('should refuse someone who is not a member of the family', async () => {
+      mocks.family.getMembership.mockResolvedValue(void 0);
+      await expect(sut.getAll(AuthFactory.create(), { page: 1, size: 10 })).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.person.getAllForFamily).not.toHaveBeenCalled();
     });
   });
 
@@ -121,39 +100,29 @@ describe(PersonService.name, () => {
     it('should require person.read permission', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
-      mocks.person.getByGroupId.mockResolvedValue(person);
+
       await expect(sut.getById(auth, person.personGroupId)).rejects.toBeInstanceOf(BadRequestException);
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-        PERSON_READ_ROLES,
-      );
+      expect(mocks.access.person.checkFamilyAccess).toHaveBeenCalledWith(auth.user.id, new Set([person.personGroupId]));
     });
 
     it('should throw a bad request when person is not found', async () => {
       const auth = AuthFactory.create();
-      const ids = [{ personGroupId: 'unknown', ownerId: auth.user.id }];
+      allowPeople('unknown');
+      mocks.person.getByGroupId.mockResolvedValue(void 0);
 
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
       await expect(sut.getById(auth, 'unknown')).rejects.toBeInstanceOf(BadRequestException);
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
     });
 
-    it('should get a person by id', async () => {
+    it('should get a person by id, with the star of the one asking', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create();
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
+      const person = PersonFactory.create({ isFavorite: true });
+      allowPeople(person.personGroupId);
       mocks.person.getByGroupId.mockResolvedValue(person);
+
       await expect(sut.getById(auth, person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ id: person.personGroupId }),
+        expect.objectContaining({ id: person.personGroupId, isFavorite: true }),
       );
-      expect(mocks.person.getByGroupId).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        personGroupId: person.personGroupId,
-      });
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
+      expect(mocks.person.getByGroupId).toHaveBeenCalledWith(person.personGroupId, auth.user.id);
     });
   });
 
@@ -162,72 +131,25 @@ describe(PersonService.name, () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
 
-      mocks.person.getForThumbnail.mockResolvedValue({
-        thumbnailPath: person.thumbnailPath,
-        sharedThumbnailPath: null,
-      });
       await expect(sut.getThumbnail(auth, person.personGroupId)).rejects.toBeInstanceOf(BadRequestException);
       expect(mocks.storage.createReadStream).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-        PERSON_READ_ROLES,
-      );
     });
 
-    it('should throw an error when personId is invalid', async () => {
-      const auth = AuthFactory.create();
-      const ids = [{ personGroupId: 'unknown', ownerId: auth.user.id }];
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-      mocks.person.getForThumbnail.mockResolvedValue(undefined);
-      await expect(sut.getThumbnail(auth, 'unknown')).rejects.toBeInstanceOf(NotFoundException);
-      expect(mocks.storage.createReadStream).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
-    });
-
-    it('should throw an error when person has no thumbnail', async () => {
+    it('should throw an error when the person has no thumbnail', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create({ thumbnailPath: '' });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
+      allowPeople(person.personGroupId);
+      mocks.person.getThumbnailPath.mockResolvedValue({ thumbnailPath: '' });
 
-      mocks.person.getForThumbnail.mockResolvedValue({ thumbnailPath: '', sharedThumbnailPath: null });
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
       await expect(sut.getThumbnail(auth, person.personGroupId)).rejects.toBeInstanceOf(NotFoundException);
-      expect(mocks.storage.createReadStream).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
     });
 
-    it('should serve the thumbnail', async () => {
+    it('should serve the one thumbnail of the person', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
+      allowPeople(person.personGroupId);
+      mocks.person.getThumbnailPath.mockResolvedValue({ thumbnailPath: person.thumbnailPath });
 
-      mocks.person.getForThumbnail.mockResolvedValue({
-        thumbnailPath: person.thumbnailPath,
-        sharedThumbnailPath: null,
-      });
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-      await expect(sut.getThumbnail(auth, person.personGroupId)).resolves.toEqual(
-        new ImmichFileResponse({
-          path: person.thumbnailPath,
-          contentType: 'image/jpeg',
-          cacheControl: CacheControl.PrivateWithoutCache,
-        }),
-      );
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
-    });
-
-    it('should fall back to a shared thumbnail', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create();
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.person.getForThumbnail.mockResolvedValue({
-        thumbnailPath: '',
-        sharedThumbnailPath: person.thumbnailPath,
-      });
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
       await expect(sut.getThumbnail(auth, person.personGroupId)).resolves.toEqual(
         new ImmichFileResponse({
           path: person.thumbnailPath,
@@ -243,29 +165,52 @@ describe(PersonService.name, () => {
       mocks.access.family.isViewer.mockResolvedValue(true);
     });
 
-    it('should not rename a person or change their birth date', async () => {
+    it('should not rename, hide or change a person, or their birth date', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id });
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      const person = PersonFactory.create();
+      allowPeople(person.personGroupId);
 
       await expect(sut.update(auth, person.personGroupId, { name: 'New' })).rejects.toBeInstanceOf(ForbiddenException);
       await expect(sut.update(auth, person.personGroupId, { birthDate: '2000-01-01' })).rejects.toBeInstanceOf(
         ForbiddenException,
       );
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
+      await expect(sut.update(auth, person.personGroupId, { isHidden: true })).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
       expect(mocks.person.update).not.toHaveBeenCalled();
+      expect(mocks.family.updateFamilyPersonChecked).not.toHaveBeenCalled();
     });
 
-    it('should not create people or reassign faces', async () => {
+    it('should still star a person: stars are personal', async () => {
+      const auth = AuthFactory.create();
+      const person = PersonFactory.create({ isFavorite: true });
+      allowPeople(person.personGroupId);
+      mocks.person.getByGroupId.mockResolvedValue(person);
+
+      await expect(sut.update(auth, person.personGroupId, { isFavorite: true })).resolves.toEqual(
+        expect.objectContaining({ isFavorite: true }),
+      );
+      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
+    });
+
+    it('should not create people, merge, or reassign faces', async () => {
       const auth = AuthFactory.create();
       await expect(sut.create(auth, { name: 'New' })).rejects.toBeInstanceOf(ForbiddenException);
       await expect(sut.reassignFaces(auth, newUuid(), { data: [] })).rejects.toBeInstanceOf(ForbiddenException);
       await expect(sut.reassignFacesById(auth, newUuid(), { id: newUuid() })).rejects.toBeInstanceOf(
         ForbiddenException,
       );
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
+    });
+
+    it('should not merge people', async () => {
+      const auth = AuthFactory.create();
+      const [a, b] = [newUuid(), newUuid()];
+      // the access layer refuses a Viewer the merge permission
+      allowPeople();
+      const results = await sut.mergePeople(auth, { ids: [a, b] });
+      expect(results.every((result) => !result.success)).toBe(true);
+      expect(mocks.family.mergeFamilyPeople).not.toHaveBeenCalled();
     });
 
     it('should not delete a face, even one on their own photo', async () => {
@@ -281,289 +226,112 @@ describe(PersonService.name, () => {
   describe('update', () => {
     it('should require person.write permission', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id });
+      const person = PersonFactory.create();
 
-      await expect(sut.update(auth, person.personGroupId, { isHidden: true })).rejects.toBeInstanceOf(
+      await expect(sut.update(auth, person.personGroupId, { color: '#000' })).rejects.toBeInstanceOf(
         BadRequestException,
       );
       expect(mocks.person.update).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-        PERSON_WRITE_ROLES,
-      );
     });
 
-    it('should throw an error when personId is invalid', async () => {
+    it('should star a person for the one asking only', async () => {
       const auth = AuthFactory.create();
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set());
-      await expect(sut.update(auth, 'person-1', { name: 'Person 1' })).rejects.toBeInstanceOf(BadRequestException);
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: 'person-1', ownerId: auth.user.id }]),
-        PERSON_WRITE_ROLES,
-      );
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-    });
-
-    it('should throw an error when personal properties are updated for another user', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create();
-
-      await expect(
-        sut.update(auth, person.personGroupId, { userId: person.ownerId, name: 'Person 1', isFavorite: true }),
-      ).rejects.toThrow('Only name and birthDate can be updated for other users');
-      expect(mocks.access.person.checkAccess).not.toHaveBeenCalled();
-      expect(mocks.person.update).not.toHaveBeenCalled();
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-    });
-
-    it("should update a person's name for every user with write access", async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, name: 'Person 1' });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-      mocks.person.update.mockResolvedValue(person);
-
-      await expect(sut.update(auth, person.personGroupId, { name: 'Person 1' })).resolves.toEqual(
-        expect.objectContaining({ id: person.personGroupId, name: 'Person 1' }),
-      );
-
-      expect(mocks.person.updateForWritableOwners).toHaveBeenCalledWith(
-        { userId: auth.user.id, personGroupId: person.personGroupId },
-        {
-          name: 'Person 1',
-        },
-      );
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        personGroupId: person.personGroupId,
-        name: 'Person 1',
-      });
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
-    });
-
-    it("should update another user's person when userId is provided", async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ name: 'Person 1' });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: person.ownerId }];
-
-      mocks.person.update.mockResolvedValue(person);
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-
-      await expect(
-        sut.update(auth, person.personGroupId, { name: 'Person 1', userId: person.ownerId }),
-      ).resolves.toEqual(expect.objectContaining({ id: person.personGroupId, name: 'Person 1' }));
-
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: person.ownerId,
-        personGroupId: person.personGroupId,
-        name: 'Person 1',
-      });
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
-    });
-
-    it("should only update the user's own person when userId is the current user", async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, name: 'Person 1' });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.person.update.mockResolvedValue(person);
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-
-      await expect(
-        sut.update(auth, person.personGroupId, { name: 'Person 1', isFavorite: true, userId: auth.user.id }),
-      ).resolves.toEqual(expect.objectContaining({ id: person.personGroupId, name: 'Person 1' }));
-
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        personGroupId: person.personGroupId,
-        name: 'Person 1',
-        isFavorite: true,
-      });
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
-    });
-
-    it("should update a person's date of birth for every user with write access", async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, birthDate: new Date('1976-06-30') });
-
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
-      mocks.person.update.mockResolvedValue(person);
-
-      await expect(sut.update(auth, person.personGroupId, { birthDate: '1976-06-30' })).resolves.toEqual({
-        id: person.personGroupId,
-        name: person.name,
-        birthDate: '1976-06-30',
-        thumbnailPath: person.thumbnailPath,
-        isHidden: false,
-        isFavorite: false,
-        otherPeople: [],
-        sharedBy: [],
-        sharedWith: [],
-        updatedAt: expect.any(String),
-      });
-      expect(mocks.person.updateForWritableOwners).toHaveBeenCalledWith(
-        { userId: auth.user.id, personGroupId: person.personGroupId },
-        {
-          birthDate: '1976-06-30',
-        },
-      );
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        personGroupId: person.personGroupId,
-        birthDate: '1976-06-30',
-      });
-      expect(mocks.job.queue).not.toHaveBeenCalled();
-      expect(mocks.job.queueAll).not.toHaveBeenCalled();
-    });
-
-    it('should update a person visibility', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, isHidden: true });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.person.update.mockResolvedValue(person);
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-
-      await expect(sut.update(auth, person.personGroupId, { isHidden: true })).resolves.toEqual(
-        expect.objectContaining({ isHidden: true }),
-      );
-
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: person.ownerId,
-        personGroupId: person.personGroupId,
-        isHidden: true,
-      });
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
-    });
-
-    it('should update a person favorite status', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, isFavorite: true });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.person.update.mockResolvedValue(person);
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
+      const person = PersonFactory.create({ isFavorite: true });
+      allowPeople(person.personGroupId);
+      mocks.person.getByGroupId.mockResolvedValue(person);
 
       await expect(sut.update(auth, person.personGroupId, { isFavorite: true })).resolves.toEqual(
         expect.objectContaining({ isFavorite: true }),
       );
 
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: person.ownerId,
-        personGroupId: person.personGroupId,
-        isFavorite: true,
-      });
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
+      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
+      expect(mocks.person.update).not.toHaveBeenCalled();
     });
 
-    it('should update shared and personal properties together', async () => {
+    it("should update a person's color", async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, name: 'Person 1', isFavorite: true });
+      const person = PersonFactory.create({ color: '#aabbcc' });
+      allowPeople(person.personGroupId);
+      mocks.person.getByGroupId.mockResolvedValue(person);
 
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
-      mocks.person.update.mockResolvedValue(person);
+      await sut.update(auth, person.personGroupId, { color: '#aabbcc' });
 
-      await expect(sut.update(auth, person.personGroupId, { name: 'Person 1', isFavorite: true })).resolves.toEqual(
-        expect.objectContaining({ name: 'Person 1', isFavorite: true }),
-      );
-
-      expect(mocks.person.updateForWritableOwners).toHaveBeenCalledWith(
-        { userId: auth.user.id, personGroupId: person.personGroupId },
-        {
-          name: 'Person 1',
-        },
-      );
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        personGroupId: person.personGroupId,
-        name: 'Person 1',
-        isFavorite: true,
-      });
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-        PERSON_WRITE_ROLES,
-      );
+      expect(mocks.person.update).toHaveBeenCalledWith(person.personGroupId, { color: '#aabbcc' });
     });
 
-    it("should update a person's thumbnailPath", async () => {
+    it("should update a person's thumbnail from a face in the family's photos", async () => {
+      const auth = AuthFactory.create();
       const face = AssetFaceFactory.create();
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id });
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-
-      mocks.person.update.mockResolvedValue(person);
-      mocks.person.getForFeatureFaceUpdate.mockResolvedValue(face);
+      const person = PersonFactory.create();
+      allowPeople(person.personGroupId);
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([face.assetId]));
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
+      mocks.family.getShareableFaceInAsset.mockResolvedValue({ id: face.id } as never);
+      mocks.person.getByGroupId.mockResolvedValue(person);
 
-      await expect(sut.update(auth, person.personGroupId, { featureFaceAssetId: face.assetId })).resolves.toEqual(
-        expect.objectContaining({ id: person.personGroupId }),
-      );
+      await sut.update(auth, person.personGroupId, { featureFaceAssetId: face.assetId });
 
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: person.ownerId,
-        personGroupId: person.personGroupId,
-        faceAssetId: face.id,
-      });
-      expect(mocks.person.getForFeatureFaceUpdate).toHaveBeenCalledWith({
-        assetId: face.assetId,
-        personGroupId: person.personGroupId,
-      });
+      expect(mocks.person.update).toHaveBeenCalledWith(person.personGroupId, { faceAssetId: face.id });
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.PersonGenerateThumbnail,
-        data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
+        data: { personGroupId: person.personGroupId },
       });
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
     });
 
     it('should throw an error when the face feature assetId is invalid', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id });
+      const person = PersonFactory.create();
+      const assetId = newUuid();
+      allowPeople(person.personGroupId);
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([assetId]));
+      mocks.family.getShareableFaceInAsset.mockResolvedValue(void 0);
 
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['-1']));
-      mocks.person.getForFeatureFaceUpdate.mockResolvedValue(undefined);
-
-      await expect(sut.update(auth, person.personGroupId, { featureFaceAssetId: '-1' })).rejects.toThrow(
+      await expect(sut.update(auth, person.personGroupId, { featureFaceAssetId: assetId })).rejects.toBeInstanceOf(
         BadRequestException,
       );
       expect(mocks.person.update).not.toHaveBeenCalled();
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
     });
   });
 
   describe('updateAll', () => {
-    it('should throw an error when personId is invalid', async () => {
-      mocks.access.person.checkAccess.mockResolvedValue(new Set());
+    it('should report a person that cannot be updated', async () => {
+      const auth = AuthFactory.create();
+      const personId = newUuid();
 
-      await expect(sut.updateAll(authStub.admin, { people: [{ id: 'person-1', name: 'Person 1' }] })).resolves.toEqual([
-        { error: BulkIdErrorReason.UNKNOWN, id: 'person-1', success: false },
+      await expect(sut.updateAll(auth, { people: [{ id: personId, isHidden: true }] })).resolves.toEqual([
+        { id: personId, success: false, error: 'unknown' },
       ]);
-      expect(mocks.person.update).not.toHaveBeenCalled();
-      expect(mocks.person.updateForWritableOwners).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        authStub.admin.user.id,
-        new Set([{ personGroupId: 'person-1', ownerId: authStub.admin.user.id }]),
-        PERSON_WRITE_ROLES,
-      );
+    });
+  });
+
+  describe('delete', () => {
+    it('should refuse to delete someone in the family tree', async () => {
+      const auth = AuthFactory.create();
+      const person = PersonFactory.create();
+      allowPeople(person.personGroupId);
+      mocks.family.getRelations.mockResolvedValue([
+        { personGroupId: person.personGroupId, relatedPersonGroupId: newUuid() },
+      ] as never);
+
+      await expect(sut.delete(auth, person.personGroupId)).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.person.delete).not.toHaveBeenCalled();
+    });
+
+    it("should delete a person and their picture, for the whole family", async () => {
+      const auth = AuthFactory.create();
+      const person = PersonFactory.create();
+      allowPeople(person.personGroupId);
+      mocks.person.delete.mockResolvedValue([person]);
+
+      await sut.delete(auth, person.personGroupId);
+
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
     });
   });
 
   describe('reassignFaces', () => {
     it('should throw an error if user has no access to the person', async () => {
-      mocks.access.person.checkAccess.mockResolvedValue(new Set());
+      allowPeople();
 
       await expect(
         sut.reassignFaces(AuthFactory.create(), 'person-id', {
@@ -577,19 +345,15 @@ describe(PersonService.name, () => {
     it('should reassign a face', async () => {
       const face = AssetFaceFactory.create();
       const auth = AuthFactory.create();
-      const person = PersonFactory.create();
+      const person = PersonFactory.create({ faceAssetId: null });
 
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      allowPeople(person.personGroupId);
       mocks.person.getByGroupId.mockResolvedValue(person);
       mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
       mocks.person.getFacesByIds.mockResolvedValue([getForAssetFace(face)]);
       mocks.person.reassignFace.mockResolvedValue(1);
-      mocks.person.getRandomFace.mockResolvedValue(AssetFaceFactory.create());
-      mocks.person.refreshFaces.mockResolvedValue();
-      mocks.person.reassignFace.mockResolvedValue(5);
-      mocks.person.update.mockResolvedValue(person);
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
 
       await expect(
         sut.reassignFaces(auth, person.personGroupId, {
@@ -597,18 +361,9 @@ describe(PersonService.name, () => {
         }),
       ).resolves.toBeDefined();
 
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.PersonGenerateThumbnail,
-          data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
-        },
-      ]);
-    });
-  });
-
-  describe('handlePersonMigration', () => {
-    it('should not move person files', async () => {
-      await expect(sut.handlePersonMigration(PersonFactory.create())).resolves.toBe(JobStatus.Failed);
+      expect(mocks.person.reassignFace).toHaveBeenCalledWith(face.id, person.personGroupId);
+      // a person with no cover gets one from the family's faces
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(FAMILY_ID, person.personGroupId);
     });
   });
 
@@ -636,37 +391,30 @@ describe(PersonService.name, () => {
   });
 
   describe('createFace', () => {
-    it('should create a manual face and initialize the person feature photo creation', async () => {
+    const dto = (assetId: string, personId: string) => ({
+      assetId,
+      personId,
+      imageHeight: 500,
+      imageWidth: 400,
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 110,
+    });
+
+    it('should create a manual face and give a person with no cover one', async () => {
       const auth = AuthFactory.create();
       const asset = AssetFactory.create();
       const person = PersonFactory.create({ faceAssetId: null });
-      const featureFace = AssetFaceFactory.create({
-        assetId: asset.id,
-        personGroupId: person.personGroupId,
-        sourceType: SourceType.Manual,
-      });
 
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      allowPeople(person.personGroupId);
       mocks.asset.getById.mockResolvedValue(getForAsset(asset));
       mocks.person.getByGroupId.mockResolvedValue(person);
-      mocks.person.getRandomFace.mockResolvedValue(featureFace);
-      mocks.person.update.mockResolvedValue({ ...person, faceAssetId: featureFace.id });
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
 
-      await expect(
-        sut.createFace(auth, {
-          assetId: asset.id,
-          personId: person.personGroupId,
-          imageHeight: 500,
-          imageWidth: 400,
-          x: 10,
-          y: 20,
-          width: 100,
-          height: 110,
-        }),
-      ).resolves.toBeUndefined();
+      await expect(sut.createFace(auth, dto(asset.id, person.personGroupId))).resolves.toBeUndefined();
 
       expect(mocks.asset.getById).toHaveBeenCalledWith(asset.id, { edits: true, exifInfo: true });
       expect(mocks.person.createAssetFace).toHaveBeenCalledWith({
@@ -680,157 +428,133 @@ describe(PersonService.name, () => {
         boundingBoxY2: 130,
         sourceType: SourceType.Manual,
       });
-      expect(mocks.person.getRandomFace).toHaveBeenCalledWith(person.personGroupId);
-      expect(mocks.person.update).toHaveBeenCalledWith({
-        ownerId: person.ownerId,
-        personGroupId: person.personGroupId,
-        faceAssetId: featureFace.id,
-      });
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.PersonGenerateThumbnail,
-          data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
-        },
-      ]);
+      expect(mocks.family.getPeopleWithoutCover).toHaveBeenCalledWith(FAMILY_ID, person.personGroupId);
     });
 
-    it('should not update the person feature photo if one already exists', async () => {
+    it('should not touch the cover if the person already has one', async () => {
       const auth = AuthFactory.create();
       const asset = AssetFactory.create();
       const person = PersonFactory.create({ faceAssetId: newUuid() });
 
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      allowPeople(person.personGroupId);
       mocks.asset.getById.mockResolvedValue(getForAsset(asset));
       mocks.person.getByGroupId.mockResolvedValue(person);
 
-      await expect(
-        sut.createFace(auth, {
-          assetId: asset.id,
-          personId: person.personGroupId,
-          imageHeight: 500,
-          imageWidth: 400,
-          x: 10,
-          y: 20,
-          width: 100,
-          height: 110,
-        }),
-      ).resolves.toBeUndefined();
+      await expect(sut.createFace(auth, dto(asset.id, person.personGroupId))).resolves.toBeUndefined();
 
-      expect(mocks.person.createAssetFace).toHaveBeenCalledOnce();
-      expect(mocks.person.getRandomFace).not.toHaveBeenCalled();
-      expect(mocks.person.update).not.toHaveBeenCalled();
-      expect(mocks.job.queueAll).not.toHaveBeenCalled();
+      expect(mocks.person.createAssetFace).toHaveBeenCalled();
+      expect(mocks.family.getPeopleWithoutCover).not.toHaveBeenCalled();
     });
 
-    it('should reject creating a face on an asset the user does not own', async () => {
+    it('should reject creating a face on an asset the user cannot edit', async () => {
       const auth = AuthFactory.create();
       const asset = AssetFactory.create();
-      const person = PersonFactory.create({ faceAssetId: null });
+      const person = PersonFactory.create();
 
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
+      allowPeople(person.personGroupId);
+
+      await expect(sut.createFace(auth, dto(asset.id, person.personGroupId))).rejects.toBeInstanceOf(
+        BadRequestException,
       );
-
-      await expect(
-        sut.createFace(auth, {
-          assetId: asset.id,
-          personId: person.personGroupId,
-          imageHeight: 500,
-          imageWidth: 400,
-          x: 10,
-          y: 20,
-          width: 100,
-          height: 110,
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
       expect(mocks.person.createAssetFace).not.toHaveBeenCalled();
     });
   });
 
-  describe('createNewFeaturePhoto', () => {
-    it('should change person feature photo', async () => {
-      const person = PersonFactory.create();
-
-      mocks.person.getRandomFace.mockResolvedValue(AssetFaceFactory.create());
-      await sut.createNewFeaturePhoto([person]);
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.PersonGenerateThumbnail,
-          data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
-        },
-      ]);
-    });
-  });
-
   describe('reassignFacesById', () => {
-    it('should create a new person', async () => {
+    it('should move a face to the person', async () => {
       const auth = AuthFactory.create();
       const face = AssetFaceFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id, faceAssetId: newUuid() });
+      const person = PersonFactory.create({ faceAssetId: newUuid() });
 
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      allowPeople(person.personGroupId);
       mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([face.id]));
       mocks.person.getFaceById.mockResolvedValue(getForAssetFace(face));
       mocks.person.reassignFace.mockResolvedValue(1);
       mocks.person.getByGroupId.mockResolvedValue(person);
-      await expect(sut.reassignFacesById(auth, person.personGroupId, { id: face.id })).resolves.toEqual({
-        birthDate: person.birthDate,
-        isHidden: person.isHidden,
-        isFavorite: person.isFavorite,
-        id: person.personGroupId,
-        name: person.name,
-        otherPeople: [],
-        sharedBy: [],
-        sharedWith: [],
-        thumbnailPath: person.thumbnailPath,
-        updatedAt: expect.any(String),
-      });
 
-      expect(mocks.job.queue).not.toHaveBeenCalledWith();
-      expect(mocks.job.queueAll).not.toHaveBeenCalledWith();
+      await expect(sut.reassignFacesById(auth, person.personGroupId, { id: face.id })).resolves.toEqual(
+        expect.objectContaining({ id: person.personGroupId, name: person.name }),
+      );
+      expect(mocks.person.reassignFace).toHaveBeenCalledWith(face.id, person.personGroupId);
     });
 
-    it('should fail if user has not the correct permissions on the asset', async () => {
+    it('should fail if user has not the correct permissions on the face', async () => {
       const auth = AuthFactory.create();
       const face = AssetFaceFactory.create();
-      const person = PersonFactory.create({ ownerId: auth.user.id });
+      const person = PersonFactory.create();
 
-      mocks.access.person.checkAccess.mockResolvedValue(
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-      );
+      allowPeople(person.personGroupId);
       mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set());
       mocks.person.getFaceById.mockResolvedValue(getForAssetFace(face));
-      mocks.person.reassignFace.mockResolvedValue(1);
       mocks.person.getByGroupId.mockResolvedValue(person);
-      await expect(
-        sut.reassignFacesById(auth, person.personGroupId, {
-          id: face.id,
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect(mocks.job.queue).not.toHaveBeenCalledWith();
-      expect(mocks.job.queueAll).not.toHaveBeenCalledWith();
+      await expect(sut.reassignFacesById(auth, person.personGroupId, { id: face.id })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(mocks.person.reassignFace).not.toHaveBeenCalled();
     });
   });
 
-  describe('createPerson', () => {
-    it('should create a new person in a new group', async () => {
+  describe('create', () => {
+    it('should create a new person for the family, with no per-member copy', async () => {
       const auth = AuthFactory.create();
-      const group = PersonGroupFactory.create();
+      const person = PersonFactory.create();
+      mocks.person.createPerson.mockResolvedValue(person.personGroupId);
+      mocks.person.getByGroupId.mockResolvedValue(person);
 
-      mocks.person.createGroup.mockResolvedValue(group);
-      mocks.person.create.mockResolvedValue(PersonFactory.create({ personGroupId: group.id }));
-      await expect(sut.create(auth, {})).resolves.toBeDefined();
+      await expect(sut.create(auth, { name: 'New' })).resolves.toBeDefined();
 
-      expect(mocks.person.createGroup).toHaveBeenCalledWith(auth.user.id);
-      expect(mocks.person.create).toHaveBeenCalledWith({ ownerId: auth.user.id, personGroupId: group.id });
+      expect(mocks.person.createPerson).toHaveBeenCalledWith(
+        FAMILY_ID,
+        expect.objectContaining({ name: 'New', updatedById: auth.user.id }),
+      );
+      expect(mocks.person.setFavorite).not.toHaveBeenCalled();
+    });
+
+    it('should star a new person for the creator only when asked to', async () => {
+      const auth = AuthFactory.create();
+      const person = PersonFactory.create({ isFavorite: true });
+      mocks.person.createPerson.mockResolvedValue(person.personGroupId);
+      mocks.person.getByGroupId.mockResolvedValue(person);
+
+      await sut.create(auth, { isFavorite: true });
+
+      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
+    });
+  });
+
+  describe('mergePeople', () => {
+    it('should merge the others into the first person for the whole family', async () => {
+      const auth = AuthFactory.create();
+      const [target, source] = [PersonFactory.create(), PersonFactory.create()];
+      allowPeople(target.personGroupId, source.personGroupId);
+      mocks.family.getFamilyPerson.mockImplementation((_, id) =>
+        Promise.resolve({ personGroupId: id, name: id } as never),
+      );
+      mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [source.personGroupId], files: [] });
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
+
+      await expect(
+        sut.mergePeople(auth, { ids: [target.personGroupId, source.personGroupId] }),
+      ).resolves.toEqual([
+        { id: target.personGroupId, success: true },
+        { id: source.personGroupId, success: true },
+      ]);
+      expect(mocks.family.mergeFamilyPeople).toHaveBeenCalledWith(
+        FAMILY_ID,
+        target.personGroupId,
+        [source.personGroupId],
+        expect.any(Function),
+      );
+    });
+
+    it('should refuse to merge a person into themselves', async () => {
+      const auth = AuthFactory.create();
+      const id = newUuid();
+      await expect(sut.mergePeople(auth, { ids: [id, id] })).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 
@@ -843,22 +567,8 @@ describe(PersonService.name, () => {
 
       await sut.handlePersonCleanup();
 
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], undefined);
-      expect(mocks.person.deleteEmptyGroups).toHaveBeenCalledWith();
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
-    });
-  });
-
-  describe('handlePersonCleanup (family people)', () => {
-    it('should keep family people without photos, with the family feature off (restart cycle)', async () => {
-      const ancestor = PersonFactory.create();
-      mocks.person.getAllWithoutFaces.mockResolvedValue([ancestor]);
-      mocks.family.getFamilyPersonGroupIds.mockResolvedValue(new Set([ancestor.personGroupId]));
-
-      await sut.handlePersonCleanup();
-
-      expect(mocks.person.delete).not.toHaveBeenCalled();
-      expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
   });
 
@@ -899,10 +609,9 @@ describe(PersonService.name, () => {
       await sut.handleQueueDetectFaces({ force: true });
 
       expect(mocks.person.deleteFaces).toHaveBeenCalledWith({ sourceType: SourceType.MachineLearning });
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], undefined);
-      expect(mocks.person.deleteEmptyGroups).toHaveBeenCalledWith();
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'person' });
+      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'face_search' });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
       expect(mocks.assetJob.streamForDetectFacesJob).toHaveBeenCalledWith(true);
@@ -920,7 +629,6 @@ describe(PersonService.name, () => {
 
       await sut.handleQueueDetectFaces({ force: undefined });
 
-      expect(mocks.person.deleteGroups).not.toHaveBeenCalled();
       expect(mocks.person.deleteFaces).not.toHaveBeenCalled();
       expect(mocks.database.vacuum).not.toHaveBeenCalled();
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
@@ -955,11 +663,10 @@ describe(PersonService.name, () => {
           data: { id: asset.id },
         },
       ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], undefined);
-      expect(mocks.person.deleteEmptyGroups).toHaveBeenCalledWith();
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'person' });
+      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'face_search' });
     });
   });
@@ -1051,7 +758,7 @@ describe(PersonService.name, () => {
         lastRun: expect.any(String),
       });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'person' });
+      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
     });
 
     it('should run nightly if new face has been added since last run', async () => {
@@ -1135,11 +842,10 @@ describe(PersonService.name, () => {
           data: { id: face.id, deferred: false },
         },
       ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], undefined);
-      expect(mocks.person.deleteEmptyGroups).toHaveBeenCalledWith();
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'person' });
+      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
     });
   });
 
@@ -1352,7 +1058,7 @@ describe(PersonService.name, () => {
       expect(await sut.handleRecognizeFaces({ id: 'unknown-face' })).toBe(JobStatus.Failed);
 
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
     it('should fail if face does not have asset', async () => {
@@ -1362,7 +1068,7 @@ describe(PersonService.name, () => {
       expect(await sut.handleRecognizeFaces({ id: face.id })).toBe(JobStatus.Failed);
 
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
     it('should skip if face already has an assigned person', async () => {
@@ -1373,7 +1079,7 @@ describe(PersonService.name, () => {
       expect(await sut.handleRecognizeFaces({ id: face.id })).toBe(JobStatus.Skipped);
 
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
     it('should match existing person', async () => {
@@ -1382,8 +1088,8 @@ describe(PersonService.name, () => {
       const [noPerson1, noPerson2, primaryFace, face] = [
         AssetFaceFactory.create({ assetId: asset.id }),
         AssetFaceFactory.create(),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId }).build(),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId }).build(),
+        AssetFaceFactory.from().person().build(),
+        AssetFaceFactory.from().person().build(),
       ];
 
       const faces = [
@@ -1396,12 +1102,10 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson1, asset));
-      mocks.person.getByGroupId.mockResolvedValue(primaryFace.person!);
-      mocks.person.create.mockResolvedValue(primaryFace.person!);
 
       await sut.handleRecognizeFaces({ id: noPerson1.id });
 
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
       expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
         faceIds: expect.arrayContaining([noPerson1.id]),
@@ -1417,8 +1121,8 @@ describe(PersonService.name, () => {
       const asset = AssetFactory.create();
       const [noPerson, face, faceWithBirthDate] = [
         AssetFaceFactory.create({ assetId: asset.id }),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId }).build(),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId, birthDate: newDate() }).build(),
+        AssetFaceFactory.from().person().build(),
+        AssetFaceFactory.from().person({ birthDate: '2000-01-01' }).build(),
       ];
 
       const faces = [
@@ -1430,12 +1134,10 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson, asset));
-      mocks.person.getByGroupId.mockResolvedValue(face.person!);
-      mocks.person.create.mockResolvedValue(face.person!);
 
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
       expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
         faceIds: expect.arrayContaining([noPerson.id]),
@@ -1451,8 +1153,8 @@ describe(PersonService.name, () => {
       const asset = AssetFactory.create();
       const [noPerson, face, faceWithBirthDate] = [
         AssetFaceFactory.create({ assetId: asset.id }),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId }).build(),
-        AssetFaceFactory.from().person({ ownerId: asset.ownerId, birthDate: newDate() }).build(),
+        AssetFaceFactory.from().person().build(),
+        AssetFaceFactory.from().person({ birthDate: '2000-01-01' }).build(),
       ];
 
       const faces = [
@@ -1464,12 +1166,10 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson, asset));
-      mocks.person.getByGroupId.mockResolvedValue(faceWithBirthDate.person!);
-      mocks.person.create.mockResolvedValue(face.person!);
 
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
       expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
         faceIds: expect.arrayContaining([noPerson.id]),
@@ -1481,7 +1181,7 @@ describe(PersonService.name, () => {
       });
     });
 
-    it('should create a new person if the face is a core point with no person', async () => {
+    it('should create a new person for the family if the face is a core point with no person', async () => {
       const asset = AssetFactory.create();
       const [noPerson1, noPerson2] = [AssetFaceFactory.create({ assetId: asset.id }), AssetFaceFactory.create()];
       const person = PersonFactory.create();
@@ -1491,16 +1191,15 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson1, asset));
-      mocks.person.createGroup.mockResolvedValue(PersonGroupFactory.create({ id: person.personGroupId }));
-      mocks.person.create.mockResolvedValue(person);
+      mocks.person.createPerson.mockResolvedValue(person.personGroupId);
 
       await sut.handleRecognizeFaces({ id: noPerson1.id });
 
-      expect(mocks.person.createGroup).toHaveBeenCalledWith(asset.ownerId);
-      expect(mocks.person.create).toHaveBeenCalledWith({
-        ownerId: asset.ownerId,
-        faceAssetId: noPerson1.id,
-        personGroupId: person.personGroupId,
+      // one record, the family's: no per-member copy, and the cover is the face that started the person
+      expect(mocks.person.createPerson).toHaveBeenCalledWith(FAMILY_ID, { faceAssetId: noPerson1.id });
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.PersonGenerateThumbnail,
+        data: { personGroupId: person.personGroupId },
       });
       expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
         faceIds: [noPerson1.id],
@@ -1508,36 +1207,40 @@ describe(PersonService.name, () => {
       });
     });
 
-    it('should create a person in the matched group when the match belongs to another user', async () => {
+    it('should join the person a match of another member belongs to, creating nothing', async () => {
       const asset = AssetFactory.create();
-      const [noPerson, otherOwnerFace] = [
+      const [noPerson, otherMemberFace] = [
         AssetFaceFactory.create({ assetId: asset.id }),
         AssetFaceFactory.from().person().build(),
       ];
-      const person = PersonFactory.create({
-        ownerId: asset.ownerId,
-        personGroupId: otherOwnerFace.person!.personGroupId,
-      });
 
-      const faces = [getForFaceSearch(noPerson, 0), getForFaceSearch(otherOwnerFace, 0.2)];
+      const faces = [getForFaceSearch(noPerson, 0), getForFaceSearch(otherMemberFace, 0.2)];
 
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson, asset));
-      mocks.person.create.mockResolvedValue(person);
 
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
-      expect(mocks.person.createGroup).not.toHaveBeenCalled();
-      expect(mocks.person.create).toHaveBeenCalledWith({
-        ownerId: asset.ownerId,
-        faceAssetId: noPerson.id,
-        personGroupId: otherOwnerFace.person!.personGroupId,
-      });
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
         faceIds: [noPerson.id],
-        newPersonGroupId: otherOwnerFace.person!.personGroupId,
+        newPersonGroupId: otherMemberFace.person!.personGroupId,
       });
+    });
+
+    it('should skip a face of an account that is in no family', async () => {
+      const asset = AssetFactory.create();
+      const face = AssetFaceFactory.create({ assetId: asset.id });
+      mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
+      mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue({
+        ...getForFacialRecognitionJob(face, asset),
+        asset: { ...getForFacialRecognitionJob(face, asset).asset!, familyId: null },
+      });
+
+      await expect(sut.handleRecognizeFaces({ id: face.id })).resolves.toBe(JobStatus.Skipped);
+      expect(mocks.search.searchFaces).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
     it('should not queue face with no matches', async () => {
@@ -1547,13 +1250,12 @@ describe(PersonService.name, () => {
 
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(face, asset));
-      mocks.person.create.mockResolvedValue(PersonFactory.create());
 
       await sut.handleRecognizeFaces({ id: face.id });
 
       expect(mocks.job.queue).not.toHaveBeenCalled();
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(1);
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
     });
 
@@ -1566,7 +1268,6 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 3 } } });
       mocks.search.searchFaces.mockResolvedValue(faces);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson1, asset));
-      mocks.person.create.mockResolvedValue(PersonFactory.create());
 
       await sut.handleRecognizeFaces({ id: noPerson1.id });
 
@@ -1575,7 +1276,7 @@ describe(PersonService.name, () => {
         data: { id: noPerson1.id, deferred: true },
       });
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(1);
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
     });
 
@@ -1588,52 +1289,25 @@ describe(PersonService.name, () => {
       mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 3 } } });
       mocks.search.searchFaces.mockResolvedValueOnce(faces).mockResolvedValueOnce([]);
       mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(noPerson1, asset));
-      mocks.person.create.mockResolvedValue(PersonFactory.create());
 
       await sut.handleRecognizeFaces({ id: noPerson1.id, deferred: true });
 
       expect(mocks.job.queue).not.toHaveBeenCalled();
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(2);
-      expect(mocks.person.create).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
     });
   });
 
   describe('getStatistics', () => {
-    it('should get correct number of person', async () => {
+    it('should count the family-wide photos of a person', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
 
       mocks.person.getStatistics.mockResolvedValue({ assets: 3 });
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
+      allowPeople(person.personGroupId);
       await expect(sut.getStatistics(auth, person.personGroupId)).resolves.toEqual({ assets: 3 });
-      expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, {
-        ownerId: auth.user.id,
-        partnerIds: [],
-      });
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
-    });
-
-    it("should count the whole family's photos", async () => {
-      process.env.IMMICH_FAMILY_ENABLED = 'true';
-      try {
-        const auth = AuthFactory.create();
-        const person = PersonFactory.create();
-        const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-        const other = UserFactory.create();
-
-        mocks.person.getStatistics.mockResolvedValue({ assets: 3 });
-        mocks.family.getFamilyUploaderIds.mockResolvedValue([auth.user.id, other.id]);
-        mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-        await expect(sut.getStatistics(auth, person.personGroupId)).resolves.toEqual({ assets: 3 });
-        expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, {
-          ownerId: auth.user.id,
-          partnerIds: [other.id],
-        });
-      } finally {
-        delete process.env.IMMICH_FAMILY_ENABLED;
-      }
+      expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, FAMILY_ID);
     });
 
     it('should require person.read permission', async () => {
@@ -1642,96 +1316,12 @@ describe(PersonService.name, () => {
 
       await expect(sut.getStatistics(auth, person.personGroupId)).rejects.toBeInstanceOf(BadRequestException);
       expect(mocks.person.getStatistics).not.toHaveBeenCalled();
-      expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(
-        auth.user.id,
-        new Set([{ personGroupId: person.personGroupId, ownerId: auth.user.id }]),
-        PERSON_READ_ROLES,
-      );
-    });
-  });
-
-  describe('upsertPeopleUsers', () => {
-    it('should reject sharing a person with yourself', async () => {
-      const auth = AuthFactory.create();
-
-      await expect(
-        sut.upsertPeopleUsers(auth, {
-          personIds: [newUuid()],
-          sharedWithIds: [auth.user.id],
-          role: PersonUserRole.Read,
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      expect(mocks.personUser.createAll).not.toHaveBeenCalled();
-    });
-
-    it('should share the given people', async () => {
-      const auth = AuthFactory.create();
-      const user = UserFactory.create({ id: auth.user.id });
-      const sharedWith = UserFactory.create({ clusterGroupId: user.clusterGroupId });
-      const personId = newUuid();
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set([{ personGroupId: personId, ownerId: auth.user.id }]));
-      mocks.user.get.mockResolvedValue(user);
-      mocks.clusterGroup.getUsers.mockResolvedValue([user, sharedWith]);
-
-      await sut.upsertPeopleUsers(auth, {
-        personIds: [personId],
-        sharedWithIds: [sharedWith.id],
-        role: PersonUserRole.Read,
-      });
-
-      expect(mocks.personUser.createAllForOwner).not.toHaveBeenCalled();
-      expect(mocks.personUser.createAll).toHaveBeenCalledWith([
-        { personGroupId: personId, sharedById: auth.user.id, sharedWithId: sharedWith.id, role: PersonUserRole.Read },
-      ]);
-    });
-
-    it('should share every person owned by the user when type is everyone', async () => {
-      const auth = AuthFactory.create();
-      const user = UserFactory.create({ id: auth.user.id });
-      const sharedWith = UserFactory.create({ clusterGroupId: user.clusterGroupId });
-
-      mocks.user.get.mockResolvedValue(user);
-      mocks.clusterGroup.getUsers.mockResolvedValue([user, sharedWith]);
-
-      await sut.upsertPeopleUsers(auth, {
-        type: PeopleUsersUpsertType.Everyone,
-        sharedWithIds: [sharedWith.id],
-        role: PersonUserRole.Write,
-      });
-
-      expect(mocks.access.person.checkAccess).not.toHaveBeenCalled();
-      expect(mocks.personUser.createAll).not.toHaveBeenCalled();
-      expect(mocks.personUser.createAllForOwner).toHaveBeenCalledWith({
-        ownerId: auth.user.id,
-        sharedWithIds: [sharedWith.id],
-        role: PersonUserRole.Write,
-      });
-    });
-
-    it('should reject users outside the cluster group', async () => {
-      const auth = AuthFactory.create();
-      const user = UserFactory.create({ id: auth.user.id });
-      const outsider = UserFactory.create();
-      const personId = newUuid();
-
-      mocks.access.person.checkAccess.mockResolvedValue(new Set([{ personGroupId: personId, ownerId: auth.user.id }]));
-      mocks.user.get.mockResolvedValue(user);
-      mocks.clusterGroup.getUsers.mockResolvedValue([user]);
-
-      await expect(
-        sut.upsertPeopleUsers(auth, { personIds: [personId], sharedWithIds: [outsider.id], role: PersonUserRole.Read }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-
-      expect(mocks.personUser.createAll).not.toHaveBeenCalled();
     });
   });
 
   describe('mapFace', () => {
     it('should map a face', () => {
-      const user = UserFactory.create();
-      const person = PersonFactory.create({ ownerId: user.id });
+      const person = PersonFactory.create();
       const face = AssetFaceFactory.from().person(person).build();
 
       expect(mapFaces(getForAssetFace(face))).toEqual({

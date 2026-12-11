@@ -272,8 +272,8 @@ describe('family access grants', () => {
     it('should refuse viewers merging and deleting people', async () => {
       const access = newAccessRepositoryMock();
       access.family.isViewer.mockResolvedValue(true);
-      access.person.checkAccess.mockResolvedValue(new Set([{ personGroupId: assetId, ownerId: auth.user.id }]));
-      const personIds = new Set([{ personGroupId: assetId, ownerId: auth.user.id }]);
+      access.person.checkFamilyAccess.mockResolvedValue(new Set([assetId]));
+      const personIds = new Set([assetId]);
 
       for (const permission of [Permission.PersonDelete, Permission.PersonMerge]) {
         await expect(checkPersonAccess(access as never, { auth, permission, ids: personIds })).resolves.toEqual(
