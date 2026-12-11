@@ -1,6 +1,6 @@
 {
   "background_color": "#ffffff",
-  "description": "Self-hosted photo and video backup solution directly from your mobile phone.",
+  "description": "A shared, self-hosted photo library for your family.",
   "dir": "auto",
   "display": "standalone",
   "icons": [

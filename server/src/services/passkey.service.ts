@@ -26,7 +26,7 @@ import type { LoginDetails } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { findOrFail } from 'src/utils/misc.js';
 
-const RP_NAME = 'Immich';
+const RP_NAME = 'sibred';
 
 const CHALLENGE_TTL = Duration.fromObject({ minutes: 5 });
 

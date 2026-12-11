@@ -215,7 +215,7 @@
 
 <svelte:head>
   <!-- family fork: the site's own name -->
-  <title>{page.data.meta?.title || 'Web'} - {branding.wordmark}</title>
+  <title>{page.data.meta?.title ? `${page.data.meta.title} - ${branding.wordmark}` : branding.wordmark}</title>
   <link
     rel="manifest"
     href={branding.stock ? '/stock/manifest.json' : '/manifest.json'}

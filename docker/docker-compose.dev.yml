@@ -1,11 +1,9 @@
 #
-# WARNING: To install Immich, follow our guide: https://docs.immich.app/install/docker-compose
+# To install sibred, follow ../family/cutover.md. It builds on Immich's compose setup
+# (https://docs.immich.app/install/docker-compose); the services, volumes and IMMICH_* variables keep Immich's names.
 #
-# Make sure to use the docker-compose.yml of the current release:
-#
-# https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
-#
-# The compose file on main may not be compatible with the latest release.
+# Use the docker-compose.yml that matches the sibred version you run:
+# the file on the main branch may not be compatible with a release.
 
 # For development see:
 # - https://docs.immich.app/developer/setup

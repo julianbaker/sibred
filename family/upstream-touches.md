@@ -166,3 +166,19 @@ Every upstream file the fork changes, and why. Check these first when merging an
 | `e2e/package.json`, `e2e/src/utils.ts` | no CLI dependency, `immichCli` or `cliLogin`; the command helper only runs docker | the CLI's e2e specs were deleted with it (P169) |
 | `.github/workflows/test.yml`, `check-openapi.yml` | no native, scripts, CLI or mobile jobs and filters | P169 |
 | `.vscode/*`, `.devcontainer/devcontainer.json`, `.dockerignore`, `.gitignore` | no CLI, Dart or mobile entries | P169 |
+| `i18n/*.json` (71 of the 89 files) | the product name "Immich" in string values is "sibred" (keys, URLs and domains untouched; French and Catalan elisions `l'Immich` and `d'Immich` become `sibred` and `de sibred`) | people see sibred, not Immich. Re-run the replacement on upstream's new strings after every merge |
+| `README.md` | rewritten for sibred (what it adds, how to run it, credit to Immich and the AGPL); Immich's own README, its translated READMEs, logos and Discord badge are gone | the old text described Immich and linked to deleted folders |
+| `docker/README.md`, `docker/docker-compose.yml`, `docker-compose.prod.yml`, `docker-compose.dev.yml`, `docker-compose.rootless.yml` | the header comment points to `family/cutover.md` instead of telling people to install Immich from its latest release | the comment is the first thing people read when installing |
+| `server/src/emails/components/immich.layout.tsx`, `server/src/emails/components/footer.template.tsx` | the logo image from immich.app is the text "sibred"; the footer drops Immich's phone-app store badges and credits Immich under the AGPL | mails sent to the family carry sibred's name, not Immich's logo and apps |
+| `server/src/emails/test.email.tsx`, `server/src/emails/welcome.email.tsx` | wording says sibred | same |
+| `server/src/services/notification.service.ts`, `server/src/services/notification-admin.service.ts` (and their specs) | test and welcome email subjects say sibred | same |
+| `server/src/services/passkey.service.ts` (and its specs) | passkey relying-party name `sibred` | the browser shows this name when a passkey is created or used |
+| `server/src/utils/misc.ts` | the API documentation page's title says sibred (the OpenAPI `title` stays, it is part of the generated spec) | browser tab of `/doc` |
+| `server/src/commands/list-users.command.ts`, `server/src/commands/version.command.ts` | command descriptions say sibred | shown by `immich-admin --help` |
+| `web/src/routes/+layout.ts`, `web/src/routes/+layout.svelte` | no default page title "Immich"; the tab shows `Page - wordmark` or just the wordmark | the wordmark is what the family admin set |
+| `web/src/lib/components/pages/SharedLinkPage.svelte`, `web/src/lib/components/pages/SharedLinkErrorPage.svelte` | tab titles use the wordmark | same |
+| `web/src/lib/utils/handle-error.ts` | "(sibred Server Error)" | shown in error toasts |
+| `web/src/lib/modals/ServerAboutModal.svelte` | the version row is titled with the wordmark | same |
+| `web/src/lib/modals/HelpAndFeedbackModal.svelte`, `web/src/routes/ErrorLayout.svelte` | removed the links to Immich's Discord, issue tracker, release notes and "latest version" support text; Source links to the sibred repository | those are Immich's support channels, not sibred's |
+| `web/src/lib/components/timeline/actions/DownloadAction.svelte`, `web/src/lib/components/share-page/IndividualSharedViewer.svelte`, `web/src/lib/services/system-config.service.ts`, `web/src/routes/(user)/people/[personId]/[[photos=photos]]/[[assetId=id]]/+page.svelte` | default file names of downloads say `sibred` instead of `immich` | the name people see in their Downloads folder |
+| `web/static/manifest.json` | description is about a family library | shown when the web app is installed |

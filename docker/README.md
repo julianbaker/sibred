@@ -1,5 +1,3 @@
 > [!CAUTION]
-> Make sure to use the docker-compose.yml of the current release:
-> https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
-> 
-> The compose file on main may not be compatible with the latest release.
+> Use the docker-compose.yml that matches the sibred version you run (see ../family/cutover.md).
+> The file on the main branch may not be compatible with a release.

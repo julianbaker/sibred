@@ -21,7 +21,7 @@ const loginDetails = {
 const headers = { origin: 'https://immich.example' };
 
 const registrationOptions = {
-  rp: { id: 'immich.example', name: 'Immich' },
+  rp: { id: 'immich.example', name: 'sibred' },
   user: { id: 'user-handle', name: 'user@immich.cloud', displayName: 'User' },
   challenge: 'challenge',
   pubKeyCredParams: [{ alg: -7, type: 'public-key' as const }],
