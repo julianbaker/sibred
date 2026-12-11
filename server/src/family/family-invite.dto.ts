@@ -55,6 +55,10 @@ const FamilyInviteResponseSchema = z
     personName: z.string().nullable().describe("That person's name"),
     token: z.string().optional().describe('The link token; only returned when the link is created'),
     path: z.string().optional().describe('The link path, e.g. /invite/<token>; only returned when created'),
+    url: z
+      .string()
+      .optional()
+      .describe("The full link, built from the server's External Domain; only returned when created"),
   })
   .meta({ id: 'FamilyInviteResponseDto' });
 
@@ -109,6 +113,7 @@ const FamilyInviteRequestResponseSchema = z
     createdAt: isoDatetimeToDate,
     decidedAt: isoDatetimeToDate.nullable(),
     path: z.string().nullable().describe('The approved link path, until it is used'),
+    url: z.string().nullable().describe("The approved full link, built from the server's External Domain"),
   })
   .meta({ id: 'FamilyInviteRequestResponseDto' });
 

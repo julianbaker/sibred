@@ -14,6 +14,7 @@
   import { bySurname } from '#lib/family/format.ts';
   import { me } from '#lib/family/me.svelte.ts';
   import { groupPeople, peoplePrefs, peopleView } from '#lib/family/people-order.ts';
+  import { createServerAddress } from '#lib/family/server-address.svelte.ts';
   import FamilyTree from '#lib/family/tree/FamilyTree.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
@@ -33,6 +34,7 @@
 
   type Props = { data: PageData };
   let { data }: Props = $props();
+  const serverAddress = createServerAddress();
 
   onMount(() => void familyState.load());
 
@@ -297,7 +299,7 @@
         </section>
       {/if}
 
-      {#if familyState.canContribute}
+      {#if familyState.canContribute && serverAddress.showInviteControls}
         <div class="flex">
           <Button href={Route.family()} shape="round" variant="outline">
             {familyState.isAdmin ? 'Invite Someone' : 'Request an Invite'}

@@ -5,7 +5,14 @@
   import { Route } from '#lib/route.ts';
   import { OnboardingRole } from '#lib/types.ts';
   import { setUserOnboarding, updateAdminOnboarding } from '@immich/sdk';
-  import { mdiCloudCheckOutline, mdiHarddisk, mdiIncognito, mdiThemeLightDark, mdiTranslate } from '@mdi/js';
+  import {
+    mdiCloudCheckOutline,
+    mdiHarddisk,
+    mdiIncognito,
+    mdiServerOutline,
+    mdiThemeLightDark,
+    mdiTranslate,
+  } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -13,6 +20,7 @@
   import OnboardingCard from './OnboardingCard.svelte';
   import OnboardingHello from './OnboardingHello.svelte';
   import OnboardingLocale from './OnboardingLanguage.svelte';
+  import OnboardingServerAddress from './OnboardingServerAddress.svelte';
   import OnboardingServerPrivacy from './OnboardingServerPrivacy.svelte';
   import OnboardingStorageTemplate from './OnboardingStorageTemplate.svelte';
   import OnboardingTheme from './OnboardingTheme.svelte';
@@ -27,6 +35,7 @@
       | typeof OnboardingHello
       | typeof OnboardingTheme
       | typeof OnboardingStorageTemplate
+      | typeof OnboardingServerAddress
       | typeof OnboardingServerPrivacy
       | typeof OnboardingUserPrivacy
       | typeof OnboardingLocale;
@@ -50,6 +59,13 @@
       role: OnboardingRole.USER,
       title: $t('language'),
       icon: mdiTranslate,
+    },
+    {
+      name: 'server_address',
+      component: OnboardingServerAddress,
+      role: OnboardingRole.SERVER,
+      title: $t('server_address'),
+      icon: mdiServerOutline,
     },
     {
       name: 'server_privacy',
@@ -81,9 +97,16 @@
     },
   ]);
 
+  // set while a step is being left, so the buttons stay locked and the page doesn't jump when the setup completes
+  let leaving = $state(false);
+  let finishing = $state(false);
+
   const index = $derived.by(() => {
     const stepState = page.url.searchParams.get('step');
-    const temporaryIndex = onboardingSteps.findIndex((step) => step.name === stepState);
+    // only a step this person is meant to see (a member can't open the server steps by typing the address)
+    const temporaryIndex = onboardingSteps.findIndex(
+      (step) => step.name === stepState && (finishing || shouldRunStep(step.role)),
+    );
     return temporaryIndex === -1 ? 0 : temporaryIndex;
   });
   let userRole = $derived(
@@ -106,29 +129,59 @@
 
   const nextStepIndex = $derived(onboardingSteps.findIndex((step, i) => shouldRunStep(step.role) && i > index));
 
+  // the current step may hold something to save or check before leaving (family fork: the server address)
+  let stepRef = $state<object>();
+  const canLeaveStep = async () =>
+    (await (stepRef as { beforeLeave?: () => Promise<boolean> } | undefined)?.beforeLeave?.()) !== false;
+
   const handleNextClicked = async () => {
-    if (nextStepIndex === -1) {
-      if (authManager.user.isAdmin) {
-        await updateAdminOnboarding({ adminOnboardingUpdateDto: { isOnboarded: true } });
-        await queryClient.invalidateQueries({ queryKey: getServerConfigQuery().queryKey });
+    if (leaving) {
+      return;
+    }
+    leaving = true;
+    try {
+      // decided before anything is awaited, so a slow save can't change where this click goes
+      const destination = onboardingSteps[nextStepIndex]?.name;
+      if (!(await canLeaveStep())) {
+        return;
       }
 
-      await setUserOnboarding({
-        onboardingDto: { isOnboarded: true },
-      });
+      if (destination === undefined) {
+        finishing = true;
+        if (authManager.user.isAdmin) {
+          await updateAdminOnboarding({ adminOnboardingUpdateDto: { isOnboarded: true } });
+          await queryClient.invalidateQueries({ queryKey: getServerConfigQuery().queryKey });
+        }
 
-      await goto(Route.photos());
-    } else {
-      await goto(Route.onboarding({ step: onboardingSteps[nextStepIndex].name }));
+        await setUserOnboarding({
+          onboardingDto: { isOnboarded: true },
+        });
+
+        await goto(Route.photos());
+      } else {
+        await goto(Route.onboarding({ step: destination }));
+      }
+    } finally {
+      leaving = false;
+      finishing = false;
     }
   };
 
   const handlePrevious = async () => {
-    if (previousStepIndex === -1) {
+    if (leaving || previousStepIndex === -1) {
       return;
     }
+    leaving = true;
+    try {
+      const destination = onboardingSteps[previousStepIndex].name;
+      if (!(await canLeaveStep())) {
+        return;
+      }
 
-    await goto(Route.onboarding({ step: onboardingSteps[previousStepIndex].name }));
+      await goto(Route.onboarding({ step: destination }));
+    } finally {
+      leaving = false;
+    }
   };
 
   const OnboardingStep = $derived(onboardingSteps[index].component);
@@ -148,10 +201,11 @@
         icon={onboardingSteps[index].icon}
         onNext={handleNextClicked}
         onPrevious={handlePrevious}
+        disabled={leaving}
         previousTitle={onboardingSteps[previousStepIndex]?.title}
         nextTitle={onboardingSteps[nextStepIndex]?.title}
       >
-        <OnboardingStep />
+        <OnboardingStep bind:this={stepRef} />
       </OnboardingCard>
     </div>
   </div>

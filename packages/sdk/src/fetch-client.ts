@@ -1988,6 +1988,8 @@ export type FamilyInviteRequestResponseDto = {
     requestedById: string;
     requestedByName: string;
     status: FamilyInviteRequestStatus;
+    /** The approved full link, built from the server's External Domain */
+    url: string | null;
 };
 export type FamilyInviteRequestCreateDto = {
     /** Who should be invited */
@@ -2022,6 +2024,8 @@ export type FamilyInviteResponseDto = {
     status: FamilyInviteStatus;
     /** The link token; only returned when the link is created */
     token?: string;
+    /** The full link, built from the server's External Domain; only returned when created */
+    url?: string;
     /** Who joined with this link */
     usedBy: {
         name: string;

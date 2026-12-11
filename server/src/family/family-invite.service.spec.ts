@@ -28,6 +28,7 @@ describe(FamilyInviteService.name, () => {
     process.env.IMMICH_FAMILY_ENABLED = 'true';
     ({ sut, mocks } = newTestService(FamilyInviteService));
     mocks.crypto.hashSha256.mockReturnValue(Buffer.from('hash'));
+    mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: 'https://photos.example.com' } });
     mocks.family.getInviteByTokenHash.mockResolvedValue({ ...invite, familyName: 'Family' } as never);
     mocks.family.consumeInvite.mockResolvedValue({ ...invite, uses: 1 } as never);
     mocks.user.getByEmail.mockResolvedValue(void 0);
@@ -115,7 +116,22 @@ describe(FamilyInviteService.name, () => {
       const result = await sut.create(admin, { ...options, personId });
 
       expect(mocks.family.createInvite).toHaveBeenCalledWith(expect.objectContaining({ personId }));
-      expect(result).toEqual(expect.objectContaining({ personId, personName: 'Ann Smith', path: '/invite/new-token' }));
+      expect(result).toEqual(
+        expect.objectContaining({
+          personId,
+          personName: 'Ann Smith',
+          path: '/invite/new-token',
+          url: 'https://photos.example.com/invite/new-token',
+        }),
+      );
+    });
+
+    it('refuses an address that is not an http or https URL', async () => {
+      asRole(FamilyRole.Admin);
+      mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: 'data:text/plain,hi' } });
+
+      await expect(sut.create(admin, options)).rejects.toThrow('Set the server address before creating invites');
+      expect(mocks.family.createInvite).not.toHaveBeenCalled();
     });
 
     it('creates an invite without a person as before', async () => {
@@ -151,6 +167,34 @@ describe(FamilyInviteService.name, () => {
       mocks.family.getFamilyPeople.mockResolvedValue([] as never);
 
       await expect(sut.create(admin, { ...options, personId })).rejects.toThrow('Person not found in the family');
+    });
+
+    it('refuses to create an invite while the server address is not set', async () => {
+      asRole(FamilyRole.Admin);
+      mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: '' } });
+
+      await expect(sut.create(admin, options)).rejects.toThrow('Set the server address before creating invites');
+      expect(mocks.family.createInvite).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request for an invite while the server address is not set', async () => {
+      asRole(FamilyRole.Member);
+      mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: '' } });
+
+      await expect(sut.createRequest(member, { name: 'Ann Smith', personId })).rejects.toThrow(
+        'Set the server address before creating invites',
+      );
+      expect(mocks.family.createInviteRequest).not.toHaveBeenCalled();
+    });
+
+    it('refuses to approve a request while the server address is not set', async () => {
+      asRole(FamilyRole.Admin);
+      mocks.systemMetadata.get.mockResolvedValue({ server: { externalDomain: '' } });
+
+      await expect(sut.approveRequest(admin, newUuid(), options)).rejects.toThrow(
+        'Set the server address before creating invites',
+      );
+      expect(mocks.family.approveInviteRequest).not.toHaveBeenCalled();
     });
 
     it('lets only admins create one', async () => {
@@ -235,7 +279,14 @@ describe(FamilyInviteService.name, () => {
         expect.any(String),
         (admin as { user: { id: string } }).user.id,
       );
-      expect(result).toEqual(expect.objectContaining({ personId, personName: 'Ann Smith', path: '/invite/new-token' }));
+      expect(result).toEqual(
+        expect.objectContaining({
+          personId,
+          personName: 'Ann Smith',
+          path: '/invite/new-token',
+          url: 'https://photos.example.com/invite/new-token',
+        }),
+      );
     });
 
     it('approving refuses when the person was linked since the request', async () => {

@@ -26288,6 +26288,11 @@
           },
           "status": {
             "$ref": "#/components/schemas/FamilyInviteRequestStatus"
+          },
+          "url": {
+            "description": "The approved full link, built from the server's External Domain",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -26301,7 +26306,8 @@
           "personName",
           "requestedById",
           "requestedByName",
-          "status"
+          "status",
+          "url"
         ],
         "type": "object"
       },
@@ -26374,6 +26380,10 @@
           },
           "token": {
             "description": "The link token; only returned when the link is created",
+            "type": "string"
+          },
+          "url": {
+            "description": "The full link, built from the server's External Domain; only returned when created",
             "type": "string"
           },
           "usedBy": {

@@ -2,7 +2,6 @@
   // family fork: an admin invites a family person. Whoever joins with the link is linked to that person
   // ("this is me") automatically.
   import type { FamilyInviteCreateWithPersonDto } from '#lib/family/app-login.ts';
-  import { toExternalUrl } from '#lib/services/shared-link.service.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { FamilyRole, createFamilyInvite } from '@immich/sdk';
@@ -38,7 +37,7 @@
         personId: person.id,
       };
       const invite = await createFamilyInvite({ familyInviteCreateDto: dto });
-      link = invite.path ? toExternalUrl(invite.path) : null;
+      link = invite.url ?? null;
     } catch (error) {
       handleError(error, 'Could not create the invite');
     } finally {

@@ -11,6 +11,7 @@
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { BROWSE_KEYS, RELATIVE_GROUPS, bySurname, formatDate } from '#lib/family/format.ts';
   import { me } from '#lib/family/me.svelte.ts';
+  import { createServerAddress, serverAddressSettingsRoute } from '#lib/family/server-address.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
@@ -159,6 +160,7 @@
 
   // inviting this person: admins make the link; members ask an admin; viewers, pets and people who
   // already have an account don't get the option
+  const serverAddress = createServerAddress();
   const canInvite = $derived(familyState.canContribute && person.kind !== 'pet' && !person.linkedUserId);
   let askingForInvite = $state(false);
   let askedForInvite = $state(false);
@@ -230,7 +232,16 @@
         },
       );
     }
-    if (canInvite) {
+    if (canInvite && !serverAddress.isSet) {
+      // menu items can't be disabled, so a server admin gets the way to set the address in their place
+      if (serverAddress.showInviteControls) {
+        items.push({
+          title: 'Set Server Address…',
+          icon: mdiEmailOutline,
+          onAction: () => goto(serverAddressSettingsRoute()),
+        });
+      }
+    } else if (canInvite) {
       items.push(
         familyState.isAdmin
           ? { title: 'Invite to sibred…', icon: mdiEmailOutline, onAction: invite }

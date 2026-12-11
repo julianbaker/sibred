@@ -2,12 +2,13 @@
   // family fork: the family's name and the website wordmark, members, invite links and invite requests
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import SetServerAddressButton from '#lib/family/SetServerAddressButton.svelte';
   import type { FamilyInviteRequestWithPersonDto, FamilyInviteWithPersonDto } from '#lib/family/app-login.ts';
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { me } from '#lib/family/me.svelte.ts';
+  import { createServerAddress } from '#lib/family/server-address.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { toExternalUrl } from '#lib/services/shared-link.service.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
@@ -93,6 +94,9 @@
   let requestNote = $state('');
   let requesting = $state(false);
 
+  // invite links need the admin's External Domain
+  const serverAddress = createServerAddress();
+
   const isAdmin = $derived(family?.role === FamilyRole.Admin);
   const canRequest = $derived(family?.role === FamilyRole.Member);
 
@@ -120,8 +124,7 @@
 
   const formatDate = (date: string) => new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
-  const share = async (path: string) => {
-    const url = toExternalUrl(path);
+  const share = async (url: string) => {
     if (navigator.share) {
       try {
         await navigator.share({ title: `Join ${family?.name ?? 'our family'} photos`, url });
@@ -161,7 +164,7 @@
           label: linkLabel.trim() || undefined,
         },
       });
-      newLink = invite.path ? toExternalUrl(invite.path) : null;
+      newLink = invite.url ?? null;
       linkLabel = '';
       await refresh();
     } catch (error) {
@@ -378,18 +381,25 @@
         </ul>
       </section>
 
-      {#if isAdmin}
+      {#if serverAddress.inviteControlsDisabled && serverAddress.showInviteControls && (isAdmin || canRequest || requests.length > 0)}
+        <div class="flex flex-wrap items-center gap-3">
+          <Text size="small" color="muted">Invites need a server address.</Text>
+          <SetServerAddressButton />
+        </div>
+      {/if}
+
+      {#if isAdmin && serverAddress.showInviteControls}
         <section>
           <Heading size="small" class="mb-2">Invite Someone</Heading>
           <Text size="small" color="muted" class="mb-4">
             Send the link any way you like. Whoever opens it creates their own account.
           </Text>
           <form onsubmit={onCreateLink} class="flex flex-col gap-4">
-            <Field label="Role">
+            <Field label="Role" disabled={serverAddress.inviteControlsDisabled}>
               <Select bind:value={linkRole} options={roleOptions} />
             </Field>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Uses">
+              <Field label="Uses" disabled={serverAddress.inviteControlsDisabled}>
                 <Select
                   bind:value={linkUses}
                   options={[
@@ -398,7 +408,7 @@
                   ]}
                 />
               </Field>
-              <Field label="Expires after">
+              <Field label="Expires after" disabled={serverAddress.inviteControlsDisabled}>
                 <Select
                   bind:value={linkDays}
                   options={[
@@ -410,11 +420,17 @@
                 />
               </Field>
             </div>
-            <Field label="Note" description="For example who the link is for.">
+            <Field
+              label="Note"
+              description="For example who the link is for."
+              disabled={serverAddress.inviteControlsDisabled}
+            >
               <Input bind:value={linkLabel} />
             </Field>
-            <div>
-              <Button type="submit" shape="round" loading={creating}>Create Link</Button>
+            <div class="flex flex-wrap items-center gap-2">
+              <Button type="submit" shape="round" loading={creating} disabled={serverAddress.inviteControlsDisabled}
+                >Create Link</Button
+              >
             </div>
           </form>
 
@@ -424,31 +440,32 @@
               <code class="break-all">{newLink}</code>
               <div class="flex gap-2">
                 <Button size="small" onclick={() => copyToClipboard(newLink)}>Copy</Button>
-                <Button size="small" variant="outline" onclick={() => newLink && share(new URL(newLink).pathname)}>
-                  Share
-                </Button>
+                <Button size="small" variant="outline" onclick={() => newLink && share(newLink)}>Share</Button>
               </div>
             </div>
           {/if}
         </section>
       {/if}
 
-      {#if canRequest}
+      {#if canRequest && serverAddress.showInviteControls}
         <section>
           <Heading size="small" class="mb-2">Request an Invite</Heading>
           <Text size="small" color="muted" class="mb-4">
             An admin approves the request, then you get a link to send.
           </Text>
           <form onsubmit={onRequest} class="flex flex-col gap-4">
-            <Field label="Name" required="indicator">
+            <Field label="Name" required="indicator" disabled={serverAddress.inviteControlsDisabled}>
               <Input bind:value={requestName} placeholder="Their name" />
             </Field>
-            <Field label="Note">
-              <Textarea bind:value={requestNote} />
+            <Field label="Note" disabled={serverAddress.inviteControlsDisabled}>
+              <Textarea bind:value={requestNote} disabled={serverAddress.inviteControlsDisabled} />
             </Field>
-            <div>
-              <Button type="submit" shape="round" loading={requesting} disabled={!requestName.trim()}
-                >Send Request</Button
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                type="submit"
+                shape="round"
+                loading={requesting}
+                disabled={!requestName.trim() || serverAddress.inviteControlsDisabled}>Send Request</Button
               >
             </div>
           </form>
@@ -478,20 +495,24 @@
                     {requestLabel[request.status]}
                   </Badge>
                   {#if isAdmin && request.status === FamilyInviteRequestStatus.Pending}
-                    <Button size="small" onclick={() => onApprove(request)}>Approve</Button>
+                    {#if serverAddress.showInviteControls}
+                      <Button
+                        size="small"
+                        disabled={serverAddress.inviteControlsDisabled}
+                        onclick={() => onApprove(request)}>Approve</Button
+                      >
+                    {/if}
                     <Button size="small" variant="ghost" color="danger" onclick={() => onDecline(request)}
                       >Decline</Button
                     >
                   {/if}
                 </div>
-                {#if request.path}
+                {#if request.url}
                   <Stack gap={1}>
-                    <code class="text-sm break-all">{toExternalUrl(request.path)}</code>
+                    <code class="text-sm break-all">{request.url}</code>
                     <div class="flex gap-2">
-                      <Button size="small" onclick={() => request.path && copyToClipboard(toExternalUrl(request.path))}
-                        >Copy</Button
-                      >
-                      <Button size="small" variant="outline" onclick={() => request.path && share(request.path)}>
+                      <Button size="small" onclick={() => request.url && copyToClipboard(request.url)}>Copy</Button>
+                      <Button size="small" variant="outline" onclick={() => request.url && share(request.url)}>
                         Share
                       </Button>
                     </div>

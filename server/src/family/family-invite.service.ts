@@ -3,6 +3,7 @@ import { Selectable } from 'kysely';
 import { AuthDto, LoginResponseDto } from 'src/dtos/auth.dto.js';
 import { mapNotification } from 'src/dtos/notification.dto.js';
 import { NotificationLevel, NotificationType } from 'src/enum.js';
+import { SERVER_ADDRESS_NOT_SET, buildInviteUrl, usableServerAddress } from 'src/family/family-invite-link.js';
 import {
   FamilyInviteAcceptDto,
   FamilyInviteCreateDto,
@@ -52,6 +53,7 @@ export const getInviteStatus = (invite: InviteRow, now = new Date()): FamilyInvi
 export class FamilyInviteService extends BaseService {
   async create(auth: AuthDto, dto: FamilyInviteCreateDto): Promise<FamilyInviteResponseDto> {
     const membership = await this.requireFamilyAdmin(auth);
+    const address = await this.requireServerAddress();
     const person = dto.personId ? await this.people().requireInvitablePerson(membership.familyId, dto.personId) : null;
     const { invite, token } = await this.createInvite(
       membership,
@@ -64,6 +66,7 @@ export class FamilyInviteService extends BaseService {
       ...this.mapInvite({ ...invite, personName: person?.name ?? null, usedBy: [] }),
       token,
       path: invitePath(token),
+      url: buildInviteUrl(address, invitePath(token)) ?? undefined,
     };
   }
 
@@ -176,6 +179,7 @@ export class FamilyInviteService extends BaseService {
     if (membership.role === FamilyRole.Viewer) {
       throw new ForbiddenException('Viewers cannot ask for invites');
     }
+    await this.requireServerAddress();
 
     const person = dto.personId ? await this.people().requireInvitablePerson(membership.familyId, dto.personId) : null;
     const request = await this.familyRepository.createInviteRequest({
@@ -196,7 +200,7 @@ export class FamilyInviteService extends BaseService {
     });
     await this.notifyAdmins(membership.familyId, auth.user.name, dto.name);
 
-    return this.mapRequest({ ...request, requestedByName: auth.user.name, personName: person?.name ?? null });
+    return this.mapRequest({ ...request, requestedByName: auth.user.name, personName: person?.name ?? null }, null);
   }
 
   /** Admins see every request; other members see their own. */
@@ -205,7 +209,8 @@ export class FamilyInviteService extends BaseService {
     const requests = await this.familyRepository.getInviteRequests(membership.familyId, {
       requestedById: membership.role === FamilyRole.Admin ? undefined : auth.user.id,
     });
-    return requests.map((request) => this.mapRequest(request));
+    const address = await this.serverAddress();
+    return requests.map((request) => this.mapRequest(request, address));
   }
 
   async approveRequest(
@@ -214,6 +219,7 @@ export class FamilyInviteService extends BaseService {
     dto: FamilyInviteRequestApproveDto,
   ): Promise<FamilyInviteRequestResponseDto> {
     const membership = await this.requireFamilyAdmin(auth);
+    const address = await this.requireServerAddress();
     const request = await this.familyRepository.getInviteRequest(id, membership.familyId);
     if (!request || request.status !== FamilyInviteRequestStatus.Pending) {
       throw new BadRequestException('Request not found or already decided');
@@ -247,7 +253,10 @@ export class FamilyInviteService extends BaseService {
     }
     const decided = approved.request;
 
-    return this.mapRequest({ ...decided, requestedByName: requester?.name ?? '', personName: person?.name ?? null });
+    return this.mapRequest(
+      { ...decided, requestedByName: requester?.name ?? '', personName: person?.name ?? null },
+      address,
+    );
   }
 
   async declineRequest(auth: AuthDto, id: string): Promise<void> {
@@ -314,6 +323,20 @@ export class FamilyInviteService extends BaseService {
       throw new BadRequestException('Invite link not found');
     }
     return invite;
+  }
+
+  private async serverAddress() {
+    const { server } = await this.getConfig({ withCache: false });
+    return usableServerAddress(server.externalDomain);
+  }
+
+  /** Invite links are built from the External Domain setting, so no invite is made while it is not usable. */
+  private async requireServerAddress() {
+    const address = await this.serverAddress();
+    if (!address) {
+      throw new BadRequestException(SERVER_ADDRESS_NOT_SET);
+    }
+    return address;
   }
 
   private people() {
@@ -403,6 +426,7 @@ export class FamilyInviteService extends BaseService {
 
   private mapRequest(
     request: Selectable<FamilyInviteRequestTable> & PersonName & { requestedByName: string },
+    address: string | null,
   ): FamilyInviteRequestResponseDto {
     return {
       id: request.id,
@@ -416,6 +440,7 @@ export class FamilyInviteService extends BaseService {
       createdAt: request.createdAt as unknown as Date,
       decidedAt: request.decidedAt as unknown as Date | null,
       path: request.inviteToken ? invitePath(request.inviteToken) : null,
+      url: request.inviteToken ? buildInviteUrl(address, invitePath(request.inviteToken)) : null,
     };
   }
 }

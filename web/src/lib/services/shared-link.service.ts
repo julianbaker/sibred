@@ -50,11 +50,10 @@ export const getSharedLinkActions = ($t: MessageFormatter, sharedLink: SharedLin
   return { Edit, Delete, Copy, ViewQrCode };
 };
 
-// The admin's External Domain when set, else the address this page is on.
-export const toExternalUrl = (path: string) =>
-  new URL(path, readPreloadedQuery(getUserConfigQuery()).server.externalDomain || location.origin).href;
-
-export const asUrl = (sharedLink: SharedLinkResponseDto) => toExternalUrl(Route.viewSharedLink(sharedLink));
+export const asUrl = (sharedLink: SharedLinkResponseDto) => {
+  const path = Route.viewSharedLink(sharedLink);
+  return new URL(path, readPreloadedQuery(getUserConfigQuery()).server.externalDomain || location.origin).href;
+};
 
 export const showSharedLinkQrCode = async (sharedLink: SharedLinkResponseDto) => {
   const $t = await getFormatter();

@@ -15,6 +15,7 @@
     onNext?: () => void;
     onPrevious?: () => void;
     onLeave?: () => void;
+    disabled?: boolean;
   }
 
   let {
@@ -26,6 +27,7 @@
     onLeave,
     onNext,
     onPrevious,
+    disabled = false,
   }: Props = $props();
 </script>
 
@@ -53,6 +55,7 @@
       <div class="flex w-full place-content-start">
         <Button
           shape="round"
+          {disabled}
           leadingIcon={languageManager.rtl ? mdiArrowRight : mdiArrowLeft}
           class="flex place-content-center gap-2"
           onclick={() => {
@@ -68,6 +71,7 @@
     <div class="flex w-full place-content-end">
       <Button
         shape="round"
+        {disabled}
         trailingIcon={nextTitle ? (languageManager.rtl ? mdiArrowLeft : mdiArrowRight) : mdiCheck}
         onclick={() => {
           onLeave?.();
