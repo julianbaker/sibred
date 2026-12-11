@@ -6,7 +6,8 @@ import { Kysely, sql } from 'kysely';
 //   1. the whole server is one face-recognition scope: every account and every person group in the family's
 //      cluster group (the others, and the join requests between them, are removed)
 //   2. every person group gets a family record (older ones were only copied over on startup)
-//   3. each person's cover face, picture file and color move to the family record
+//   3. each person's cover face and color move to the family record (the pictures are cut again, into one folder
+//      for the family, by the server at startup: the old files sit in each member's own folder and would go with it)
 //   4. each member's starred people move to `family_person_favorite`
 //   5. duplicate people are folded into one, and every fold is written to `family_person_fold_report`
 //   6. the copies, person sharing and the person sync audit tables are dropped; the picture files that nothing
@@ -108,17 +109,18 @@ export async function up(db: Kysely<any>): Promise<void> {
       LEFT JOIN "person" p ON p."personGroupId" = pg."id"
       LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
       WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")
-      ORDER BY pg."id", p."name" = '', m."role" = 'admin' DESC, p."birthDate" IS NULL
+      ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
       ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
   }
 
-  // --- 3. cover face, picture file and color, from the best copy: one whose face the family can still show,
-  // with a picture already cut, owned by a current member, most recently updated
+  // --- 3. cover face and color, from the best copy: one whose face the family can still show (a live Timeline or
+  // Archive photo of a member), with a picture already cut, owned by a current member, most recently updated.
+  // The picture file is not kept: it lives in the old owner's folder; the server cuts a new one at startup.
   await sql.raw(`
     UPDATE "family_person" fp
-    SET "faceAssetId" = best."faceAssetId", "thumbnailPath" = best."thumbnailPath"
+    SET "faceAssetId" = best."faceAssetId"
     FROM (
-      SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."faceAssetId", p."thumbnailPath"
+      SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."faceAssetId"
       FROM "person" p
       JOIN "family_member" m ON m."userId" = p."ownerId"
       WHERE p."faceAssetId" IS NOT NULL AND ${shareableFace('p."faceAssetId"', 'p."personGroupId"')}
@@ -192,16 +194,18 @@ export async function up(db: Kysely<any>): Promise<void> {
     ON CONFLICT DO NOTHING`.execute(db);
   await sql`UPDATE "asset_face" SET "personGroupId" = f."keptId" FROM "_fp_fold" f
     WHERE "asset_face"."personGroupId" = f."removedId"`.execute(db);
-  // a folded record's picture file is no longer wanted; its row, favorites and group go
+  // an invite link for a folded person is now for the person they were folded into
+  await sql`UPDATE "family_invite" SET "personId" = f."keptId" FROM "_fp_fold" f WHERE "family_invite"."personId" = f."removedId"`.execute(
+    db,
+  );
+  await sql`UPDATE "family_invite_request" SET "personId" = f."keptId" FROM "_fp_fold" f WHERE "family_invite_request"."personId" = f."removedId"`.execute(
+    db,
+  );
+  // every old per-member picture file is no longer wanted: the server deletes them (a job, never the migration)
+  // once the new pictures are cut, and never one that a family record points to
   await sql`INSERT INTO "system_metadata" ("key", "value")
-    SELECT ${FILE_CLEANUP_KEY}, jsonb_build_object('paths', coalesce(jsonb_agg(DISTINCT paths."path"), '[]'::jsonb)) FROM (
-      SELECT p."thumbnailPath" AS "path" FROM "person" p
-        WHERE p."thumbnailPath" <> ''
-          AND NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."thumbnailPath" = p."thumbnailPath"
-            AND fp."personGroupId" NOT IN (SELECT "removedId" FROM "_fp_fold"))
-      UNION
-      SELECT f."thumbnailPath" FROM "_fp_fold" f WHERE f."thumbnailPath" <> ''
-    ) paths
+    SELECT ${FILE_CLEANUP_KEY}, jsonb_build_object('paths', coalesce(jsonb_agg(DISTINCT p."thumbnailPath"), '[]'::jsonb))
+    FROM "person" p WHERE p."thumbnailPath" <> ''
     ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`.execute(db);
   await sql`DELETE FROM "family_person" WHERE "personGroupId" IN (SELECT "removedId" FROM "_fp_fold")`.execute(db);
   await sql`DELETE FROM "person_group" WHERE "id" IN (SELECT "removedId" FROM "_fp_fold")`.execute(db);

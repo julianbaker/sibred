@@ -1,4 +1,4 @@
-/* eslint-disable unicorn/no-await-expression-member */
+/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping */
 import { Kysely, sql } from 'kysely';
 import { FileMigrationProvider, Migrator } from 'kysely/migration';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +11,12 @@ const BEFORE = '1795690000000-FamilyAccessAllMembers';
 const THIS = '1795700000000-FamilyPeopleOnly';
 
 let db: Kysely<DB>;
+const ids: Record<string, string> = {};
+const faces: Record<string, string> = {};
+const users: Record<string, string> = {};
+let familyId: string;
+let scope: string;
+let otherScope: string;
 
 const migrator = () =>
   new Migrator({
@@ -26,7 +32,74 @@ const migrator = () =>
     }),
   });
 
-const run = async (text: ReturnType<typeof sql>) => text.execute(db);
+const run = (text: ReturnType<typeof sql>) => text.execute(db);
+
+type Copy = {
+  owner: string;
+  name?: string;
+  starred?: boolean;
+  thumb?: string;
+  cover?: string;
+  color?: string;
+  hidden?: boolean;
+  updatedAt?: string;
+};
+
+/** A person group as the old model held it: the family's record (unless left out) and each member's copy. */
+const newGroup = async (
+  key: string,
+  {
+    name,
+    birthDate = null,
+    isHidden = false,
+    linkedUserId = null,
+    familyRecord = true,
+    copies = [],
+  }: {
+    name?: string;
+    birthDate?: string | null;
+    isHidden?: boolean;
+    linkedUserId?: string | null;
+    familyRecord?: boolean;
+    copies?: Copy[];
+  },
+) => {
+  const id = (ids[key] = randomUUID());
+  await run(sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${id}, ${scope})`);
+  if (familyRecord) {
+    await run(
+      sql`INSERT INTO "family_person" ("personGroupId", "familyId", "name", "birthDate", "isHidden", "linkedUserId")
+        VALUES (${id}, ${familyId}, ${name ?? key}, ${birthDate}, ${isHidden}, ${linkedUserId})`,
+    );
+  }
+  for (const copy of copies) {
+    await run(
+      sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isFavorite", "thumbnailPath", "color", "isHidden", "updatedAt")
+        VALUES (${copy.owner}, ${id}, ${copy.name ?? name ?? key}, ${copy.starred ?? false}, ${copy.thumb ?? ''}, ${copy.color ?? null},
+          ${copy.hidden ?? false}, ${copy.updatedAt ?? '2024-01-01T00:00:00Z'})`,
+    );
+  }
+  return id;
+};
+
+type Place = 'live' | 'archive' | 'locked' | 'hidden' | 'trashed';
+
+const newFace = async (key: string, group: string, owner: string, place: Place = 'live', pet = false) => {
+  const assetId = randomUUID();
+  const visibility = place === 'live' || place === 'trashed' ? 'timeline' : place;
+  await run(sql`INSERT INTO "asset" ("id", "ownerId", "type", "originalPath", "fileCreatedAt", "fileModifiedAt", "checksum", "originalFileName", "localDateTime", "checksumAlgorithm", "visibility", "deletedAt")
+    VALUES (${assetId}, ${owner}, 'IMAGE', ${'/p/' + assetId}, now(), now(), ${Buffer.from(assetId)}, 'a.jpg', now(), 'sha1', ${visibility},
+      ${place === 'trashed' ? new Date().toISOString() : null})`);
+  const faceId = (faces[key] = randomUUID());
+  await run(
+    sql`INSERT INTO "asset_face" ("id", "assetId", "ownerId", "assetVisibility", "personGroupId", "sourceType")
+      VALUES (${faceId}, ${assetId}, ${owner}, ${visibility}, ${group}, ${pet ? 'pet' : 'machine-learning'})`,
+  );
+  return faceId;
+};
+
+const familyPeople = async () =>
+  new Map((await db.selectFrom('family_person').selectAll().execute()).map((row) => [row.personGroupId, row] as const));
 
 beforeAll(async () => {
   // an empty copy of the database, brought up to the migration before this one
@@ -37,6 +110,153 @@ beforeAll(async () => {
   if (error) {
     throw error;
   }
+
+  scope = randomUUID();
+  otherScope = randomUUID();
+  await run(sql`INSERT INTO "cluster_group" ("id") VALUES (${scope}), (${otherScope})`);
+  for (const [key, cluster] of [
+    ['admin', scope],
+    ['ann', scope],
+    ['bob', otherScope],
+    ['gone', scope],
+    ['outsider', scope],
+  ] as const) {
+    const id = (users[key] = randomUUID());
+    await run(
+      sql`INSERT INTO "user" ("id", "email", "clusterGroupId") VALUES (${id}, ${key + '@test.com'}, ${cluster})`,
+    );
+  }
+  familyId = randomUUID();
+  await run(sql`INSERT INTO "family" ("id", "clusterGroupId") VALUES (${familyId}, ${scope})`);
+  for (const [key, role] of [
+    ['admin', 'admin'],
+    ['ann', 'member'],
+    ['bob', 'member'],
+    ['gone', 'member'],
+  ] as const) {
+    await run(
+      sql`INSERT INTO "family_member" ("userId", "familyId", "role") VALUES (${users[key]}, ${familyId}, ${role})`,
+    );
+  }
+  await run(sql`UPDATE "family_member" SET "removedAt" = now() WHERE "userId" = ${users.gone}`);
+  const { admin, ann, bob, gone } = users;
+
+  // Mom: the real one (a face); the leftover copy has nothing and is starred, with a picture file
+  await newGroup('mom', {
+    name: 'Mom',
+    birthDate: '1960-01-01',
+    copies: [{ owner: admin, thumb: '/thumbs/admin/mom.jpeg' }],
+  });
+  await newFace('mom', ids.mom, admin);
+  await newGroup('momCopy', {
+    name: 'Mom',
+    birthDate: '1960-01-01',
+    copies: [{ owner: ann, starred: true, thumb: '/thumbs/ann/mom-copy.jpeg' }],
+  });
+  // Kim: two with faces and the same birth date (folded)
+  await newGroup('kim', { name: 'Kim', birthDate: '1990-05-05', copies: [{ owner: admin, starred: true }] });
+  await newFace('kim', ids.kim, admin);
+  await newGroup('kim2', { name: 'Kim', birthDate: '1990-05-05', copies: [{ owner: ann, starred: true }] });
+  await newFace('kim2', ids.kim2, ann);
+  // Sam: same name, no birth date, both with faces (only reported)
+  await newGroup('sam', { name: 'Sam', copies: [{ owner: admin }] });
+  await newFace('sam', ids.sam, admin);
+  await newGroup('sam2', { name: 'Sam', copies: [{ owner: ann }] });
+  await newFace('sam2', ids.sam2, ann);
+  // Rel: two with relations, nothing else (kept)
+  await newGroup('rel', { name: 'Rel' });
+  await newGroup('rel2', { name: 'Rel' });
+  await newGroup('parent', { name: 'Parent' });
+  for (const key of ['rel', 'rel2']) {
+    await run(
+      sql`INSERT INTO "family_relation" ("familyId", "personGroupId", "relatedPersonGroupId", "type") VALUES (${familyId}, ${ids.parent}, ${ids[key]}, 'parent')`,
+    );
+  }
+  // Bobby: a person of an account that was in another recognition scope
+  await newGroup('bobOnly', { name: 'Bobby', copies: [{ owner: bob, starred: true }] });
+  await run(sql`UPDATE "person_group" SET "clusterGroupId" = ${otherScope} WHERE "id" = ${ids.bobOnly}`);
+  // Hid: same name and birth date, faces on both, but one is hidden (reported, not folded)
+  await newGroup('hid', { name: 'Hid', birthDate: '2000-01-01' });
+  await newFace('hid', ids.hid, admin);
+  await newGroup('hid2', { name: 'Hid', birthDate: '2000-01-01', isHidden: true });
+  await newFace('hid2', ids.hid2, admin);
+  // Link: a faceless copy that is somebody's "this is me" is never folded
+  await newGroup('link', { name: 'Link', birthDate: '1985-03-03' });
+  await newFace('link', ids.link, admin);
+  await newGroup('link2', { name: 'Link', birthDate: '1985-03-03', linkedUserId: ann });
+  // Pets: two Fidos are one; a pet and a person called Rex are not
+  await newGroup('fido', { name: 'Fido', birthDate: '2015-05-05' });
+  await newFace('fido', ids.fido, admin, 'live', true);
+  await newGroup('fido2', { name: 'Fido', birthDate: '2015-05-05' });
+  await newFace('fido2', ids.fido2, ann, 'live', true);
+  await newGroup('rexPet', { name: 'Rex', birthDate: '2015-05-05' });
+  await newFace('rexPet', ids.rexPet, admin, 'live', true);
+  await newGroup('rexPerson', { name: 'Rex', birthDate: '2015-05-05' });
+  await newFace('rexPerson', ids.rexPerson, admin);
+  // Covers: the copies point at a Locked, a trashed and a Hidden photo, and at a live Archive photo of a removed
+  // member; only the last is allowed
+  await newGroup('coverA', {
+    name: 'Cover A',
+    copies: [
+      { owner: admin, thumb: '/thumbs/admin/a.jpeg' },
+      { owner: ann, thumb: '/thumbs/ann/a.jpeg' },
+      { owner: bob, thumb: '/thumbs/bob/a.jpeg' },
+      { owner: gone, thumb: '/thumbs/gone/a.jpeg' },
+    ],
+  });
+  await newFace('aLocked', ids.coverA, admin, 'locked');
+  await newFace('aTrashed', ids.coverA, ann, 'trashed');
+  await newFace('aHidden', ids.coverA, bob, 'hidden');
+  await newFace('aArchive', ids.coverA, gone, 'archive');
+  await run(
+    sql`UPDATE "person" SET "faceAssetId" = ${faces.aLocked} WHERE "ownerId" = ${admin} AND "personGroupId" = ${ids.coverA}`,
+  );
+  await run(
+    sql`UPDATE "person" SET "faceAssetId" = ${faces.aTrashed} WHERE "ownerId" = ${ann} AND "personGroupId" = ${ids.coverA}`,
+  );
+  await run(
+    sql`UPDATE "person" SET "faceAssetId" = ${faces.aHidden} WHERE "ownerId" = ${bob} AND "personGroupId" = ${ids.coverA}`,
+  );
+  await run(
+    sql`UPDATE "person" SET "faceAssetId" = ${faces.aArchive} WHERE "ownerId" = ${gone} AND "personGroupId" = ${ids.coverA}`,
+  );
+  await newGroup('coverB', { name: 'Cover B', copies: [{ owner: admin, thumb: '/thumbs/admin/b.jpeg' }] });
+  await newFace('bLocked', ids.coverB, admin, 'locked');
+  await newFace('bTrashed', ids.coverB, admin, 'trashed');
+  await run(sql`UPDATE "person" SET "faceAssetId" = ${faces.bLocked} WHERE "personGroupId" = ${ids.coverB}`);
+  // Multi: no family record yet, copies by several members (and one by an account outside the family): the
+  // administrator's name wins, the color is the latest, and it is visible because not every copy hides it
+  await newGroup('multi', {
+    familyRecord: false,
+    copies: [
+      { owner: users.outsider, name: 'Outside Name' },
+      { owner: ann, name: 'Ann Name', color: '#ff0000', updatedAt: '2025-01-01T00:00:00Z', hidden: true },
+      { owner: admin, name: 'Admin Name', color: '#00ff00', updatedAt: '2024-06-01T00:00:00Z' },
+    ],
+  });
+  // Stars from several members of one person
+  await newGroup('fav', {
+    name: 'Fav',
+    copies: [
+      { owner: admin, starred: true },
+      { owner: ann, starred: true },
+      { owner: bob, starred: true },
+    ],
+  });
+  // an invite link and an invite request for the folded copy
+  const inviteId = randomUUID();
+  await run(sql`INSERT INTO "family_invite" ("id", "familyId", "tokenHash", "role", "expiresAt", "personId")
+    VALUES (${inviteId}, ${familyId}, ${Buffer.from(randomUUID())}, 'member', now() + interval '1 day', ${ids.momCopy})`);
+  ids.invite = inviteId;
+  const requestId = randomUUID();
+  await run(sql`INSERT INTO "family_invite_request" ("id", "familyId", "requestedById", "name", "personId")
+    VALUES (${requestId}, ${familyId}, ${ann}, 'Mom', ${ids.momCopy})`);
+  ids.request = requestId;
+
+  const result = await migrator().migrateTo(THIS);
+  if (result.error) {
+    throw result.error;
+  }
 });
 
 afterAll(async () => {
@@ -44,154 +264,145 @@ afterAll(async () => {
 });
 
 describe('FamilyPeopleOnly migration', () => {
-  it('folds the leftover copies, keeps people with faces or relations, and moves favorites', async () => {
-    const scope = randomUUID();
-    const otherScope = randomUUID();
-    await run(sql`INSERT INTO "cluster_group" ("id") VALUES (${scope}), (${otherScope})`);
-    const [admin, ann, bob] = [randomUUID(), randomUUID(), randomUUID()];
-    for (const [id, email, cluster] of [
-      [admin, 'admin@test.com', scope],
-      [ann, 'ann@test.com', scope],
-      [bob, 'bob@test.com', otherScope],
-    ]) {
-      await run(sql`INSERT INTO "user" ("id", "email", "clusterGroupId") VALUES (${id}, ${email}, ${cluster})`);
-    }
-    const familyId = randomUUID();
-    await run(sql`INSERT INTO "family" ("id", "clusterGroupId") VALUES (${familyId}, ${scope})`);
-    for (const [userId, role] of [
-      [admin, 'admin'],
-      [ann, 'member'],
-      [bob, 'member'],
-    ]) {
-      await run(
-        sql`INSERT INTO "family_member" ("userId", "familyId", "role") VALUES (${userId}, ${familyId}, ${role})`,
-      );
-    }
-
-    const ids: Record<string, string> = {};
-    const newPerson = async (key: string, name: string, birthDate: string | null, owner: string, extra = {}) => {
-      const id = (ids[key] = randomUUID());
-      const cluster = owner === bob ? otherScope : scope;
-      await run(sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${id}, ${cluster})`);
-      await run(
-        sql`INSERT INTO "family_person" ("personGroupId", "familyId", "name", "birthDate") VALUES (${id}, ${familyId}, ${name}, ${birthDate})`,
-      );
-      await run(
-        sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isFavorite", "thumbnailPath")
-          VALUES (${owner}, ${id}, ${name}, ${(extra as any).starred ?? false}, ${(extra as any).thumb ?? ''})`,
-      );
-    };
-    const newFace = async (key: string, owner: string) => {
-      const assetId = randomUUID();
-      await run(sql`INSERT INTO "asset" ("id", "ownerId", "type", "originalPath", "fileCreatedAt", "fileModifiedAt", "checksum", "originalFileName", "localDateTime", "checksumAlgorithm")
-        VALUES (${assetId}, ${owner}, 'IMAGE', ${'/p/' + assetId}, now(), now(), ${Buffer.from(assetId)}, 'a.jpg', now(), 'sha1')`);
-      await run(
-        sql`INSERT INTO "asset_face" ("assetId", "ownerId", "assetVisibility", "personGroupId") VALUES (${assetId}, ${owner}, 'timeline', ${ids[key]})`,
-      );
-    };
-
-    // Mom: the real one (faces, relations); the B265 leftover has nothing
-    await newPerson('mom', 'Mom', '1960-01-01', admin, { thumb: '/thumbs/mom.jpeg' });
-    await newFace('mom', admin);
-    await newPerson('momCopy', 'Mom', '1960-01-01', ann, { starred: true, thumb: '/thumbs/mom-copy.jpeg' });
-    // Kim: two with faces and the same birth date (rule b)
-    await newPerson('kim', 'Kim', '1990-05-05', admin, { starred: true });
-    await newFace('kim', admin);
-    await newPerson('kim2', 'Kim', '1990-05-05', ann);
-    await newFace('kim2', ann);
-    // Sam: same name, no birth date, both with faces (only reported)
-    await newPerson('sam', 'Sam', null, admin);
-    await newFace('sam', admin);
-    await newPerson('sam2', 'Sam', null, ann);
-    await newFace('sam2', ann);
-    // Rel: two with relations, nothing else (kept)
-    await newPerson('rel', 'Rel', null, admin);
-    await newPerson('rel2', 'Rel', null, admin);
-    await newPerson('parent', 'Parent', null, admin);
-    for (const key of ['rel', 'rel2']) {
-      await run(
-        sql`INSERT INTO "family_relation" ("familyId", "personGroupId", "relatedPersonGroupId", "type") VALUES (${familyId}, ${ids.parent}, ${ids[key]}, 'parent')`,
-      );
-    }
-    // someone in another scope's account, starred
-    await newPerson('bobOnly', 'Bobby', null, bob, { starred: true });
-
-    await migrator()
-      .migrateTo(THIS)
-      .then(({ error }) => {
-        if (error) {
-          throw error;
-        }
-      });
-
-    const left = new Set(
-      (await db.selectFrom('family_person').select('personGroupId').execute()).map((row) => row.personGroupId),
-    );
-    expect(left.has(ids.mom)).toBe(true);
-    expect(left.has(ids.momCopy)).toBe(false);
-    expect(left.has(ids.kim)).toBe(true);
-    expect(left.has(ids.kim2)).toBe(false);
-    for (const key of ['sam', 'sam2', 'rel', 'rel2', 'parent', 'bobOnly']) {
-      expect(left.has(ids[key]), key).toBe(true);
-    }
-
+  it('folds the leftover copy with no faces and no relations, and the same person with faces', async () => {
+    const people = await familyPeople();
+    expect(people.has(ids.mom)).toBe(true);
+    expect(people.has(ids.momCopy)).toBe(false);
+    expect(people.has(ids.kim)).toBe(true);
+    expect(people.has(ids.kim2)).toBe(false);
     // the folded copy's face moved to the kept person; nothing lost
-    const kimFaces = await db
-      .selectFrom('asset_face')
-      .select('personGroupId')
-      .where('personGroupId', '=', ids.kim)
-      .execute();
+    const kimFaces = await db.selectFrom('asset_face').select('id').where('personGroupId', '=', ids.kim).execute();
     expect(kimFaces).toHaveLength(2);
+    // and its person group is gone
+    expect(await db.selectFrom('person_group').select('id').where('id', '=', ids.momCopy).execute()).toEqual([]);
+  });
 
-    // every member's favorite survives, the folded copy's moved to the kept person
-    const favorites = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
-    expect(favorites).toHaveLength(3);
-    expect(favorites).toEqual(
-      expect.arrayContaining([
-        { userId: ann, personGroupId: ids.mom },
-        { userId: admin, personGroupId: ids.kim },
-        { userId: bob, personGroupId: ids.bobOnly },
-      ]),
-    );
+  it('keeps people with relations, and people who only share a name', async () => {
+    const people = await familyPeople();
+    for (const key of ['sam', 'sam2', 'rel', 'rel2', 'parent', 'bobOnly']) {
+      expect(people.has(ids[key]), key).toBe(true);
+    }
+  });
 
-    // the report names every fold, and what was only left for review
+  it('does not fold a hidden person with a visible one, an account’s "this is me", or a pet with a person', async () => {
+    const people = await familyPeople();
+    for (const key of ['hid', 'hid2', 'link', 'link2', 'rexPet', 'rexPerson']) {
+      expect(people.has(ids[key]), key).toBe(true);
+    }
+    expect(people.get(ids.link2)?.linkedUserId).toBe(users.ann);
+  });
+
+  it('folds two pets that are the same, and moves the pet faces', async () => {
+    const people = await familyPeople();
+    expect(people.has(ids.fido)).toBe(true);
+    expect(people.has(ids.fido2)).toBe(false);
+    const fidoFaces = await db.selectFrom('asset_face').select('id').where('personGroupId', '=', ids.fido).execute();
+    expect(fidoFaces).toHaveLength(2);
+  });
+
+  it('writes the report: every fold, and every same-name person left for a human', async () => {
     const report = await db
       .selectFrom('family_person_fold_report')
       .select(['action', 'keptPersonGroupId', 'otherPersonGroupId', 'facesMoved'])
       .execute();
-    expect(report.filter((row) => row.action === 'folded')).toHaveLength(2);
-    expect(report).toContainEqual({
-      action: 'folded',
-      keptPersonGroupId: ids.mom,
-      otherPersonGroupId: ids.momCopy,
-      facesMoved: 0,
-    });
-    expect(report).toContainEqual({
-      action: 'folded',
-      keptPersonGroupId: ids.kim,
-      otherPersonGroupId: ids.kim2,
-      facesMoved: 1,
-    });
+    const folded = report.filter((row) => row.action === 'folded');
+    expect(folded).toHaveLength(3);
+    expect(folded).toEqual(
+      expect.arrayContaining([
+        { action: 'folded', keptPersonGroupId: ids.mom, otherPersonGroupId: ids.momCopy, facesMoved: 0 },
+        { action: 'folded', keptPersonGroupId: ids.kim, otherPersonGroupId: ids.kim2, facesMoved: 1 },
+        { action: 'folded', keptPersonGroupId: ids.fido, otherPersonGroupId: ids.fido2, facesMoved: 1 },
+      ]),
+    );
     const review = report.filter((row) => row.action === 'review').map((row) => row.otherPersonGroupId);
-    expect(review).toHaveLength(2);
-    expect(review).toEqual(expect.arrayContaining([ids.sam2, ids.rel2]));
+    expect(review).toHaveLength(5);
+    expect(review).toEqual(expect.arrayContaining([ids.sam2, ids.rel2, ids.hid2, ids.link2, ids.rexPerson]));
+  });
 
-    // one scope for everyone; the old record tables are gone
-    const clusters = await db.selectFrom('user').select('clusterGroupId').distinct().execute();
-    expect(clusters).toEqual([{ clusterGroupId: scope }]);
+  it('repoints invite links and invite requests of a folded person to the kept one', async () => {
+    const invite = await db
+      .selectFrom('family_invite')
+      .select('personId')
+      .where('id', '=', ids.invite)
+      .executeTakeFirstOrThrow();
+    const request = await db
+      .selectFrom('family_invite_request')
+      .select('personId')
+      .where('id', '=', ids.request)
+      .executeTakeFirstOrThrow();
+    expect(invite.personId).toBe(ids.mom);
+    expect(request.personId).toBe(ids.mom);
+  });
+
+  it('moves every member’s star, the folded copy’s onto the kept person, without doubles', async () => {
+    const favorites = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
+    const key = (userId: string, personGroupId: string) => `${userId}/${personGroupId}`;
+    expect(favorites.map((row) => key(row.userId, row.personGroupId)).toSorted()).toEqual(
+      [
+        key(users.ann, ids.mom),
+        key(users.admin, ids.kim),
+        key(users.ann, ids.kim),
+        key(users.bob, ids.bobOnly),
+        key(users.admin, ids.fav),
+        key(users.ann, ids.fav),
+        key(users.bob, ids.fav),
+      ].toSorted(),
+    );
+  });
+
+  it('chooses a cover only among faces the family can show', async () => {
+    const people = await familyPeople();
+    // a Locked, trashed and Hidden face are never chosen; a live Archive photo of a removed member is
+    expect(people.get(ids.coverA)?.faceAssetId).toBe(faces.aArchive);
+    // nothing allowed to choose from
+    expect(people.get(ids.coverB)?.faceAssetId).toBeNull();
+  });
+
+  it('keeps no picture file in the family record, and lists every old one for deletion', async () => {
+    const people = await familyPeople();
+    expect(people.values().every((person) => person.thumbnailPath === '')).toBe(true);
+    const cleanup = await db
+      .selectFrom('system_metadata')
+      .select('value')
+      .where('key', '=', 'family-person-file-cleanup' as never)
+      .executeTakeFirstOrThrow();
+    const paths = (cleanup.value as { paths: string[] }).paths;
+    expect(paths.toSorted()).toEqual(
+      [
+        '/thumbs/admin/mom.jpeg',
+        '/thumbs/ann/mom-copy.jpeg',
+        '/thumbs/admin/a.jpeg',
+        '/thumbs/ann/a.jpeg',
+        '/thumbs/bob/a.jpeg',
+        '/thumbs/gone/a.jpeg',
+        '/thumbs/admin/b.jpeg',
+      ].toSorted(),
+    );
+  });
+
+  it('makes a family record for a group that had none: the administrator’s name wins, the latest color, shown unless every copy hides it', async () => {
+    const people = await familyPeople();
+    const multi = people.get(ids.multi);
+    expect(multi?.name).toBe('Admin Name');
+    expect(multi?.color).toBe('#ff0000');
+    expect(multi?.isHidden).toBe(false);
+  });
+
+  it('puts every account and person group in one recognition scope, and removes the others', async () => {
+    const userScopes = await db.selectFrom('user').select('clusterGroupId').distinct().execute();
+    expect(userScopes).toEqual([{ clusterGroupId: scope }]);
+    const groupScopes = await db.selectFrom('person_group').select('clusterGroupId').distinct().execute();
+    expect(groupScopes).toEqual([{ clusterGroupId: scope }]);
+    expect(await db.selectFrom('cluster_group').select('id').execute()).toEqual([{ id: scope }]);
+    expect((await db.selectFrom('family').select('clusterGroupId').execute())[0].clusterGroupId).toBe(scope);
+  });
+
+  it('drops the per-member copies and everything that existed for them', async () => {
     const tables = await sql<{ table_name: string }>`
       SELECT table_name FROM information_schema.tables
       WHERE table_schema = 'public' AND table_name IN ('person', 'person_user', 'person_audit', 'person_group_audit', 'cluster_group_request')`.execute(
       db,
     );
     expect(tables.rows).toEqual([]);
-
-    // the folded copy's picture file is listed for deletion by a job
-    const cleanup = await db
-      .selectFrom('system_metadata')
-      .select('value')
-      .where('key', '=', 'family-person-file-cleanup' as any)
-      .executeTakeFirstOrThrow();
-    expect((cleanup.value as { paths: string[] }).paths).toContain('/thumbs/mom-copy.jpeg');
   });
 });
