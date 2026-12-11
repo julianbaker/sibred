@@ -318,7 +318,7 @@ export type SearchRequest = {
 
 /** What to ask the server for: the photos with all its people, in its place, time and tags, of its kind. */
 export const buildRequest = ({ terms, text, kind, bookmarks }: LibraryQuery): SearchRequest => {
-  const filters: MetadataSearchDto & SmartSearchDto = { visibility: AssetVisibility.Timeline };
+  const filters: MetadataSearchDto & SmartSearchDto = {};
   const personIds = terms.filter((term) => term.kind === 'person').map((term) => term.value);
   if (personIds.length > 0) {
     filters.personIds = personIds;
@@ -354,6 +354,7 @@ export const buildRequest = ({ terms, text, kind, bookmarks }: LibraryQuery): Se
 };
 
 const PAGE_SIZE = 1000;
+const SEARCHED_VISIBILITIES = [AssetVisibility.Timeline, AssetVisibility.Archive];
 /** A smart search's last page: past this the matches stop being relevant and would eventually be the whole library. */
 export const SMART_MAX_PAGES = 4;
 
@@ -375,23 +376,30 @@ export const runSearch = async (
   const bounds = range ? requestBounds(range) : {};
   const useSmart = words !== '' && smartSearch;
   const assets: AssetResponseDto[] = [];
-  for (let page = 1; ; page++) {
-    const common = { ...filters, ...bounds, page, size: PAGE_SIZE, withExif: true };
-    const response = useSmart
-      ? await searchSmart({ smartSearchDto: { ...common, query: words } }, { signal })
-      : await searchAssets(
-          { metadataSearchDto: { ...common, ...(words && { description: words }), order: AssetOrder.Desc } },
-          { signal },
-        );
-    const result = response.assets;
-    assets.push(...result.items.filter((asset) => inRange(asset, range)));
-    if (!result.nextPage) {
-      return { assets, truncated: false };
-    }
-    if (useSmart && page >= SMART_MAX_PAGES) {
-      return { assets, truncated: true };
+  let truncated = false;
+  // the search asks for one visibility at a time: Timeline photos, then Archived ones (the family's archived photos
+  // stay findable, though the Library grid itself is Timeline only)
+  for (const visibility of SEARCHED_VISIBILITIES) {
+    for (let page = 1; ; page++) {
+      const common = { ...filters, ...bounds, visibility, page, size: PAGE_SIZE, withExif: true };
+      const response = useSmart
+        ? await searchSmart({ smartSearchDto: { ...common, query: words } }, { signal })
+        : await searchAssets(
+            { metadataSearchDto: { ...common, ...(words && { description: words }), order: AssetOrder.Desc } },
+            { signal },
+          );
+      const result = response.assets;
+      assets.push(...result.items.filter((asset) => inRange(asset, range)));
+      if (!result.nextPage) {
+        break;
+      }
+      if (useSmart && page >= SMART_MAX_PAGES) {
+        truncated = true;
+        break;
+      }
     }
   }
+  return { assets, truncated };
 };
 
 export type LibrarySort = 'captured' | 'added';

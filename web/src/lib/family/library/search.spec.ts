@@ -11,11 +11,18 @@ import {
   parseDate,
   placeTarget,
   removeTerm,
+  runSearch,
   sortedTerms,
   suggest,
   type SearchTarget,
 } from '#lib/family/library/search.ts';
-import { AssetTypeEnum, type AssetResponseDto } from '@immich/sdk';
+import { AssetTypeEnum, AssetVisibility, searchAssets, type AssetResponseDto } from '@immich/sdk';
+
+vi.mock('@immich/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@immich/sdk')>()),
+  searchAssets: vi.fn(),
+  searchSmart: vi.fn(),
+}));
 
 const person = (id: string): SearchTarget => ({ kind: 'person', value: id, title: id });
 const country = (name: string): SearchTarget => ({ kind: 'country', value: name, title: name });
@@ -282,5 +289,27 @@ describe('orderAssets', () => {
     const before = assets.map((item) => item.id);
     orderAssets(assets, 'captured', 'asc');
     expect(assets.map((item) => item.id)).toEqual(before);
+  });
+});
+
+describe('runSearch', () => {
+  it('searches Timeline and Archived photos, so the family’s archived photos stay findable', async () => {
+    const found = (id: string) => ({
+      assets: { items: [{ id, localDateTime: '2020-01-01T00:00:00.000Z' }], nextPage: null },
+    });
+    vi.mocked(searchAssets).mockImplementation(((args: { metadataSearchDto: { visibility?: AssetVisibility } }) =>
+      Promise.resolve(
+        args.metadataSearchDto.visibility === AssetVisibility.Archive ? found('archived') : found('timeline'),
+      )) as never);
+
+    const { assets, truncated } = await runSearch(
+      buildRequest({ terms: [], text: '', kind: 'all', bookmarks: false }),
+      { smartSearch: false },
+    );
+
+    expect(assets.map(({ id }) => id).toSorted()).toEqual(['archived', 'timeline']);
+    expect(truncated).toBe(false);
+    const asked = vi.mocked(searchAssets).mock.calls.map(([args]) => args.metadataSearchDto.visibility);
+    expect(asked).toEqual([AssetVisibility.Timeline, AssetVisibility.Archive]);
   });
 });
