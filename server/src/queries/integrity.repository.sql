@@ -59,11 +59,11 @@ where
 
 -- IntegrityRepository.getPersonThumbnailPathsByPaths
 select
-  "person"."thumbnailPath"
+  "family_person"."thumbnailPath"
 from
-  "person"
+  "family_person"
 where
-  "person"."thumbnailPath" in $1
+  "family_person"."thumbnailPath" in $1
 
 -- IntegrityRepository.getTrackedPaths
 select
@@ -81,11 +81,11 @@ where
   "asset_file"."path" in $2
 union
 select
-  "person"."thumbnailPath" as "path"
+  "family_person"."thumbnailPath" as "path"
 from
-  "person"
+  "family_person"
 where
-  "person"."thumbnailPath" in $3
+  "family_person"."thumbnailPath" in $3
 
 -- IntegrityRepository.getAssetCount
 select

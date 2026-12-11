@@ -4,82 +4,62 @@
 update "asset_face"
 set
   "personGroupId" = $1
-from
-  "asset"
 where
-  "asset_face"."assetId" = "asset"."id"
-  and "asset_face"."personGroupId" = $2
-
--- PersonRepository.updateGroupId
-begin
-update "asset_face"
-set
-  "personGroupId" = $1
-from
-  "asset"
-where
-  "asset_face"."assetId" = "asset"."id"
-  and "asset_face"."personGroupId" = $2
-  and "asset"."ownerId" = $3
-rollback
+  "asset_face"."personGroupId" = $2
 
 -- PersonRepository.unassignFaces
 update "asset_face"
 set
   "personGroupId" = $1
-from
-  "asset"
-  inner join "user" on "user"."id" = "asset"."ownerId"
 where
-  "asset_face"."assetId" = "asset"."id"
-  and "asset_face"."sourceType" = $2
-  and "user"."clusterGroupId" = $3
+  "asset_face"."sourceType" = $2
 
 -- PersonRepository.delete
-delete from "person"
+select
+  "family_person"."personGroupId",
+  "family_person"."thumbnailPath"
+from
+  "family_person"
 where
-  "ownerId" = $1
-  and "person"."personGroupId" in ($2)
-returning
-  "personGroupId",
-  "ownerId",
-  "thumbnailPath"
-
--- PersonRepository.deleteGroups
+  "family_person"."personGroupId" in ($1)
 delete from "person_group"
 where
   "person_group"."id" in ($1)
 
--- PersonRepository.deleteEmptyGroups
-delete from "person_group"
+-- PersonRepository.getAllWithoutFaces
+select
+  "family_person"."personGroupId",
+  "family_person"."thumbnailPath"
+from
+  "family_person"
 where
-  not exists (
+  "family_person"."name" = $1
+  and "family_person"."birthDate" is null
+  and "family_person"."deathDate" is null
+  and "family_person"."gender" is null
+  and "family_person"."kind" is null
+  and "family_person"."bio" is null
+  and "family_person"."linkedUserId" is null
+  and not exists (
     select
-      "person"."personGroupId"
+      1 as "one"
     from
-      "person"
+      "asset_face"
     where
-      "person"."personGroupId" = "person_group"."id"
+      "asset_face"."personGroupId" = "family_person"."personGroupId"
+      and "asset_face"."deletedAt" is null
+      and "asset_face"."isVisible" is true
   )
   and not exists (
     select
-      "family_person"."personGroupId"
+      1 as "one"
     from
-      "family_person"
+      "family_relation"
     where
-      "family_person"."personGroupId" = "person_group"."id"
-  )
-
--- PersonRepository.deleteOrphanedClusterGroups
-delete from "cluster_group"
-where
-  not exists (
-    select
-      "user"."id"
-    from
-      "user"
-    where
-      "user"."clusterGroupId" = "cluster_group"."id"
+      (
+        "family_relation"."personGroupId" = "family_person"."personGroupId"
+        or "family_relation"."relatedPersonGroupId" = "family_person"."personGroupId"
+      )
   )
 
 -- PersonRepository.getAllFaces
@@ -87,74 +67,70 @@ select
   "asset_face".*
 from
   "asset_face"
-  inner join "asset" on "asset"."id" = "asset_face"."assetId"
-  inner join "user" on "user"."id" = "asset"."ownerId"
 where
   "asset_face"."personGroupId" is null
   and "asset_face"."sourceType" = $1
-  and "user"."clusterGroupId" = $2
   and "asset_face"."deletedAt" is null
   and "asset_face"."isVisible" is true
 
 -- PersonRepository.forBirthdayMemories
 select
-  "person"."personGroupId",
-  "person"."name",
-  date_part('year', person."birthDate")::int as "birthYear",
-  date_part('month', person."birthDate")::int as "birthMonth",
-  date_part('day', person."birthDate")::int as "birthDay"
+  "family_person"."personGroupId",
+  "family_person"."name",
+  date_part('year', "family_person"."birthDate"::date)::int as "birthYear",
+  date_part('month', "family_person"."birthDate"::date)::int as "birthMonth",
+  date_part('day', "family_person"."birthDate"::date)::int as "birthDay"
 from
-  "person"
+  "family_person"
 where
-  "person"."ownerId" = $1
-  and "person"."isHidden" = $2
-  and "person"."name" != $3
-  and "person"."birthDate" is not null
+  "family_person"."familyId" = $1
+  and "family_person"."isHidden" = $2
+  and "family_person"."name" != $3
+  and length("family_person"."birthDate") = 10
   and (
-    date_part('month', person."birthDate")::int = $4
-    and date_part('day', person."birthDate")::int = $5
+    date_part('month', "family_person"."birthDate"::date)::int = $4
+    and date_part('day', "family_person"."birthDate"::date)::int = $5
   )
-  and date_part('year', person."birthDate")::int < $6
+  and date_part('year', "family_person"."birthDate"::date)::int < $6
 
 -- PersonRepository.forBirthdayMemories (leap day fallback)
 select
-  "person"."personGroupId",
-  "person"."name",
-  date_part('year', person."birthDate")::int as "birthYear",
-  date_part('month', person."birthDate")::int as "birthMonth",
-  date_part('day', person."birthDate")::int as "birthDay"
+  "family_person"."personGroupId",
+  "family_person"."name",
+  date_part('year', "family_person"."birthDate"::date)::int as "birthYear",
+  date_part('month', "family_person"."birthDate"::date)::int as "birthMonth",
+  date_part('day', "family_person"."birthDate"::date)::int as "birthDay"
 from
-  "person"
+  "family_person"
 where
-  "person"."ownerId" = $1
-  and "person"."isHidden" = $2
-  and "person"."name" != $3
-  and "person"."birthDate" is not null
+  "family_person"."familyId" = $1
+  and "family_person"."isHidden" = $2
+  and "family_person"."name" != $3
+  and length("family_person"."birthDate") = 10
   and (
     (
-      date_part('month', person."birthDate")::int = $4
-      and date_part('day', person."birthDate")::int = $5
+      date_part('month', "family_person"."birthDate"::date)::int = $4
+      and date_part('day', "family_person"."birthDate"::date)::int = $5
     )
     or (
-      date_part('month', person."birthDate")::int = $6
-      and date_part('day', person."birthDate")::int = $7
+      date_part('month', "family_person"."birthDate"::date)::int = $6
+      and date_part('day', "family_person"."birthDate"::date)::int = $7
     )
   )
-  and date_part('year', person."birthDate")::int < $8
+  and date_part('year', "family_person"."birthDate"::date)::int < $8
 
 -- PersonRepository.getFileSamples
 select
-  "ownerId",
   "personGroupId",
   "thumbnailPath"
 from
-  "person"
+  "family_person"
 where
   "thumbnailPath" != ''
 limit
   3
 
--- PersonRepository.getAllForUser
+-- PersonRepository.getAllForFamily
 with
   "faces" as (
     select
@@ -169,47 +145,15 @@ with
         where
           "asset_face"."deletedAt" is null
           and "asset_face"."isVisible" is true
-          and "asset_face"."assetVisibility" = 'timeline'
+          and "asset_face"."assetVisibility" in ('timeline', 'archive')
           and "asset_face"."assetDeletedAt" is null
-          and "asset_face"."personGroupId" in (
+          and "asset_face"."ownerId" in (
             select
-              "person"."personGroupId"
+              "family_member"."userId"
             from
-              "person"
+              "family_member"
             where
-              "person"."ownerId" = $1
-          )
-          and "asset_face"."ownerId" = any ($2::uuid[])
-        union all
-        select
-          "asset_face"."personGroupId"
-        from
-          "asset_face"
-        where
-          "asset_face"."deletedAt" is null
-          and "asset_face"."isVisible" is true
-          and "asset_face"."assetVisibility" = 'timeline'
-          and "asset_face"."assetDeletedAt" is null
-          and "asset_face"."personGroupId" in (
-            select
-              "person"."personGroupId"
-            from
-              "person"
-            where
-              "person"."ownerId" = $3
-          )
-          and not "asset_face"."ownerId" = any ($4::uuid[])
-          and exists (
-            select
-              1 as "exists"
-            from
-              "album_asset"
-              inner join "album" on "album"."id" = "album_asset"."albumId"
-              and "album"."deletedAt" is null
-              inner join "album_user" on "album_user"."albumId" = "album"."id"
-              and "album_user"."userId" = $5
-            where
-              "album_asset"."assetId" = "asset_face"."assetId"
+              "family_member"."familyId" = $1
           )
       ) as "visible"
     group by
@@ -217,15 +161,35 @@ with
   ),
   "people" as (
     select
-      "person".*,
+      "family_person"."personGroupId",
+      "family_person"."createdAt",
+      "family_person"."updatedAt",
+      "family_person"."updateId",
+      "family_person"."name",
+      case
+        when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+      end as "birthDate",
+      "family_person"."thumbnailPath",
+      "family_person"."isHidden",
+      "family_person"."color",
+      "family_person"."faceAssetId",
+      exists (
+        select
+          1
+        from
+          "family_person_favorite"
+        where
+          "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+          and "family_person_favorite"."userId" = $2
+      ) as "isFavorite",
       "faces"."faceCount"
     from
-      "person"
-      inner join "faces" on "faces"."personGroupId" = "person"."personGroupId"
+      "family_person"
+      inner join "faces" on "faces"."personGroupId" = "family_person"."personGroupId"
     where
-      "person"."ownerId" = $6
+      "family_person"."familyId" = $3
       and (
-        "person"."name" != $7
+        "family_person"."name" != $4
         or "faces"."faceCount" >= coalesce(
           (
             select
@@ -233,7 +197,7 @@ with
             from
               "user_metadata"
             where
-              "userId" = $8
+              "userId" = $5
               and "key" = 'preferences'
           ),
           3
@@ -246,7 +210,7 @@ with
     from
       "people"
     where
-      "people"."isHidden" = $9
+      "people"."isHidden" = $6
     order by
       "people"."isHidden" asc,
       "people"."isFavorite" desc,
@@ -256,9 +220,9 @@ with
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $10
+      $7
     offset
-      $11
+      $8
   )
 select
   "counts"."total",
@@ -269,74 +233,7 @@ select
     from
       (
         select
-          "person".*,
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "person_user"."sharedById",
-                  "person_user"."role",
-                  "other"."name",
-                  "other"."birthDate"
-                from
-                  "person" as "other"
-                  inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-                  and "person_user"."sharedById" = "other"."ownerId"
-                  and "person_user"."sharedWithId" = $12
-                where
-                  "other"."personGroupId" = "person"."personGroupId"
-              ) as agg
-          ) as "otherPeople",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedById"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedWithId" = $13
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedBy",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedWithId"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedById" = $14
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedWith"
+          "person".*
         from
           "page" as "person"
       ) as agg
@@ -347,13 +244,13 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $15
+          "people"."isHidden" = $9
       ) as "hidden"
     from
       "people"
   ) as "counts"
 
--- PersonRepository.getAllForUser (closest person)
+-- PersonRepository.getAllForFamily (closest person)
 with
   "faces" as (
     select
@@ -368,47 +265,15 @@ with
         where
           "asset_face"."deletedAt" is null
           and "asset_face"."isVisible" is true
-          and "asset_face"."assetVisibility" = 'timeline'
+          and "asset_face"."assetVisibility" in ('timeline', 'archive')
           and "asset_face"."assetDeletedAt" is null
-          and "asset_face"."personGroupId" in (
+          and "asset_face"."ownerId" in (
             select
-              "person"."personGroupId"
+              "family_member"."userId"
             from
-              "person"
+              "family_member"
             where
-              "person"."ownerId" = $1
-          )
-          and "asset_face"."ownerId" = any ($2::uuid[])
-        union all
-        select
-          "asset_face"."personGroupId"
-        from
-          "asset_face"
-        where
-          "asset_face"."deletedAt" is null
-          and "asset_face"."isVisible" is true
-          and "asset_face"."assetVisibility" = 'timeline'
-          and "asset_face"."assetDeletedAt" is null
-          and "asset_face"."personGroupId" in (
-            select
-              "person"."personGroupId"
-            from
-              "person"
-            where
-              "person"."ownerId" = $3
-          )
-          and not "asset_face"."ownerId" = any ($4::uuid[])
-          and exists (
-            select
-              1 as "exists"
-            from
-              "album_asset"
-              inner join "album" on "album"."id" = "album_asset"."albumId"
-              and "album"."deletedAt" is null
-              inner join "album_user" on "album_user"."albumId" = "album"."id"
-              and "album_user"."userId" = $5
-            where
-              "album_asset"."assetId" = "asset_face"."assetId"
+              "family_member"."familyId" = $1
           )
       ) as "visible"
     group by
@@ -416,15 +281,35 @@ with
   ),
   "people" as (
     select
-      "person".*,
+      "family_person"."personGroupId",
+      "family_person"."createdAt",
+      "family_person"."updatedAt",
+      "family_person"."updateId",
+      "family_person"."name",
+      case
+        when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+      end as "birthDate",
+      "family_person"."thumbnailPath",
+      "family_person"."isHidden",
+      "family_person"."color",
+      "family_person"."faceAssetId",
+      exists (
+        select
+          1
+        from
+          "family_person_favorite"
+        where
+          "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+          and "family_person_favorite"."userId" = $2
+      ) as "isFavorite",
       "faces"."faceCount"
     from
-      "person"
-      inner join "faces" on "faces"."personGroupId" = "person"."personGroupId"
+      "family_person"
+      inner join "faces" on "faces"."personGroupId" = "family_person"."personGroupId"
     where
-      "person"."ownerId" = $6
+      "family_person"."familyId" = $3
       and (
-        "person"."name" != $7
+        "family_person"."name" != $4
         or "faces"."faceCount" >= coalesce(
           (
             select
@@ -432,7 +317,7 @@ with
             from
               "user_metadata"
             where
-              "userId" = $8
+              "userId" = $5
               and "key" = 'preferences'
           ),
           3
@@ -445,7 +330,7 @@ with
     from
       "people"
     where
-      "people"."isHidden" = $9
+      "people"."isHidden" = $6
     order by
       "people"."isHidden" asc,
       "people"."isFavorite" desc,
@@ -461,10 +346,9 @@ with
           "face_search"."embedding"
         from
           "face_search"
-          inner join "person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
+          inner join "family_person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
         where
-          "closest"."ownerId" = $10
-          and "closest"."personGroupId" = $11
+          "closest"."personGroupId" = $7
       ),
       "people"."name" = '',
       "people"."faceCount" desc,
@@ -472,9 +356,9 @@ with
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $12
+      $8
     offset
-      $13
+      $9
   )
 select
   "counts"."total",
@@ -485,74 +369,7 @@ select
     from
       (
         select
-          "person".*,
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "person_user"."sharedById",
-                  "person_user"."role",
-                  "other"."name",
-                  "other"."birthDate"
-                from
-                  "person" as "other"
-                  inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-                  and "person_user"."sharedById" = "other"."ownerId"
-                  and "person_user"."sharedWithId" = $14
-                where
-                  "other"."personGroupId" = "person"."personGroupId"
-              ) as agg
-          ) as "otherPeople",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedById"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedWithId" = $15
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedBy",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedWithId"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedById" = $16
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedWith"
+          "person".*
         from
           "page" as "person"
       ) as agg
@@ -563,29 +380,11 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $17
+          "people"."isHidden" = $10
       ) as "hidden"
     from
       "people"
   ) as "counts"
-
--- PersonRepository.getAllWithoutFaces
-select
-  "person".*
-from
-  "person"
-  left join "asset_face" on "asset_face"."personGroupId" = "person"."personGroupId"
-where
-  "asset_face"."deletedAt" is null
-  and (
-    "asset_face"."isVisible" is null
-    or "asset_face"."isVisible" = $1
-  )
-group by
-  "person"."ownerId",
-  "person"."personGroupId"
-having
-  count("asset_face"."assetId") = $2
 
 -- PersonRepository.getFaces
 select
@@ -596,87 +395,39 @@ select
     from
       (
         select
-          "person".*,
-          (
+          "family_person"."personGroupId",
+          "family_person"."createdAt",
+          "family_person"."updatedAt",
+          "family_person"."updateId",
+          "family_person"."name",
+          case
+            when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+          end as "birthDate",
+          "family_person"."thumbnailPath",
+          "family_person"."isHidden",
+          "family_person"."color",
+          "family_person"."faceAssetId",
+          exists (
             select
-              coalesce(json_agg(agg), '[]')
+              1
             from
-              (
-                select
-                  "person_user"."sharedById",
-                  "person_user"."role",
-                  "other"."name",
-                  "other"."birthDate"
-                from
-                  "person" as "other"
-                  inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-                  and "person_user"."sharedById" = "other"."ownerId"
-                  and "person_user"."sharedWithId" = $1
-                where
-                  "other"."personGroupId" = "person"."personGroupId"
-              ) as agg
-          ) as "otherPeople",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedById"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedWithId" = $2
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedBy",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedWithId"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedById" = $3
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedWith"
+              "family_person_favorite"
+            where
+              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+              and "family_person_favorite"."userId" = $1
+          ) as "isFavorite"
         from
-          "person"
+          "family_person"
         where
-          "person"."personGroupId" = "asset_face"."personGroupId"
-          and "person"."ownerId" = $4
+          "family_person"."personGroupId" = "asset_face"."personGroupId"
       ) as obj
   ) as "person"
 from
   "asset_face"
 where
-  "asset_face"."assetId" = $5
+  "asset_face"."assetId" = $2
   and "asset_face"."deletedAt" is null
-  and "asset_face"."isVisible" = $6
+  and "asset_face"."isVisible" = $3
 order by
   "asset_face"."boundingBoxX1" asc
 
@@ -689,85 +440,37 @@ select
     from
       (
         select
-          "person".*,
-          (
+          "family_person"."personGroupId",
+          "family_person"."createdAt",
+          "family_person"."updatedAt",
+          "family_person"."updateId",
+          "family_person"."name",
+          case
+            when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+          end as "birthDate",
+          "family_person"."thumbnailPath",
+          "family_person"."isHidden",
+          "family_person"."color",
+          "family_person"."faceAssetId",
+          exists (
             select
-              coalesce(json_agg(agg), '[]')
+              1
             from
-              (
-                select
-                  "person_user"."sharedById",
-                  "person_user"."role",
-                  "other"."name",
-                  "other"."birthDate"
-                from
-                  "person" as "other"
-                  inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-                  and "person_user"."sharedById" = "other"."ownerId"
-                  and "person_user"."sharedWithId" = $1
-                where
-                  "other"."personGroupId" = "person"."personGroupId"
-              ) as agg
-          ) as "otherPeople",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedById"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedWithId" = $2
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedBy",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedWithId"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedById" = $3
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedWith"
+              "family_person_favorite"
+            where
+              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+              and "family_person_favorite"."userId" = $1
+          ) as "isFavorite"
         from
-          "person"
+          "family_person"
         where
-          "person"."personGroupId" = "asset_face"."personGroupId"
-          and "person"."ownerId" = $4
+          "family_person"."personGroupId" = "asset_face"."personGroupId"
       ) as obj
   ) as "person"
 from
   "asset_face"
 where
-  "asset_face"."id" = $5
+  "asset_face"."id" = $2
   and "asset_face"."deletedAt" is null
 
 -- PersonRepository.getFaceForFacialRecognitionJob
@@ -784,10 +487,12 @@ select
           "asset"."ownerId",
           "asset"."visibility",
           "asset"."fileCreatedAt",
-          "user"."clusterGroupId"
+          "user"."clusterGroupId",
+          "family_member"."familyId"
         from
           "asset"
           inner join "user" on "user"."id" = "asset"."ownerId"
+          left join "family_member" on "family_member"."userId" = "asset"."ownerId"
         where
           "asset"."id" = "asset_face"."assetId"
       ) as obj
@@ -813,7 +518,7 @@ where
 
 -- PersonRepository.getDataForThumbnailGenerationJob
 select
-  "person"."ownerId",
+  "family_person"."thumbnailPath",
   "asset_face"."boundingBoxX1" as "x1",
   "asset_face"."boundingBoxY1" as "y1",
   "asset_face"."boundingBoxX2" as "x2",
@@ -834,13 +539,12 @@ select
       and "asset_file"."isEdited" = false
   ) as "previewPath"
 from
-  "person"
-  inner join "asset_face" on "asset_face"."id" = "person"."faceAssetId"
+  "family_person"
+  inner join "asset_face" on "asset_face"."id" = "family_person"."faceAssetId"
   inner join "asset" on "asset_face"."assetId" = "asset"."id"
   left join "asset_exif" on "asset_exif"."assetId" = "asset"."id"
 where
-  "person"."ownerId" = $1
-  and "person"."personGroupId" = $2
+  "family_person"."personGroupId" = $1
   and "asset_face"."deletedAt" is null
 
 -- PersonRepository.reassignFace
@@ -852,205 +556,88 @@ where
 
 -- PersonRepository.getByGroupId
 select
-  "person".*,
-  (
+  "family_person"."personGroupId",
+  "family_person"."createdAt",
+  "family_person"."updatedAt",
+  "family_person"."updateId",
+  "family_person"."name",
+  case
+    when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+  end as "birthDate",
+  "family_person"."thumbnailPath",
+  "family_person"."isHidden",
+  "family_person"."color",
+  "family_person"."faceAssetId",
+  exists (
     select
-      coalesce(json_agg(agg), '[]')
+      1
     from
-      (
-        select
-          "person_user"."sharedById",
-          "person_user"."role",
-          "other"."name",
-          "other"."birthDate"
-        from
-          "person" as "other"
-          inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-          and "person_user"."sharedById" = "other"."ownerId"
-          and "person_user"."sharedWithId" = $1
-        where
-          "other"."personGroupId" = "person"."personGroupId"
-      ) as agg
-  ) as "otherPeople",
-  (
-    select
-      coalesce(json_agg(agg), '[]')
-    from
-      (
-        select
-          "id",
-          "name",
-          "email",
-          "avatarColor",
-          "profileImagePath",
-          "profileChangedAt",
-          "person_user"."role"
-        from
-          "person_user"
-          inner join "user" on "user"."id" = "person_user"."sharedById"
-          and "user"."deletedAt" is null
-        where
-          "person_user"."personGroupId" = "person"."personGroupId"
-          and "person_user"."sharedWithId" = $2
-        order by
-          "user"."name"
-      ) as agg
-  ) as "sharedBy",
-  (
-    select
-      coalesce(json_agg(agg), '[]')
-    from
-      (
-        select
-          "id",
-          "name",
-          "email",
-          "avatarColor",
-          "profileImagePath",
-          "profileChangedAt",
-          "person_user"."role"
-        from
-          "person_user"
-          inner join "user" on "user"."id" = "person_user"."sharedWithId"
-          and "user"."deletedAt" is null
-        where
-          "person_user"."personGroupId" = "person"."personGroupId"
-          and "person_user"."sharedById" = $3
-        order by
-          "user"."name"
-      ) as agg
-  ) as "sharedWith"
+      "family_person_favorite"
+    where
+      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+      and "family_person_favorite"."userId" = $1
+  ) as "isFavorite"
 from
-  "person"
+  "family_person"
 where
-  "person"."personGroupId" = $4
-  and "person"."ownerId" = $5
+  "family_person"."personGroupId" = $2
 
--- PersonRepository.getForThumbnail
+-- PersonRepository.getThumbnailPath
 select
-  (
-    select
-      "person"."thumbnailPath"
-    from
-      "person"
-    where
-      "person"."personGroupId" = "person_group"."id"
-      and "person"."ownerId" = $1
-  ) as "thumbnailPath",
-  (
-    select
-      "person"."thumbnailPath"
-    from
-      "person"
-      inner join "person_user" on "person_user"."personGroupId" = "person"."personGroupId"
-      and "person_user"."sharedById" = "person"."ownerId"
-      and "person_user"."sharedWithId" = $2
-    where
-      "person"."personGroupId" = "person_group"."id"
-      and "person"."thumbnailPath" != $3
-    limit
-      $4
-  ) as "sharedThumbnailPath"
+  "family_person"."thumbnailPath"
 from
-  "person_group"
+  "family_person"
 where
-  "person_group"."id" = $5
+  "family_person"."personGroupId" = $1
 
 -- PersonRepository.getByName
 select
-  "person".*,
-  (
+  "family_person"."personGroupId",
+  "family_person"."createdAt",
+  "family_person"."updatedAt",
+  "family_person"."updateId",
+  "family_person"."name",
+  case
+    when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+  end as "birthDate",
+  "family_person"."thumbnailPath",
+  "family_person"."isHidden",
+  "family_person"."color",
+  "family_person"."faceAssetId",
+  exists (
     select
-      coalesce(json_agg(agg), '[]')
+      1
     from
-      (
-        select
-          "person_user"."sharedById",
-          "person_user"."role",
-          "other"."name",
-          "other"."birthDate"
-        from
-          "person" as "other"
-          inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-          and "person_user"."sharedById" = "other"."ownerId"
-          and "person_user"."sharedWithId" = $1
-        where
-          "other"."personGroupId" = "person"."personGroupId"
-      ) as agg
-  ) as "otherPeople",
-  (
-    select
-      coalesce(json_agg(agg), '[]')
-    from
-      (
-        select
-          "id",
-          "name",
-          "email",
-          "avatarColor",
-          "profileImagePath",
-          "profileChangedAt",
-          "person_user"."role"
-        from
-          "person_user"
-          inner join "user" on "user"."id" = "person_user"."sharedById"
-          and "user"."deletedAt" is null
-        where
-          "person_user"."personGroupId" = "person"."personGroupId"
-          and "person_user"."sharedWithId" = $2
-        order by
-          "user"."name"
-      ) as agg
-  ) as "sharedBy",
-  (
-    select
-      coalesce(json_agg(agg), '[]')
-    from
-      (
-        select
-          "id",
-          "name",
-          "email",
-          "avatarColor",
-          "profileImagePath",
-          "profileChangedAt",
-          "person_user"."role"
-        from
-          "person_user"
-          inner join "user" on "user"."id" = "person_user"."sharedWithId"
-          and "user"."deletedAt" is null
-        where
-          "person_user"."personGroupId" = "person"."personGroupId"
-          and "person_user"."sharedById" = $3
-        order by
-          "user"."name"
-      ) as agg
-  ) as "sharedWith"
+      "family_person_favorite"
+    where
+      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+      and "family_person_favorite"."userId" = $1
+  ) as "isFavorite"
 from
-  "person"
+  "family_person"
 where
-  "person"."ownerId" = $4
-  and f_unaccent ("person"."name") %> (
+  "family_person"."familyId" = $2
+  and f_unaccent ("family_person"."name") %> (
     select
-      f_unaccent ($5)
+      f_unaccent ($3)
     where
       set_config('pg_trgm.word_similarity_threshold', '0.5', true) is not null
   )
 order by
-  f_unaccent ("person"."name") <->>> f_unaccent ($6)
+  f_unaccent ("family_person"."name") <->>> f_unaccent ($4)
 limit
-  $7
+  $5
 
 -- PersonRepository.getDistinctNames
 select distinct
-  on (lower("person"."name")) "person"."personGroupId",
-  "person"."name"
+  on (lower("family_person"."name")) "family_person"."personGroupId",
+  "family_person"."name"
 from
-  "person"
+  "family_person"
 where
   (
-    "person"."ownerId" = $1
-    and "person"."name" != $2
+    "family_person"."familyId" = $1
+    and "family_person"."name" != $2
   )
 
 -- PersonRepository.getStatistics
@@ -1065,193 +652,32 @@ from
     where
       "asset_face"."deletedAt" is null
       and "asset_face"."isVisible" is true
-      and "asset_face"."assetVisibility" = 'timeline'
+      and "asset_face"."assetVisibility" in ('timeline', 'archive')
       and "asset_face"."assetDeletedAt" is null
-      and "asset_face"."personGroupId" = $1
-      and "asset_face"."ownerId" = any ($2::uuid[])
-    union all
-    select
-      "asset_face"."assetId"
-    from
-      "asset_face"
-    where
-      "asset_face"."deletedAt" is null
-      and "asset_face"."isVisible" is true
-      and "asset_face"."assetVisibility" = 'timeline'
-      and "asset_face"."assetDeletedAt" is null
-      and "asset_face"."personGroupId" = $3
-      and not "asset_face"."ownerId" = any ($4::uuid[])
-      and exists (
+      and "asset_face"."ownerId" in (
         select
-          1 as "exists"
+          "family_member"."userId"
         from
-          "album_asset"
-          inner join "album" on "album"."id" = "album_asset"."albumId"
-          and "album"."deletedAt" is null
-          inner join "album_user" on "album_user"."albumId" = "album"."id"
-          and "album_user"."userId" = $5
+          "family_member"
         where
-          "album_asset"."assetId" = "asset_face"."assetId"
+          "family_member"."familyId" = $1
       )
+      and "asset_face"."personGroupId" = $2
   ) as "visible"
 
--- PersonRepository.createGroup
+-- PersonRepository.createPerson
+begin
 insert into
   "person_group" ("clusterGroupId")
 select
-  "user"."clusterGroupId"
+  "family"."clusterGroupId"
 from
-  "user"
+  "family"
 where
-  "user"."id" = $1
+  "family"."id" = $1
 returning
-  *
-
--- PersonRepository.reassignCluster
-begin
-update "person_group"
-set
-  "clusterGroupId" = $1
-where
-  "person_group"."id" in (
-    select
-      "person"."personGroupId"
-    from
-      "person"
-    where
-      "person"."ownerId" = $2
-  )
-  and not exists (
-    select
-      "person"."personGroupId"
-    from
-      "person"
-    where
-      "person"."personGroupId" = "person_group"."id"
-      and "person"."ownerId" != $3
-  )
-with
-  "shared" as (
-    select distinct
-      "person"."personGroupId" as "oldId"
-    from
-      "person"
-    where
-      "person"."ownerId" = $1
-      and exists (
-        select
-          "other"."personGroupId"
-        from
-          "person" as "other"
-        where
-          "other"."personGroupId" = "person"."personGroupId"
-          and "other"."ownerId" != $2
-      )
-  ),
-  "mapping" as materialized (
-    select
-      "shared"."oldId",
-      uuid_generate_v4 () as "newId"
-    from
-      "shared"
-  ),
-  "created" as (
-    insert into
-      "person_group" ("id", "clusterGroupId")
-    select
-      "mapping"."newId",
-      $3 as "clusterGroupId"
-    from
-      "mapping"
-  )
-select
-  "mapping"."oldId",
-  "mapping"."newId"
-from
-  "mapping"
-commit
-
--- PersonRepository.createGroups
-insert into
-  "person_group" (
-    "0",
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "10",
-    "11",
-    "12",
-    "13",
-    "14",
-    "15",
-    "16",
-    "17",
-    "18",
-    "19",
-    "20",
-    "21",
-    "22",
-    "23",
-    "24",
-    "25",
-    "26",
-    "27",
-    "28",
-    "29",
-    "30",
-    "31",
-    "32",
-    "33",
-    "34",
-    "35"
-  )
-values
-  (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10,
-    $11,
-    $12,
-    $13,
-    $14,
-    $15,
-    $16,
-    $17,
-    $18,
-    $19,
-    $20,
-    $21,
-    $22,
-    $23,
-    $24,
-    $25,
-    $26,
-    $27,
-    $28,
-    $29,
-    $30,
-    $31,
-    $32,
-    $33,
-    $34,
-    $35,
-    $36
-  )
-returning
-  *
+  "id"
+rollback
 
 -- PersonRepository.refreshFaces
 with
@@ -1268,22 +694,12 @@ from
       1
   ) as "dummy"
 
--- PersonRepository.updateForWritableOwners
-update "person"
-set
-  "name" = $1
-where
-  "person"."personGroupId" = $2
-  and "person"."ownerId" in (
-    select
-      "person_user"."sharedById"
-    from
-      "person_user"
-    where
-      "person_user"."personGroupId" = $3
-      and "person_user"."sharedWithId" = $4
-      and "person_user"."role" in ($5, $6)
-  )
+-- PersonRepository.setFavorite
+insert into
+  "family_person_favorite" ("userId", "personGroupId")
+values
+  ($1, $2)
+on conflict do nothing
 
 -- PersonRepository.getFacesByIds
 select
@@ -1294,86 +710,38 @@ select
     from
       (
         select
-          "person".*,
-          (
+          "family_person"."personGroupId",
+          "family_person"."createdAt",
+          "family_person"."updatedAt",
+          "family_person"."updateId",
+          "family_person"."name",
+          case
+            when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+          end as "birthDate",
+          "family_person"."thumbnailPath",
+          "family_person"."isHidden",
+          "family_person"."color",
+          "family_person"."faceAssetId",
+          exists (
             select
-              coalesce(json_agg(agg), '[]')
+              1
             from
-              (
-                select
-                  "person_user"."sharedById",
-                  "person_user"."role",
-                  "other"."name",
-                  "other"."birthDate"
-                from
-                  "person" as "other"
-                  inner join "person_user" on "person_user"."personGroupId" = "other"."personGroupId"
-                  and "person_user"."sharedById" = "other"."ownerId"
-                  and "person_user"."sharedWithId" = $1
-                where
-                  "other"."personGroupId" = "person"."personGroupId"
-              ) as agg
-          ) as "otherPeople",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedById"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedWithId" = $2
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedBy",
-          (
-            select
-              coalesce(json_agg(agg), '[]')
-            from
-              (
-                select
-                  "id",
-                  "name",
-                  "email",
-                  "avatarColor",
-                  "profileImagePath",
-                  "profileChangedAt",
-                  "person_user"."role"
-                from
-                  "person_user"
-                  inner join "user" on "user"."id" = "person_user"."sharedWithId"
-                  and "user"."deletedAt" is null
-                where
-                  "person_user"."personGroupId" = "person"."personGroupId"
-                  and "person_user"."sharedById" = $3
-                order by
-                  "user"."name"
-              ) as agg
-          ) as "sharedWith"
+              "family_person_favorite"
+            where
+              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+              and "family_person_favorite"."userId" = $1
+          ) as "isFavorite"
         from
-          "person"
+          "family_person"
         where
-          "person"."personGroupId" = "asset_face"."personGroupId"
-          and "person"."ownerId" = $4
+          "family_person"."personGroupId" = "asset_face"."personGroupId"
       ) as obj
   ) as "person"
 from
   "asset_face"
 where
-  "asset_face"."assetId" in ($5)
-  and "asset_face"."personGroupId" in ($6)
+  "asset_face"."assetId" in ($2)
+  and "asset_face"."personGroupId" in ($3)
   and "asset_face"."deletedAt" is null
 
 -- PersonRepository.getRandomFace
@@ -1415,11 +783,3 @@ where
   "asset_face"."assetId" = $2
   and "asset_face"."personGroupId" = $3
   and "asset_face"."deletedAt" is null
-
--- PersonRepository.getForMergePerson
-select
-  "person".*
-from
-  "person"
-where
-  "person"."personGroupId" in ($1)

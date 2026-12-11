@@ -188,12 +188,23 @@ select
           "asset_face"
           left join lateral (
             select
-              "person".*
+              "family_person"."personGroupId",
+              "family_person"."createdAt",
+              "family_person"."updatedAt",
+              "family_person"."updateId",
+              "family_person"."name",
+              case
+                when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+              end as "birthDate",
+              "family_person"."thumbnailPath",
+              "family_person"."isHidden",
+              "family_person"."color",
+              "family_person"."faceAssetId",
+              false as "isFavorite"
             from
-              "person"
+              "family_person"
             where
-              "person"."personGroupId" = "asset_face"."personGroupId"
-              and "person"."ownerId" = "asset"."ownerId"
+              "family_person"."personGroupId" = "asset_face"."personGroupId"
           ) as "person" on true
         where
           "asset_face"."assetId" = "asset"."id"

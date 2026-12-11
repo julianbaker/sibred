@@ -44,7 +44,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`ALTER TABLE "family_person" ADD "faceAssetId" uuid;`.execute(db);
   await sql`ALTER TABLE "family_person" ADD "thumbnailPath" character varying NOT NULL DEFAULT '';`.execute(db);
   await sql`ALTER TABLE "family_person" ADD "color" character varying;`.execute(db);
-  await sql`ALTER TABLE "family_person" ADD CONSTRAINT "family_person_faceAssetId_fkey" FOREIGN KEY ("faceAssetId") REFERENCES "asset_face" ("id") ON UPDATE CASCADE ON DELETE SET NULL;`.execute(
+  await sql`ALTER TABLE "family_person" ADD CONSTRAINT "family_person_faceAssetId_fkey" FOREIGN KEY ("faceAssetId") REFERENCES "asset_face" ("id") ON UPDATE NO ACTION ON DELETE SET NULL;`.execute(
     db,
   );
   await sql`CREATE INDEX "family_person_faceAssetId_idx" ON "family_person" ("faceAssetId");`.execute(db);

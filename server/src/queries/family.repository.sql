@@ -184,24 +184,6 @@ where
   "familyId" = $1
   and "removedAt" is null
 
--- FamilyRepository.getClusterOutsiders
-select
-  "user"."id",
-  "user"."email",
-  "user"."name"
-from
-  "user"
-where
-  "user"."clusterGroupId" = $1
-  and "user"."deletedAt" is null
-  and not exists (
-    select
-    from
-      "family_member"
-    where
-      "family_member"."userId" = "user"."id"
-  )
-
 -- FamilyRepository.isSameFamily
 select
   "a"."familyId"
@@ -346,18 +328,6 @@ where
   and "member"."removedAt" is null
   and "member"."userId" = any ($3::uuid[])
 
--- FamilyRepository.getCoverSource
-select
-  "asset"."id" as "assetId",
-  "asset"."ownerId"
-from
-  "person"
-  inner join "asset_face" on "asset_face"."id" = "person"."faceAssetId"
-  inner join "asset" on "asset"."id" = "asset_face"."assetId"
-where
-  "person"."ownerId" = $1
-  and "person"."personGroupId" = $2
-
 -- FamilyRepository.getFavoriteAssetIds
 select
   "assetId"
@@ -387,14 +357,6 @@ where
   and "asset"."id" = any ($2::uuid[])
   and "asset"."deletedAt" is null
   and "asset"."visibility" in ('timeline', 'archive')
-
--- FamilyRepository.getFamilyByClusterGroup
-select
-  *
-from
-  "family"
-where
-  "clusterGroupId" = $1
 
 -- FamilyRepository.getAssetSnapshots
 select
@@ -600,88 +562,6 @@ where
   "id" = $1
   and "familyId" = $2
 
--- FamilyRepository.seedFamilyPeople
-insert into
-  "family_person" ("personGroupId", "familyId", "name", "birthDate")
-select distinct
-  on (p."personGroupId") p."personGroupId",
-  f."id",
-  p."name",
-  to_char(p."birthDate", 'YYYY-MM-DD')
-from
-  "person" p
-  join "person_group" pg on pg."id" = p."personGroupId"
-  join "family" f on f."clusterGroupId" = pg."clusterGroupId"
-  and f."id" = $1
-  join "family_member" m on m."userId" = p."ownerId"
-  and m."familyId" = f."id"
-where
-  not exists (
-    select
-      1
-    from
-      "family_person" fp
-    where
-      fp."personGroupId" = p."personGroupId"
-  )
-order by
-  p."personGroupId",
-  p."name" = '',
-  m."role" = 'admin' desc,
-  p."birthDate" is null
-on conflict ("personGroupId") do nothing
-
--- FamilyRepository.mirrorFamilyPeople
-insert into
-  "person" (
-    "ownerId",
-    "personGroupId",
-    "name",
-    "birthDate",
-    "isHidden"
-  )
-  -- only an exact birth date goes to the stock records (they have no idea of "just the year");
-  -- a new row starts hidden when the family hid the person, so a later joiner doesn't see them in People.
-  -- Existing rows keep their own isHidden: it's only synced when the family changes it (mirrorHidden)
-select
-  m."userId",
-  fp."personGroupId",
-  fp."name",
-  case
-    when length(fp."birthDate") = 10 then fp."birthDate"::date
-  end,
-  fp."isHidden"
-from
-  "family_person" fp
-  join "family_member" m on m."familyId" = fp."familyId"
-  and m."removedAt" is null
-where
-  fp."familyId" = $1
-  and fp."personGroupId" = $2
-on conflict ("ownerId", "personGroupId") do update
-set
-  "name" = excluded."name",
-  "birthDate" = excluded."birthDate"
-where
-  "person"."name" is distinct from excluded."name"
-  or "person"."birthDate" is distinct from excluded."birthDate"
-
--- FamilyRepository.mirrorHidden
-update "person"
-set
-  "isHidden" = $1
-where
-  "personGroupId" = $2
-  and "ownerId" in (
-    select
-      "userId"
-    from
-      "family_member"
-    where
-      "familyId" = $3
-      and "removedAt" is null
-  )
-
 -- FamilyRepository.getFamilyPeople
 select
   "family_person".*,
@@ -719,15 +599,7 @@ select
         and "asset_face"."sourceType" != 'pet'
         and "asset_face"."deletedAt" is null
     )
-  ) as "hasPetFaces",
-  (
-    select
-      max("person"."updatedAt") as "pictureAt"
-    from
-      "person"
-    where
-      "person"."personGroupId" = "family_person"."personGroupId"
-  ) as "pictureAt"
+  ) as "hasPetFaces"
 from
   "family_person"
 where
@@ -755,37 +627,6 @@ where
   and "linkedUserId" is null
 returning
   *
-
--- FamilyRepository.getFamilyThumbnailPath
-select
-  "person"."thumbnailPath"
-from
-  "person"
-  inner join "family_member" on "family_member"."userId" = "person"."ownerId"
-  inner join "family_person" on "family_person"."personGroupId" = "person"."personGroupId"
-where
-  "family_member"."familyId" = $1
-  and "family_person"."familyId" = $2
-  and "person"."personGroupId" = $3
-  and "person"."thumbnailPath" != $4
-  and exists (
-    select
-      1
-    from
-      "asset_face" sf
-      join "asset" sa on sa."id" = sf."assetId"
-      join "family_member" sm on sm."userId" = sa."ownerId"
-      and sm."familyId" = $5
-    where
-      sf."id" = "person"."faceAssetId"
-      and sf."personGroupId" = "person"."personGroupId"
-      and sf."deletedAt" is null
-      and sf."isVisible" is true
-      and sa."deletedAt" is null
-      and sa."visibility" in ('timeline', 'archive')
-  )
-limit
-  $6
 
 -- FamilyRepository.getRelations
 select
@@ -1238,17 +1079,13 @@ where
 with
   stale as (
     select
-      p."ownerId",
       p."personGroupId",
       p."thumbnailPath"
     from
-      "person" p
-      join "family_member" pm on pm."userId" = p."ownerId"
-      and pm."familyId" = $1
-      join "family_person" fp on fp."personGroupId" = p."personGroupId"
-      and fp."familyId" = $2
+      "family_person" p
     where
-      (
+      p."familyId" = $1
+      and (
         p."faceAssetId" is not null
         or p."thumbnailPath" != ''
       )
@@ -1259,7 +1096,7 @@ with
           "asset_face" sf
           join "asset" sa on sa."id" = sf."assetId"
           join "family_member" sm on sm."userId" = sa."ownerId"
-          and sm."familyId" = $3
+          and sm."familyId" = $2
         where
           sf."id" = "p"."faceAssetId"
           and sf."personGroupId" = "p"."personGroupId"
@@ -1270,15 +1107,14 @@ with
       )
   ),
   cleared as (
-    update "person"
+    update "family_person"
     set
       "faceAssetId" = null,
       "thumbnailPath" = ''
     from
       stale
     where
-      "person"."ownerId" = stale."ownerId"
-      and "person"."personGroupId" = stale."personGroupId"
+      "family_person"."personGroupId" = stale."personGroupId"
     returning
       1
   )
@@ -1291,12 +1127,12 @@ where
 
 -- FamilyRepository.getPeopleWithoutCover
 select
-  "person"."ownerId",
-  "person"."personGroupId",
+  "family_person"."personGroupId",
+  "family_person"."faceAssetId",
+  "family_person"."thumbnailPath",
   "cover"."faceId"
 from
-  "person"
-  inner join "family_person" on "family_person"."personGroupId" = "person"."personGroupId"
+  "family_person"
   inner join lateral (
     select
       "asset_face"."id" as "faceId"
@@ -1306,7 +1142,7 @@ from
       inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
       and "family_member"."familyId" = $1
     where
-      "asset_face"."personGroupId" = "person"."personGroupId"
+      "asset_face"."personGroupId" = "family_person"."personGroupId"
       and "asset_face"."deletedAt" is null
       and "asset_face"."isVisible" = $2
       and "asset"."deletedAt" is null
@@ -1323,29 +1159,9 @@ from
   ) as "cover" on true
 where
   "family_person"."familyId" = $4
-  and not exists (
-    select
-    from
-      "person" as "covered"
-    where
-      "covered"."personGroupId" = "person"."personGroupId"
-      and "covered"."faceAssetId" is not null
-      and exists (
-        select
-          1
-        from
-          "asset_face" sf
-          join "asset" sa on sa."id" = sf."assetId"
-          join "family_member" sm on sm."userId" = sa."ownerId"
-          and sm."familyId" = $5
-        where
-          sf."id" = "covered"."faceAssetId"
-          and sf."personGroupId" = "covered"."personGroupId"
-          and sf."deletedAt" is null
-          and sf."isVisible" is true
-          and sa."deletedAt" is null
-          and sa."visibility" in ('timeline', 'archive')
-      )
+  and (
+    "family_person"."faceAssetId" is null
+    or "family_person"."thumbnailPath" = $5
   )
 
 -- FamilyRepository.getShareableFaceInAsset
@@ -1468,6 +1284,7 @@ select
   "asset_face"."id",
   "asset_face"."personGroupId",
   "asset"."ownerId",
+  "family_member"."familyId",
   "user"."clusterGroupId",
   "face_search"."embedding"
 from
@@ -1475,6 +1292,7 @@ from
   inner join "asset" on "asset"."id" = "asset_face"."assetId"
   inner join "user" on "user"."id" = "asset"."ownerId"
   inner join "face_search" on "face_search"."faceId" = "asset_face"."id"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
 where
   "asset_face"."id" = $1
   and "asset_face"."sourceType" = 'pet'

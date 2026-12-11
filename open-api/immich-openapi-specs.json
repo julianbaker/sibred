@@ -6112,400 +6112,6 @@
         "x-immich-state": "Stable"
       }
     },
-    "/cluster-groups/requests": {
-      "get": {
-        "description": "Retrieve the pending requests for the current user to join a cluster group.",
-        "operationId": "getClusterGroupRequests",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ClusterGroupRequestResponseDto"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Retrieve cluster group requests",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroupRequest.read"
-      }
-    },
-    "/cluster-groups/requests/{id}": {
-      "delete": {
-        "description": "Delete a pending request to join a cluster group.",
-        "operationId": "deleteClusterGroupRequest",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Decline a cluster group request",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroupRequest.delete"
-      }
-    },
-    "/cluster-groups/requests/{id}/accept": {
-      "post": {
-        "description": "Join the cluster group the request was created for.",
-        "operationId": "acceptClusterGroupRequest",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Accept a cluster group request",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroupRequest.create"
-      }
-    },
-    "/cluster-groups/{id}/leave": {
-      "post": {
-        "description": "Move the current user into a new cluster group of their own.",
-        "operationId": "leaveClusterGroup",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Leave a cluster group",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroup.leave"
-      }
-    },
-    "/cluster-groups/{id}/regenerate-people": {
-      "post": {
-        "description": "Forcefully re-run facial recognition for all faces of users in this group.",
-        "operationId": "clusterGroupRegeneratePeople",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Regenerate people of users in cluster group",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroup.admin"
-      }
-    },
-    "/cluster-groups/{id}/requests": {
-      "get": {
-        "description": "Retrieve the pending requests for other users to join the cluster group.",
-        "operationId": "getClusterGroupRequestsForGroup",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ClusterGroupRequestResponseDto"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Retrieve the requests sent by a cluster group",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroupRequest.read"
-      },
-      "put": {
-        "description": "Ask another user to join the cluster group of the current user.",
-        "operationId": "createClusterGroupRequest",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ClusterGroupRequestCreateDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClusterGroupRequestResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Create a cluster group request",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroupRequest.create"
-      }
-    },
-    "/cluster-groups/{id}/users": {
-      "get": {
-        "description": "Retrieve the users that are a member of the cluster group.",
-        "operationId": "getClusterGroupUsers",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/UserResponseDto"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Retrieve the users of a cluster group",
-        "tags": [
-          "Cluster groups"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.2.0",
-            "state": "Added"
-          }
-        ],
-        "x-immich-permission": "clusterGroup.read"
-      }
-    },
     "/config": {
       "get": {
         "description": "Retrieve the system configuration properties that are visible to logged in users.",
@@ -12439,28 +12045,6 @@
             }
           },
           {
-            "name": "sharedById",
-            "required": false,
-            "in": "query",
-            "description": "Only include people to which the user gave access",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          {
-            "name": "sharedWithId",
-            "required": false,
-            "in": "query",
-            "description": "Only include people to which the user was given access",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          {
             "name": "size",
             "required": false,
             "in": "query",
@@ -12648,7 +12232,7 @@
     },
     "/people/merge": {
       "post": {
-        "description": "Merge an ordered list of people together into a single person. The final name and birth date are always the first defined value, following the order. Also automatically merges people for other users in the cluster group, skipping people that would result in overriding a previously set name or birth date.",
+        "description": "Merge an ordered list of people together into a single person, for the whole family: faces, relations, stars, name and birth date (the first defined value, following the order) all move to the first person. Refused when the merged family tree would not be valid.",
         "operationId": "mergePeople",
         "parameters": [],
         "requestBody": {
@@ -12705,197 +12289,6 @@
         "x-immich-state": "Stable"
       }
     },
-    "/people/users": {
-      "delete": {
-        "description": "Remove user access to people",
-        "operationId": "removeUsersFromPeople",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonUsersDeleteDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Remove users from people",
-        "tags": [
-          "People"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.3.0",
-            "state": "Added"
-          },
-          {
-            "version": "v3.3.0",
-            "state": "Beta"
-          }
-        ],
-        "x-immich-permission": "person.update",
-        "x-immich-state": "Beta"
-      },
-      "get": {
-        "description": "Retrieve a list of users and the people to which they have been given access",
-        "operationId": "getUsersForPeople",
-        "parameters": [
-          {
-            "name": "direction",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "$ref": "#/components/schemas/SharingDirection"
-            }
-          },
-          {
-            "name": "personId",
-            "required": false,
-            "in": "query",
-            "description": "Person ID",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          {
-            "name": "role",
-            "required": false,
-            "in": "query",
-            "description": "Role of user",
-            "schema": {
-              "$ref": "#/components/schemas/PersonUserRole"
-            }
-          },
-          {
-            "name": "sharedById",
-            "required": false,
-            "in": "query",
-            "description": "User ID of the user that gave access",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          {
-            "name": "sharedWithId",
-            "required": false,
-            "in": "query",
-            "description": "User ID of the user that was given access",
-            "schema": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonUsersResponseDto"
-                }
-              }
-            },
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Get people access",
-        "tags": [
-          "People"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.3.0",
-            "state": "Added"
-          },
-          {
-            "version": "v3.3.0",
-            "state": "Beta"
-          }
-        ],
-        "x-immich-permission": "person.read",
-        "x-immich-state": "Beta"
-      },
-      "put": {
-        "description": "Give users access to people",
-        "operationId": "upsertPeopleUsers",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PeopleUsersUpsertDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
-        "summary": "Upsert user access",
-        "tags": [
-          "People"
-        ],
-        "x-immich-history": [
-          {
-            "version": "v3.3.0",
-            "state": "Added"
-          },
-          {
-            "version": "v3.3.0",
-            "state": "Beta"
-          }
-        ],
-        "x-immich-permission": "person.update",
-        "x-immich-state": "Beta"
-      }
-    },
     "/people/{id}": {
       "delete": {
         "description": "Delete an individual person.",
@@ -12912,16 +12305,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonDeleteDto"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "204": {
             "description": ""
@@ -20846,10 +20229,6 @@
       "description": "Administrative endpoints related to authentication."
     },
     {
-      "name": "Cluster groups",
-      "description": "A cluster group is a set of users whose faces are clustered together, so that a person can be shared between them."
-    },
-    {
       "name": "Config (user)",
       "description": "The system configuration properties that are visible to logged in users."
     },
@@ -23156,12 +22535,6 @@
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
             "type": "string"
           },
-          "userId": {
-            "description": "User ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
           "width": {
             "description": "Face bounding box width",
             "maximum": 9007199254740991,
@@ -23299,12 +22672,6 @@
           },
           "personId": {
             "description": "Person ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "userId": {
-            "description": "User ID",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
             "type": "string"
@@ -24360,56 +23727,6 @@
         "required": [
           "newPassword",
           "password"
-        ],
-        "type": "object"
-      },
-      "ClusterGroupRequestCreateDto": {
-        "properties": {
-          "userId": {
-            "description": "User to invite into the cluster group",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "userId"
-        ],
-        "type": "object"
-      },
-      "ClusterGroupRequestResponseDto": {
-        "properties": {
-          "clusterGroupId": {
-            "description": "Cluster group the user is invited to join",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "createdAt": {
-            "description": "Creation date",
-            "example": "2024-01-01T00:00:00.000Z",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-            "type": "string"
-          },
-          "id": {
-            "description": "Request ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "userId": {
-            "description": "User the request was created for",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "clusterGroupId",
-          "createdAt",
-          "id",
-          "userId"
         ],
         "type": "object"
       },
@@ -27131,7 +26448,6 @@
           "UserDeleteCheck",
           "UserSyncUsage",
           "PersonCleanup",
-          "PersonFileMigration",
           "PersonGenerateThumbnail",
           "SessionCleanup",
           "SendMail",
@@ -28927,7 +28243,6 @@
           "SystemMessage",
           "AlbumInvite",
           "AlbumUpdate",
-          "ClusterGroupRequest",
           "Custom"
         ],
         "type": "string"
@@ -29282,30 +28597,7 @@
         "type": "object"
       },
       "PeopleDeleteDto": {
-        "properties": {
-          "ids": {
-            "description": "IDs to process",
-            "items": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "userId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ids"
-        ],
-        "type": "object",
-        "x-immich-history": [
-          {
-            "version": "v3.3",
-            "state": "Added"
-          }
-        ]
+        "$ref": "#/components/schemas/BulkIdsDto"
       },
       "PeopleResponse": {
         "properties": {
@@ -29322,15 +28614,11 @@
           "sidebarWeb": {
             "description": "Whether people appear in web sidebar",
             "type": "boolean"
-          },
-          "updateStrategy": {
-            "$ref": "#/components/schemas/PersonUpdateStrategy"
           }
         },
         "required": [
           "enabled",
-          "sidebarWeb",
-          "updateStrategy"
+          "sidebarWeb"
         ],
         "type": "object"
       },
@@ -29393,9 +28681,6 @@
           "sidebarWeb": {
             "description": "Whether people appear in web sidebar",
             "type": "boolean"
-          },
-          "updateStrategy": {
-            "$ref": "#/components/schemas/PersonUpdateStrategy"
           }
         },
         "type": "object"
@@ -29452,105 +28737,12 @@
           "name": {
             "description": "Person name",
             "type": "string"
-          },
-          "userId": {
-            "description": "Restrict the update to the person record of this User ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-            "type": "string"
           }
         },
         "required": [
           "id"
         ],
         "type": "object"
-      },
-      "PeopleUserResponseDto": {
-        "properties": {
-          "avatarColor": {
-            "$ref": "#/components/schemas/UserAvatarColor"
-          },
-          "email": {
-            "description": "User email",
-            "format": "email",
-            "pattern": "^[\\p{L}\\p{M}\\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\\p{L}\\p{N}](?:[\\p{L}\\p{M}\\p{N}-]{0,61}[\\p{L}\\p{M}\\p{N}])?(?:\\.[\\p{L}\\p{N}](?:[\\p{L}\\p{M}\\p{N}-]{0,61}[\\p{L}\\p{M}\\p{N}])?)*$",
-            "type": "string"
-          },
-          "id": {
-            "description": "User ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "name": {
-            "description": "User name",
-            "type": "string"
-          },
-          "profileChangedAt": {
-            "description": "Profile change date",
-            "format": "date-time",
-            "type": "string"
-          },
-          "profileImagePath": {
-            "description": "Profile image path",
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/PersonUserRole",
-            "description": "Access role"
-          }
-        },
-        "required": [
-          "avatarColor",
-          "email",
-          "id",
-          "name",
-          "profileChangedAt",
-          "profileImagePath",
-          "role"
-        ],
-        "type": "object"
-      },
-      "PeopleUsersUpsertDto": {
-        "properties": {
-          "personIds": {
-            "description": "Person IDs, required when type is omitted",
-            "items": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "role": {
-            "$ref": "#/components/schemas/PersonUserRole",
-            "description": "Role that should be applied"
-          },
-          "sharedWithIds": {
-            "description": "User IDs that should be given access to the person",
-            "items": {
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "type": {
-            "$ref": "#/components/schemas/PeopleUsersUpsertType"
-          }
-        },
-        "required": [
-          "role",
-          "sharedWithIds"
-        ],
-        "type": "object"
-      },
-      "PeopleUsersUpsertType": {
-        "description": "Which people to update when personIds is omitted",
-        "enum": [
-          "everyone"
-        ],
-        "type": "string"
       },
       "Permission": {
         "description": "List of permissions",
@@ -29601,12 +28793,6 @@
           "backup.download",
           "backup.upload",
           "backup.delete",
-          "clusterGroup.read",
-          "clusterGroup.leave",
-          "clusterGroup.admin",
-          "clusterGroupRequest.create",
-          "clusterGroupRequest.read",
-          "clusterGroupRequest.delete",
           "adminConfig.read",
           "adminConfig.update",
           "userConfig.read",
@@ -29755,52 +28941,6 @@
         },
         "type": "object"
       },
-      "PersonDeleteDto": {
-        "default": {},
-        "properties": {
-          "userId": {
-            "type": "string"
-          }
-        },
-        "type": "object",
-        "x-immich-history": [
-          {
-            "version": "v3.3",
-            "state": "Added"
-          },
-          {
-            "version": "v3.3",
-            "state": "Stable"
-          }
-        ],
-        "x-immich-state": "Stable"
-      },
-      "PersonOtherResponseDto": {
-        "properties": {
-          "birthDate": {
-            "nullable": true,
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/PersonUserRole"
-          },
-          "sharedById": {
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "birthDate",
-          "name",
-          "role",
-          "sharedById"
-        ],
-        "type": "object"
-      },
       "PersonResponseDto": {
         "properties": {
           "birthDate": {
@@ -29853,26 +28993,6 @@
             "description": "Person name",
             "type": "string"
           },
-          "otherPeople": {
-            "items": {
-              "$ref": "#/components/schemas/PersonOtherResponseDto"
-            },
-            "type": "array"
-          },
-          "sharedBy": {
-            "description": "Users that gave the current user access to this person",
-            "items": {
-              "$ref": "#/components/schemas/PeopleUserResponseDto"
-            },
-            "type": "array"
-          },
-          "sharedWith": {
-            "description": "Users the current user gave access to this person",
-            "items": {
-              "$ref": "#/components/schemas/PeopleUserResponseDto"
-            },
-            "type": "array"
-          },
           "thumbnailPath": {
             "description": "Thumbnail path",
             "type": "string"
@@ -29899,9 +29019,6 @@
           "id",
           "isHidden",
           "name",
-          "otherPeople",
-          "sharedBy",
-          "sharedWith",
           "thumbnailPath"
         ],
         "type": "object"
@@ -29951,108 +29068,9 @@
           "name": {
             "description": "Person name",
             "type": "string"
-          },
-          "userId": {
-            "description": "Restrict the update to the person record of this User ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-            "type": "string"
           }
         },
         "type": "object"
-      },
-      "PersonUpdateStrategy": {
-        "description": "Which person records to update when editing a person",
-        "enum": [
-          "self",
-          "everyone"
-        ],
-        "type": "string"
-      },
-      "PersonUserRole": {
-        "description": "Levels of access for managing people resources on behalf of another user.",
-        "enum": [
-          "read",
-          "write",
-          "admin"
-        ],
-        "type": "string"
-      },
-      "PersonUsersDeleteDto": {
-        "items": {
-          "properties": {
-            "personId": {
-              "description": "Person ID",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "sharedById": {
-              "description": "User ID of the user that gave access to the person",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "sharedWithId": {
-              "description": "User ID of the user that was given access to the person",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          "required": [
-            "personId",
-            "sharedWithId"
-          ],
-          "type": "object"
-        },
-        "type": "array"
-      },
-      "PersonUsersResponseDto": {
-        "items": {
-          "properties": {
-            "personId": {
-              "description": "Person ID",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "role": {
-              "$ref": "#/components/schemas/PersonUserRole",
-              "description": "Access role"
-            },
-            "sharedBy": {
-              "$ref": "#/components/schemas/UserResponseDto",
-              "description": "The user that gave access to this person"
-            },
-            "sharedById": {
-              "description": "User ID of the user that gave access to this person",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            },
-            "sharedWith": {
-              "$ref": "#/components/schemas/UserResponseDto",
-              "description": "The user that was given access to this person"
-            },
-            "sharedWithId": {
-              "description": "User ID of the user that was given access to this person",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-              "type": "string"
-            }
-          },
-          "required": [
-            "personId",
-            "sharedById",
-            "sharedWithId",
-            "sharedBy",
-            "sharedWith",
-            "role"
-          ],
-          "type": "object"
-        },
-        "type": "array"
       },
       "PinCodeChangeDto": {
         "properties": {
@@ -33016,14 +32034,6 @@
         },
         "type": "object"
       },
-      "SharingDirection": {
-        "description": "Sharing direction",
-        "enum": [
-          "shared-by",
-          "shared-with"
-        ],
-        "type": "string"
-      },
       "SignUpDto": {
         "properties": {
           "email": {
@@ -35913,8 +34923,6 @@
           "MemoryToAssetDeleteV1",
           "StackV1",
           "StackDeleteV1",
-          "PersonV1",
-          "PersonDeleteV1",
           "AssetFaceV1",
           "AssetFaceV2",
           "AssetFaceV3",
@@ -36175,93 +35183,6 @@
         ],
         "type": "object"
       },
-      "SyncPersonDeleteV1": {
-        "properties": {
-          "personId": {
-            "description": "Person ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "personId"
-        ],
-        "type": "object"
-      },
-      "SyncPersonV1": {
-        "properties": {
-          "birthDate": {
-            "description": "Birth date",
-            "example": "2024-01-01T00:00:00.000Z",
-            "format": "date-time",
-            "nullable": true,
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-            "type": "string"
-          },
-          "color": {
-            "description": "Color",
-            "nullable": true,
-            "type": "string"
-          },
-          "createdAt": {
-            "description": "Created at",
-            "example": "2024-01-01T00:00:00.000Z",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-            "type": "string"
-          },
-          "faceAssetId": {
-            "description": "Face asset ID",
-            "nullable": true,
-            "type": "string"
-          },
-          "id": {
-            "description": "Person ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "isFavorite": {
-            "description": "Is favorite",
-            "type": "boolean"
-          },
-          "isHidden": {
-            "description": "Is hidden",
-            "type": "boolean"
-          },
-          "name": {
-            "description": "Person name",
-            "type": "string"
-          },
-          "ownerId": {
-            "description": "Owner ID",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
-            "type": "string"
-          },
-          "updatedAt": {
-            "description": "Updated at",
-            "example": "2024-01-01T00:00:00.000Z",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "birthDate",
-          "color",
-          "createdAt",
-          "faceAssetId",
-          "id",
-          "isFavorite",
-          "isHidden",
-          "name",
-          "ownerId",
-          "updatedAt"
-        ],
-        "type": "object"
-      },
       "SyncRequestType": {
         "description": "Sync request type",
         "enum": [
@@ -36286,7 +35207,6 @@
           "MemoryToAssetsV2",
           "StacksV1",
           "UsersV1",
-          "PeopleV1",
           "AssetFacesV1",
           "AssetFacesV2",
           "AssetFacesV3",

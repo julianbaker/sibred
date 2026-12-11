@@ -707,7 +707,6 @@ export type PeopleResponse = {
     minimumFaces?: number;
     /** Whether people appear in web sidebar */
     sidebarWeb: boolean;
-    updateStrategy: PersonUpdateStrategy;
 };
 export type PurchaseResponse = {
     /** Date until which to hide buy button */
@@ -794,7 +793,6 @@ export type PeopleUpdate = {
     minimumFaces?: number;
     /** Whether people appear in web sidebar */
     sidebarWeb?: boolean;
-    updateStrategy?: PersonUpdateStrategy;
 };
 export type PurchaseUpdate = {
     /** Date until which to hide buy button */
@@ -1237,27 +1235,6 @@ export type ExifResponseDto = {
     /** Time zone */
     timeZone?: string | null;
 };
-export type PersonOtherResponseDto = {
-    birthDate: string | null;
-    name: string;
-    role: PersonUserRole;
-    sharedById: string;
-};
-export type PeopleUserResponseDto = {
-    avatarColor: UserAvatarColor;
-    /** User email */
-    email: string;
-    /** User ID */
-    id: string;
-    /** User name */
-    name: string;
-    /** Profile change date */
-    profileChangedAt: string;
-    /** Profile image path */
-    profileImagePath: string;
-    /** Access role */
-    role: PersonUserRole;
-};
 export type PersonResponseDto = {
     /** Person date of birth */
     birthDate: string | null;
@@ -1271,11 +1248,6 @@ export type PersonResponseDto = {
     isHidden: boolean;
     /** Person name */
     name: string;
-    otherPeople: PersonOtherResponseDto[];
-    /** Users that gave the current user access to this person */
-    sharedBy: PeopleUserResponseDto[];
-    /** Users the current user gave access to this person */
-    sharedWith: PeopleUserResponseDto[];
     /** Thumbnail path */
     thumbnailPath: string;
     /** Last update date */
@@ -1546,20 +1518,6 @@ export type ValidateAccessTokenResponseDto = {
     /** Authentication status */
     authStatus: boolean;
 };
-export type ClusterGroupRequestResponseDto = {
-    /** Cluster group the user is invited to join */
-    clusterGroupId: string;
-    /** Creation date */
-    createdAt: string;
-    /** Request ID */
-    id: string;
-    /** User the request was created for */
-    userId: string;
-};
-export type ClusterGroupRequestCreateDto = {
-    /** User to invite into the cluster group */
-    userId: string;
-};
 export type UserConfigFFmpegRealtimeDto = {
     /** Enable real-time HLS transcoding (alpha) */
     enabled: boolean;
@@ -1759,8 +1717,6 @@ export type AssetFaceCreateDto = {
     imageWidth: number;
     /** Person ID */
     personId: string;
-    /** User ID */
-    userId?: string;
     /** Face bounding box width */
     width: number;
     /** Face bounding box X coordinate */
@@ -2472,11 +2428,6 @@ export type PasskeyUpdateDto = {
     /** Passkey name */
     name: string | null;
 };
-export type PeopleDeleteDto = {
-    /** IDs to process */
-    ids: string[];
-    userId?: string;
-};
 export type PeopleResponseDto = {
     /** Whether there are more pages */
     hasNextPage?: boolean;
@@ -2513,8 +2464,6 @@ export type PeopleUpdateItem = {
     isHidden?: boolean;
     /** Person name */
     name?: string;
-    /** Restrict the update to the person record of this User ID */
-    userId?: string;
 };
 export type PeopleUpdateDto = {
     /** People to update */
@@ -2523,40 +2472,6 @@ export type PeopleUpdateDto = {
 export type MergePersonDto = {
     /** Person IDs to merge */
     ids: string[];
-};
-export type PersonUsersDeleteDto = {
-    /** Person ID */
-    personId: string;
-    /** User ID of the user that gave access to the person */
-    sharedById?: string;
-    /** User ID of the user that was given access to the person */
-    sharedWithId: string;
-}[];
-export type PersonUsersResponseDto = {
-    /** Person ID */
-    personId: string;
-    /** Access role */
-    role: PersonUserRole;
-    /** The user that gave access to this person */
-    sharedBy: UserResponseDto;
-    /** User ID of the user that gave access to this person */
-    sharedById: string;
-    /** The user that was given access to this person */
-    sharedWith: UserResponseDto;
-    /** User ID of the user that was given access to this person */
-    sharedWithId: string;
-}[];
-export type PeopleUsersUpsertDto = {
-    /** Person IDs, required when type is omitted */
-    personIds?: string[];
-    /** Role that should be applied */
-    role: PersonUserRole;
-    /** User IDs that should be given access to the person */
-    sharedWithIds: string[];
-    "type"?: PeopleUsersUpsertType;
-};
-export type PersonDeleteDto = {
-    userId?: string;
 };
 export type PersonUpdateDto = {
     /** Person date of birth */
@@ -2571,16 +2486,12 @@ export type PersonUpdateDto = {
     isHidden?: boolean;
     /** Person name */
     name?: string;
-    /** Restrict the update to the person record of this User ID */
-    userId?: string;
 };
 export type AssetFaceUpdateItem = {
     /** Asset ID */
     assetId: string;
     /** Person ID */
     personId: string;
-    /** User ID */
-    userId?: string;
 };
 export type AssetFaceUpdateDto = {
     /** Face update items */
@@ -3814,6 +3725,7 @@ export type WorkflowShareResponseDto = {
     trigger: WorkflowTrigger;
 };
 export type LicenseResponseDto = UserLicense;
+export type PeopleDeleteDto = BulkIdsDto;
 export type ReleaseEventV1 = {
     /** When the server last checked for a latest version. As an ISO timestamp */
     checkedAt: string;
@@ -4271,32 +4183,6 @@ export type SyncMemoryV2 = {
     /** Show at */
     showAt: string | null;
     "type": MemoryType;
-    /** Updated at */
-    updatedAt: string;
-};
-export type SyncPersonDeleteV1 = {
-    /** Person ID */
-    personId: string;
-};
-export type SyncPersonV1 = {
-    /** Birth date */
-    birthDate: string | null;
-    /** Color */
-    color: string | null;
-    /** Created at */
-    createdAt: string;
-    /** Face asset ID */
-    faceAssetId: string | null;
-    /** Person ID */
-    id: string;
-    /** Is favorite */
-    isFavorite: boolean;
-    /** Is hidden */
-    isHidden: boolean;
-    /** Person name */
-    name: string;
-    /** Owner ID */
-    ownerId: string;
     /** Updated at */
     updatedAt: string;
 };
@@ -5766,103 +5652,6 @@ export function validateAccessToken(opts?: Oazapfts.RequestOpts) {
     }));
 }
 /**
- * Retrieve cluster group requests
- */
-export function getClusterGroupRequests(opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: ClusterGroupRequestResponseDto[];
-    }>("/cluster-groups/requests", {
-        ...opts
-    }));
-}
-/**
- * Decline a cluster group request
- */
-export function deleteClusterGroupRequest({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/cluster-groups/requests/${encodeURIComponent(id)}`, {
-        ...opts,
-        method: "DELETE"
-    }));
-}
-/**
- * Accept a cluster group request
- */
-export function acceptClusterGroupRequest({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/cluster-groups/requests/${encodeURIComponent(id)}/accept`, {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
- * Leave a cluster group
- */
-export function leaveClusterGroup({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/cluster-groups/${encodeURIComponent(id)}/leave`, {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
- * Regenerate people of users in cluster group
- */
-export function clusterGroupRegeneratePeople({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/cluster-groups/${encodeURIComponent(id)}/regenerate-people`, {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
- * Retrieve the requests sent by a cluster group
- */
-export function getClusterGroupRequestsForGroup({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: ClusterGroupRequestResponseDto[];
-    }>(`/cluster-groups/${encodeURIComponent(id)}/requests`, {
-        ...opts
-    }));
-}
-/**
- * Create a cluster group request
- */
-export function createClusterGroupRequest({ id, clusterGroupRequestCreateDto }: {
-    id: string;
-    clusterGroupRequestCreateDto: ClusterGroupRequestCreateDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: ClusterGroupRequestResponseDto;
-    }>(`/cluster-groups/${encodeURIComponent(id)}/requests`, oazapfts.json({
-        ...opts,
-        method: "PUT",
-        body: clusterGroupRequestCreateDto
-    })));
-}
-/**
- * Retrieve the users of a cluster group
- */
-export function getClusterGroupUsers({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: UserResponseDto[];
-    }>(`/cluster-groups/${encodeURIComponent(id)}/users`, {
-        ...opts
-    }));
-}
-/**
  * Get the configuration with user visibility
  */
 export function getUserConfig(opts?: Oazapfts.RequestOpts) {
@@ -7321,27 +7110,25 @@ export function updatePasskey({ id, passkeyUpdateDto }: {
 /**
  * Delete people
  */
-export function deletePeople({ peopleDeleteDto }: {
-    peopleDeleteDto: PeopleDeleteDto;
+export function deletePeople({ bulkIdsDto }: {
+    bulkIdsDto: BulkIdsDto;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText("/people", oazapfts.json({
         ...opts,
         method: "DELETE",
-        body: peopleDeleteDto
+        body: bulkIdsDto
     })));
 }
 /**
  * Get all people
  */
-export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, withHidden }: {
+export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, size, withHidden }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
     isHidden?: boolean;
     name?: string;
     page?: number;
-    sharedById?: string;
-    sharedWithId?: string;
     size?: number;
     withHidden?: boolean;
 }, opts?: Oazapfts.RequestOpts) {
@@ -7355,8 +7142,6 @@ export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHi
         isHidden,
         name,
         page,
-        sharedById,
-        sharedWithId,
         size,
         withHidden
     }))}`, {
@@ -7409,64 +7194,15 @@ export function mergePeople({ mergePersonDto }: {
     })));
 }
 /**
- * Remove users from people
- */
-export function removeUsersFromPeople({ personUsersDeleteDto }: {
-    personUsersDeleteDto: PersonUsersDeleteDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText("/people/users", oazapfts.json({
-        ...opts,
-        method: "DELETE",
-        body: personUsersDeleteDto
-    })));
-}
-/**
- * Get people access
- */
-export function getUsersForPeople({ direction, personId, role, sharedById, sharedWithId }: {
-    direction?: SharingDirection;
-    personId?: string;
-    role?: PersonUserRole;
-    sharedById?: string;
-    sharedWithId?: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: PersonUsersResponseDto;
-    }>(`/people/users${QS.query(QS.explode({
-        direction,
-        personId,
-        role,
-        sharedById,
-        sharedWithId
-    }))}`, {
-        ...opts
-    }));
-}
-/**
- * Upsert user access
- */
-export function upsertPeopleUsers({ peopleUsersUpsertDto }: {
-    peopleUsersUpsertDto: PeopleUsersUpsertDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText("/people/users", oazapfts.json({
-        ...opts,
-        method: "PUT",
-        body: peopleUsersUpsertDto
-    })));
-}
-/**
  * Delete person
  */
-export function deletePerson({ id, personDeleteDto }: {
+export function deletePerson({ id }: {
     id: string;
-    personDeleteDto: PersonDeleteDto;
 }, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText(`/people/${encodeURIComponent(id)}`, oazapfts.json({
+    return oazapfts.ok(oazapfts.fetchText(`/people/${encodeURIComponent(id)}`, {
         ...opts,
-        method: "DELETE",
-        body: personDeleteDto
-    })));
+        method: "DELETE"
+    }));
 }
 /**
  * Get a person
@@ -9288,7 +9024,6 @@ export enum NotificationType {
     SystemMessage = "SystemMessage",
     AlbumInvite = "AlbumInvite",
     AlbumUpdate = "AlbumUpdate",
-    ClusterGroupRequest = "ClusterGroupRequest",
     Custom = "Custom"
 }
 export enum UserStatus {
@@ -9303,10 +9038,6 @@ export enum CalendarHeatmapType {
 export enum AssetOrder {
     Asc = "asc",
     Desc = "desc"
-}
-export enum PersonUpdateStrategy {
-    Self = "self",
-    Everyone = "everyone"
 }
 export enum AssetVisibility {
     Archive = "archive",
@@ -9373,12 +9104,6 @@ export enum Permission {
     BackupDownload = "backup.download",
     BackupUpload = "backup.upload",
     BackupDelete = "backup.delete",
-    ClusterGroupRead = "clusterGroup.read",
-    ClusterGroupLeave = "clusterGroup.leave",
-    ClusterGroupAdmin = "clusterGroup.admin",
-    ClusterGroupRequestCreate = "clusterGroupRequest.create",
-    ClusterGroupRequestRead = "clusterGroupRequest.read",
-    ClusterGroupRequestDelete = "clusterGroupRequest.delete",
     AdminConfigRead = "adminConfig.read",
     AdminConfigUpdate = "adminConfig.update",
     UserConfigRead = "userConfig.read",
@@ -9520,11 +9245,6 @@ export enum AssetJobName {
     RefreshMetadata = "refresh-metadata",
     RegenerateThumbnail = "regenerate-thumbnail",
     TranscodeVideo = "transcode-video"
-}
-export enum PersonUserRole {
-    Read = "read",
-    Write = "write",
-    Admin = "admin"
 }
 export enum AssetTypeEnum {
     Image = "IMAGE",
@@ -9669,13 +9389,6 @@ export enum MemoryType {
     OnThisDay = "on_this_day",
     Birthday = "birthday"
 }
-export enum SharingDirection {
-    SharedBy = "shared-by",
-    SharedWith = "shared-with"
-}
-export enum PeopleUsersUpsertType {
-    Everyone = "everyone"
-}
 export enum WorkflowType {
     AssetV1 = "AssetV1"
 }
@@ -9735,7 +9448,6 @@ export enum JobName {
     UserDeleteCheck = "UserDeleteCheck",
     UserSyncUsage = "UserSyncUsage",
     PersonCleanup = "PersonCleanup",
-    PersonFileMigration = "PersonFileMigration",
     PersonGenerateThumbnail = "PersonGenerateThumbnail",
     SessionCleanup = "SessionCleanup",
     SendMail = "SendMail",
@@ -9826,8 +9538,6 @@ export enum SyncEntityType {
     MemoryToAssetDeleteV1 = "MemoryToAssetDeleteV1",
     StackV1 = "StackV1",
     StackDeleteV1 = "StackDeleteV1",
-    PersonV1 = "PersonV1",
-    PersonDeleteV1 = "PersonDeleteV1",
     AssetFaceV1 = "AssetFaceV1",
     AssetFaceV2 = "AssetFaceV2",
     AssetFaceV3 = "AssetFaceV3",
@@ -9860,7 +9570,6 @@ export enum SyncRequestType {
     MemoryToAssetsV2 = "MemoryToAssetsV2",
     StacksV1 = "StacksV1",
     UsersV1 = "UsersV1",
-    PeopleV1 = "PeopleV1",
     AssetFacesV1 = "AssetFacesV1",
     AssetFacesV2 = "AssetFacesV2",
     AssetFacesV3 = "AssetFacesV3",

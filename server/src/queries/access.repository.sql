@@ -205,83 +205,16 @@ where
   "notification"."id" in ($1)
   and "notification"."userId" = $2
 
--- AccessRepository.clusterGroup.checkInviteAccess
+-- AccessRepository.person.checkFamilyAccess
 select
-  "cluster_group_request"."clusterGroupId"
+  "family_person"."personGroupId"
 from
-  "cluster_group_request"
+  "family_person"
+  inner join "family_member" on "family_member"."familyId" = "family_person"."familyId"
+  and "family_member"."userId" = $1
+  and "family_member"."removedAt" is null
 where
-  "cluster_group_request"."clusterGroupId" in ($1)
-  and "cluster_group_request"."userId" = $2
-
--- AccessRepository.clusterGroup.checkOwnerAccess
-select
-  "user"."clusterGroupId"
-from
-  "user"
-where
-  "user"."clusterGroupId" in ($1)
-  and "user"."id" = $2
-
--- AccessRepository.clusterGroupRequest.checkOwnerAccess
-select
-  "cluster_group_request"."id"
-from
-  "cluster_group_request"
-where
-  "cluster_group_request"."id" in ($1)
-  and "cluster_group_request"."userId" = $2
-
--- AccessRepository.clusterGroupRequest.checkGroupAccess
-select
-  "cluster_group_request"."id"
-from
-  "cluster_group_request"
-where
-  "cluster_group_request"."id" in ($1)
-  and "cluster_group_request"."clusterGroupId" = (
-    select
-      "user"."clusterGroupId"
-    from
-      "user"
-    where
-      "user"."id" = $2
-  )
-
--- AccessRepository.person.checkAccess
-select
-  "personGroupId",
-  "ownerId"
-from
-  (
-    select
-      unnest($1::uuid[]) as "personGroupId",
-      unnest($2::uuid[]) as "ownerId"
-  ) as "people"
-where
-  (
-    exists (
-      select
-        *
-      from
-        "person"
-      where
-        "people"."personGroupId" = "person"."personGroupId"
-        and "people"."ownerId" = "person"."ownerId"
-        and "person"."ownerId" = $3
-    )
-    or exists (
-      select
-        *
-      from
-        "person_user"
-      where
-        "person_user"."sharedWithId" = $4
-        and "person_user"."role" in ($5)
-        and "people"."personGroupId" = "person_user"."personGroupId"
-        and "people"."ownerId" = "person_user"."sharedById"
-    )
-  )
+  "family_person"."personGroupId" in ($2)
 
 -- AccessRepository.person.checkFaceOwnerAccess
 select

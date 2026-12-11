@@ -1103,41 +1103,6 @@ where
 order by
   "memory_asset"."updateId" asc
 
--- SyncRepository.person.getDeletes
-select
-  "id",
-  "personGroupId" as "personId"
-from
-  "person_audit" as "person_audit"
-where
-  "person_audit"."id" < $1
-  and "person_audit"."id" > $2
-  and "ownerId" = $3
-order by
-  "person_audit"."id" asc
-
--- SyncRepository.person.getUpserts
-select
-  "personGroupId" as "id",
-  "createdAt",
-  "updatedAt",
-  "ownerId",
-  "name",
-  "birthDate",
-  "isHidden",
-  "isFavorite",
-  "color",
-  "updateId",
-  "faceAssetId"
-from
-  "person" as "person"
-where
-  "person"."updateId" < $1
-  and "person"."updateId" > $2
-  and "ownerId" = $3
-order by
-  "person"."updateId" asc
-
 -- SyncRepository.stack.getDeletes
 select
   "id",

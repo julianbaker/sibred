@@ -47,11 +47,10 @@ select
               $1 as "one"
             from
               "asset_face"
-              inner join "person" on "person"."personGroupId" = "asset_face"."personGroupId"
-              and "person"."ownerId" = "asset"."ownerId"
+              inner join "family_person" on "family_person"."personGroupId" = "asset_face"."personGroupId"
             where
               "asset_face"."assetId" = "asset"."id"
-              and "person"."isHidden" = $2
+              and "family_person"."isHidden" = $2
           )
         order by
           "asset"."fileCreatedAt" asc
@@ -88,11 +87,10 @@ select
               $1 as "one"
             from
               "asset_face"
-              inner join "person" on "person"."personGroupId" = "asset_face"."personGroupId"
-              and "person"."ownerId" = "asset"."ownerId"
+              inner join "family_person" on "family_person"."personGroupId" = "asset_face"."personGroupId"
             where
               "asset_face"."assetId" = "asset"."id"
-              and "person"."isHidden" = $2
+              and "family_person"."isHidden" = $2
           )
         order by
           "asset"."fileCreatedAt" asc
@@ -137,11 +135,10 @@ select
               $1 as "one"
             from
               "asset_face"
-              inner join "person" on "person"."personGroupId" = "asset_face"."personGroupId"
-              and "person"."ownerId" = "asset"."ownerId"
+              inner join "family_person" on "family_person"."personGroupId" = "asset_face"."personGroupId"
             where
               "asset_face"."assetId" = "asset"."id"
-              and "person"."isHidden" = $2
+              and "family_person"."isHidden" = $2
           )
         order by
           "asset"."fileCreatedAt" asc
@@ -179,11 +176,10 @@ select
               $1 as "one"
             from
               "asset_face"
-              inner join "person" on "person"."personGroupId" = "asset_face"."personGroupId"
-              and "person"."ownerId" = "asset"."ownerId"
+              inner join "family_person" on "family_person"."personGroupId" = "asset_face"."personGroupId"
             where
               "asset_face"."assetId" = "asset"."id"
-              and "person"."isHidden" = $2
+              and "family_person"."isHidden" = $2
           )
         order by
           "asset"."fileCreatedAt" asc
