@@ -191,7 +191,6 @@ const user = (overrides: Partial<UserAdminResponseDto> = {}): UserAdminResponseD
   const createdAt = pastDate(730);
   return {
     id: crypto.randomUUID(),
-    clusterGroupId: crypto.randomUUID(),
     email: 'admin@immich.cloud',
     name: 'Immich Admin',
     profileImagePath: '',
