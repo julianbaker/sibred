@@ -6,7 +6,7 @@ If an `internal/` folder exists, it is the maintainers' private planning repo. R
 
 ## Rules
 - Never touch a production server, its database or its photo folders. Work only with local copies.
-- Keep fork changes isolated so upstream merges stay easy: fork code in `server/src/family/` and `web/src/lib/family/`, own additive migrations, a `FAMILY_ENABLED` flag. Every upstream file you change gets a line in `family/upstream-touches.md` saying why.
+- This fork is family-first (owner decision 2026-12-11): one server is one family, and the product is built for that, not kept compatible with stock Immich's per-user model. Change upstream files where the family design needs it, and list every upstream file you change in `family/upstream-touches.md` with the reason. Fork-only code still goes in `server/src/family/` and `web/src/lib/family/`, with its own migrations. Merge upstream only for features that fit the family design, ML models and security fixes, and expect conflicts in the files that file lists.
 - Public fork docs live in `family/`.
 - The Flutter app, upstream's docs site, the command-line uploader and Immich's release tooling were removed; `family/REMOVED_UPSTREAM` lists them. Don't bring them back. The fork's iPhone app is a separate repo.
 - AGPL-3.0: keep license headers. No telemetry, no new third-party services. Secrets only in env files, never in the repo.
