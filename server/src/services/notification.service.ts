@@ -424,7 +424,9 @@ export class NotificationService extends BaseService {
     const ids = new Set([id]);
     const owned = await this.accessRepository.album.checkOwnerAccess(recipientId, ids);
     const shared = await this.accessRepository.album.checkSharedAlbumAccess(recipientId, ids, AlbumUserRole.Viewer);
-    const stillOnAlbum = owned.has(id) || shared.has(id);
+    // family fork: an album published to the family reaches every current member, with no rows of their own
+    const published = await this.accessRepository.family.checkPublishedAlbumAccess(recipientId, ids);
+    const stillOnAlbum = owned.has(id) || shared.has(id) || published.has(id);
     if (!stillOnAlbum) {
       return JobStatus.Skipped;
     }

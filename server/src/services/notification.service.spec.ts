@@ -483,6 +483,31 @@ describe(NotificationService.name, () => {
       expect(mocks.systemMetadata.get).not.toHaveBeenCalled();
     });
 
+    it('should reach a member of the family through an album published to it, with no album row', async () => {
+      const user = UserFactory.create();
+      const album = AlbumFactory.create();
+      mocks.album.getById.mockResolvedValue(getForAlbum(album));
+      mocks.user.get.mockResolvedValue(user);
+      mocks.access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set([album.id]));
+      mocks.notification.create.mockResolvedValue(notificationStub.albumEvent);
+      mocks.email.renderEmail.mockResolvedValue({ html: '', text: '' });
+      mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([]);
+
+      await sut.handleAlbumUpdate({ id: album.id, recipientId: user.id });
+      expect(mocks.access.family.checkPublishedAlbumAccess).toHaveBeenCalledWith(user.id, new Set([album.id]));
+      expect(mocks.notification.create).toHaveBeenCalled();
+    });
+
+    it('should skip someone with no album row and no published album', async () => {
+      const user = UserFactory.create();
+      const album = AlbumFactory.create();
+      mocks.album.getById.mockResolvedValue(getForAlbum(album));
+      mocks.user.get.mockResolvedValue(user);
+
+      await expect(sut.handleAlbumUpdate({ id: album.id, recipientId: user.id })).resolves.toBe(JobStatus.Skipped);
+      expect(mocks.notification.create).not.toHaveBeenCalled();
+    });
+
     it('should skip recipient that could not be looked up', async () => {
       const album = AlbumFactory.from().albumUser({ userId: 'non-existent' }).build();
       mocks.album.getById.mockResolvedValue(getForAlbum(album));

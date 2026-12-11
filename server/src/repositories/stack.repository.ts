@@ -9,7 +9,7 @@ import { StackTable } from 'src/schema/tables/stack.table.js';
 import { asUuid, withDefaultVisibility } from 'src/utils/database.js';
 
 export interface StackSearch {
-  ownerId: string;
+  ownerId?: string;
   primaryAssetId?: string;
 }
 
@@ -56,7 +56,7 @@ export class StackRepository {
       .selectFrom('stack')
       .selectAll('stack')
       .select(withAssets)
-      .where('stack.ownerId', '=', query.ownerId)
+      .$if(!!query.ownerId, (eb) => eb.where('stack.ownerId', '=', query.ownerId!))
       .$if(!!query.primaryAssetId, (eb) => eb.where('stack.primaryAssetId', '=', query.primaryAssetId!))
       .execute();
   }

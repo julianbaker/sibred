@@ -10,10 +10,15 @@ import { UUIDAssetIDParamDto } from 'src/validation.js';
 @Injectable()
 export class StackService extends BaseService {
   async search(auth: AuthDto, dto: StackSearchDto): Promise<StackResponseDto[]> {
-    const stacks = await this.stackRepository.search({
-      ownerId: auth.user.id,
-      primaryAssetId: dto.primaryAssetId,
-    });
+    // family fork: a stack is found by a primary photo you may read, whoever uploaded it
+    let ownerId: string | undefined = auth.user.id;
+    if (dto.primaryAssetId) {
+      const readable = await this.checkAccess({ auth, permission: Permission.AssetRead, ids: [dto.primaryAssetId] });
+      if (readable.has(dto.primaryAssetId)) {
+        ownerId = undefined;
+      }
+    }
+    const stacks = await this.stackRepository.search({ ownerId, primaryAssetId: dto.primaryAssetId });
 
     return stacks.map((stack) => mapStack(stack, { auth }));
   }
