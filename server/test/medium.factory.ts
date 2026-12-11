@@ -19,6 +19,7 @@ import {
   SyncEntityType,
   SyncRequestType,
 } from 'src/enum.js';
+import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ActivityRepository } from 'src/repositories/activity.repository.js';
@@ -175,8 +176,11 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
   }
 
   async newUser(dto: Partial<Insertable<UserTable>> = {}) {
-    // one server is one recognition scope
-    const clusterGroupId = dto.clusterGroupId ?? (await this.get(ClusterGroupRepository).getOrCreateScope());
+    // a server has one recognition scope, but most specs want their users apart (what a spec syncs or lists is
+    // scoped by it), so each user gets a scope of their own unless the spec passes one
+    const clusterGroupId =
+      dto.clusterGroupId ??
+      (await this.database.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow()).id;
     const user = mediumFactory.userInsert({ ...dto, clusterGroupId });
     const result = await this.get(UserRepository).create(user);
     return { user, result };
@@ -328,7 +332,6 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
   ) {
     const { familyId: givenFamilyId, ownerId, birthDate, ...values } = dto;
     let familyId = givenFamilyId;
-    let clusterGroupId: string | undefined;
     if (!familyId) {
       if (!ownerId) {
         throw new Error('newPerson needs a familyId or an ownerId');
@@ -338,13 +341,24 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
       if (membership) {
         familyId = membership.familyId;
       } else {
-        const scope = await this.get(ClusterGroupRepository).getOrCreateScope();
-        familyId = (await familyRepository.createFamilyWithAdmin(scope, undefined, ownerId)).id;
+        // a server is one family: the first person to need one starts it, everyone after joins it
+        const existing = await familyRepository.getAnyFamily();
+        if (existing) {
+          familyId = existing.id;
+          await this.database
+            .insertInto('family_member')
+            .values({ userId: ownerId, familyId, role: FamilyRole.Member })
+            .onConflict((oc) => oc.doNothing())
+            .execute();
+        } else {
+          const owner = await this.database.selectFrom('user').select('clusterGroupId').where('id', '=', ownerId).executeTakeFirstOrThrow();
+          familyId = (await familyRepository.createFamilyWithAdmin(owner.clusterGroupId, undefined, ownerId)).id;
+        }
       }
     }
-    clusterGroupId = (
-      await this.database.selectFrom('family').select('clusterGroupId').where('id', '=', familyId).executeTakeFirstOrThrow()
-    ).clusterGroupId;
+    const { clusterGroupId } = await this.database
+      .selectFrom('family').select('clusterGroupId').where('id', '=', familyId)
+      .executeTakeFirstOrThrow();
 
     const personGroupId = values.personGroupId ?? (
       await this.database.insertInto('person_group').values({ clusterGroupId }).returning('id').executeTakeFirstOrThrow()

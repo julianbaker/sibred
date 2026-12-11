@@ -2,8 +2,10 @@ import { NotFoundException } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { DateTime } from 'luxon';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
-import { AssetFaceCreateDto, PersonSearchDto, PersonUserRole } from 'src/dtos/person.dto.js';
-import { AssetFileType, JobName } from 'src/enum.js';
+import { AssetFaceCreateDto } from 'src/dtos/person.dto.js';
+import { AssetFileType, JobName, SourceType } from 'src/enum.js';
+import { RelationType } from 'src/family/family-relations.js';
+import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetEditRepository } from 'src/repositories/asset-edit.repository.js';
@@ -11,473 +13,475 @@ import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MachineLearningRepository } from 'src/repositories/machine-learning.repository.js';
-import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { SearchRepository } from 'src/repositories/search.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { PersonService } from 'src/services/person.service.js';
-import { newMediumService } from 'test/medium.factory.js';
+import { MediumTestContext, newMediumService } from 'test/medium.factory.js';
 import { factory, newUuid } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
 const setup = (db?: Kysely<DB>) => {
-  return newMediumService(PersonService, {
+  const result = newMediumService(PersonService, {
     database: db || defaultDatabase,
     real: [
       AccessRepository,
       AssetJobRepository,
-      // sibred: person clean-up always asks the family which people to keep
       FamilyRepository,
       ConfigRepository,
+      CryptoRepository,
       DatabaseRepository,
       PersonRepository,
-      PersonUserRepository,
       AssetRepository,
       AssetEditRepository,
+      SearchRepository,
       SystemMetadataRepository,
       UserRepository,
       ClusterGroupRepository,
     ],
     mock: [JobRepository, LoggingRepository, StorageRepository, MachineLearningRepository],
   });
+  result.ctx.getMock(JobRepository).queue.mockResolvedValue();
+  result.ctx.getMock(JobRepository).queueAll.mockResolvedValue();
+  result.ctx.getMock(StorageRepository).unlink.mockResolvedValue();
+  return result;
+};
+
+type Ctx = MediumTestContext<typeof PersonService>;
+
+/** An admin, a member and a viewer of one family, all in the server's one recognition scope. */
+const newFamily = async (ctx: Ctx, roles: FamilyRole[] = [FamilyRole.Admin, FamilyRole.Member, FamilyRole.Viewer]) => {
+  const clusterGroupId = await ctx.get(ClusterGroupRepository).getOrCreateScope();
+  const users = [];
+  for (const role of roles) {
+    users.push({ ...(await ctx.newUser({ clusterGroupId })).user, role });
+  }
+  const family = await ctx.database
+    .insertInto('family')
+    .values({ clusterGroupId })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await ctx.database
+    .insertInto('family_member')
+    .values(users.map((user) => ({ userId: user.id, familyId: family.id, role: user.role })))
+    .execute();
+  return {
+    familyId: family.id,
+    clusterGroupId,
+    users,
+    auths: users.map((user) => factory.auth({ user })),
+  };
+};
+
+/** A unit vector: faces on the same axis are the same person, faces on different axes never match. */
+const embedding = (axis: number) => '[' + Array.from({ length: 512 }, (_, index) => (index === axis ? 1 : 0)) + ']';
+
+const addFace = async (
+  ctx: Ctx,
+  { ownerId, axis, personGroupId = null, sourceType = SourceType.MachineLearning }: {
+    ownerId: string;
+    axis: number;
+    personGroupId?: string | null;
+    sourceType?: SourceType;
+  },
+) => {
+  const { asset } = await ctx.newAsset({ ownerId });
+  const id = factory.uuid();
+  await ctx.database.insertInto('asset_face').values({ id, assetId: asset.id, sourceType, personGroupId }).execute();
+  await ctx.database.insertInto('face_search').values({ faceId: id, embedding: embedding(axis) }).execute();
+  return id;
+};
+
+const countRows = async (ctx: Ctx) => {
+  const count = async (table: 'person_group' | 'family_person') =>
+    Number(
+      (await ctx.database.selectFrom(table).select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+    );
+  return { groups: await count('person_group'), people: await count('family_person') };
 };
 
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
+beforeEach(async () => {
+  process.env.IMMICH_FAMILY_ENABLED = 'true';
+  // the database is shared by the specs of this file: start from no people and no faces
+  await defaultDatabase.deleteFrom('family').execute();
+  await defaultDatabase.deleteFrom('person_group').execute();
+  await defaultDatabase.deleteFrom('asset_face').execute();
+});
+
+afterEach(() => {
+  delete process.env.IMMICH_FAMILY_ENABLED;
+});
+
 describe(PersonService.name, () => {
-  describe('reassignFaces', () => {
-    it('should require access to the person the auth user is assigning to', async () => {
+  describe('access', () => {
+    it('refuses someone who is in no family', async () => {
       const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id });
+      const { familyId } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      const { user: stranger } = await ctx.newUser();
 
-      await expect(sut.reassignFaces(factory.auth({ user }), person.personGroupId, { data: [] })).rejects.toThrow(
-        'Not found or no person.update access',
-      );
-    });
-
-    it('should allow person owner access', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-
-      await expect(sut.reassignFaces(factory.auth({ user }), person.personGroupId, { data: [] })).resolves.toEqual([]);
-    });
-
-    it('should not allow shared read only access', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id });
-      await ctx.newPersonUser({
-        personGroupId: person.personGroupId,
-        sharedById: user2.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Read,
-      });
-
+      await expect(sut.getById(factory.auth({ user: stranger }), personGroupId)).rejects.toThrow();
       await expect(
-        sut.reassignFaces(factory.auth({ user }), person.personGroupId, {
-          data: [{ personId: person.personGroupId, userId: user2.id, assetId: newUuid() }],
-        }),
-      ).rejects.toThrow('Not found or no person.update access');
+        sut.getAll(factory.auth({ user: stranger }), { page: 1, size: 10 }),
+      ).rejects.toThrow('not in a family');
     });
 
-    it('should allow shared write access', async () => {
+    it('refuses a removed member', async () => {
       const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id });
-      await ctx.newPersonUser({
-        personGroupId: person.personGroupId,
-        sharedById: user2.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Write,
-      });
+      const { familyId, users, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[1].id).execute();
 
-      await expect(
-        sut.reassignFaces(factory.auth({ user }), person.personGroupId, {
-          data: [{ personId: person.personGroupId, userId: user2.id, assetId: newUuid() }],
-        }),
-      ).resolves.toEqual([expect.objectContaining({ id: person.personGroupId })]);
+      await expect(sut.getById(auths[1], personGroupId)).rejects.toThrow();
     });
   });
 
-  describe('getAll', () => {
-    it('should filter by sharing direction and user', async () => {
-      const { ctx, sut } = setup(await getKyselyDB());
-      const { user: user1 } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser({ clusterGroupId: user1.clusterGroupId });
-      const { user: user3 } = await ctx.newUser({ clusterGroupId: user1.clusterGroupId });
-      const { asset } = await ctx.newAsset({ ownerId: user1.id });
+  describe('getAll and getById', () => {
+    it('lists the same people for every member, counting the faces of all of them', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId });
+      await addFace(ctx, { ownerId: users[1].id, axis: 1, personGroupId });
 
-      const { person: sharedByMe } = await ctx.newPerson({ ownerId: user1.id, name: 'Shared by me' });
-      const { person: notShared } = await ctx.newPerson({ ownerId: user1.id, name: 'Not shared' });
-      const { person: sharedWithMe } = await ctx.newPerson({ ownerId: user3.id, name: 'Shared with me' });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: sharedByMe.personGroupId });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: notShared.personGroupId });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: sharedWithMe.personGroupId });
-      await ctx.newPersonUser({
-        personGroupId: sharedByMe.personGroupId,
-        sharedById: user1.id,
-        sharedWithId: user2.id,
-      });
-      await ctx.newPersonUser({
-        personGroupId: sharedWithMe.personGroupId,
-        sharedById: user3.id,
-        sharedWithId: user1.id,
-      });
-
-      const auth = factory.auth({ user: user1 });
-      const getIds = async (dto: Partial<PersonSearchDto>) => {
-        const { people, total } = await sut.getAll(auth, { page: 1, size: 10, ...dto });
-        expect(total).toBe(people.length);
-        return people.map(({ id }) => id).toSorted();
-      };
-
-      await expect(getIds({})).resolves.toEqual(
-        [sharedByMe.personGroupId, notShared.personGroupId, sharedWithMe.personGroupId].toSorted(),
-      );
-      await expect(getIds({ sharedById: user1.id })).resolves.toEqual([sharedByMe.personGroupId]);
-      await expect(getIds({ sharedWithId: user2.id })).resolves.toEqual([sharedByMe.personGroupId]);
-      await expect(getIds({ sharedWithId: user3.id })).resolves.toEqual([]);
-      await expect(getIds({ sharedWithId: user1.id })).resolves.toEqual([sharedWithMe.personGroupId]);
-      await expect(getIds({ sharedById: user3.id })).resolves.toEqual([sharedWithMe.personGroupId]);
-      await expect(getIds({ sharedById: user2.id })).resolves.toEqual([]);
-    });
-
-    it('should filter by favorite and hidden', async () => {
-      const { ctx, sut } = setup(await getKyselyDB());
-      const { user } = await ctx.newUser();
-      const { asset } = await ctx.newAsset({ ownerId: user.id });
-      const { person: favorite } = await ctx.newPerson({ ownerId: user.id, isFavorite: true });
-      const { person: hidden } = await ctx.newPerson({ ownerId: user.id, isHidden: true });
-      const { person: neither } = await ctx.newPerson({ ownerId: user.id });
-      for (const person of [favorite, hidden, neither]) {
-        await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+      for (const auth of auths) {
+        const { people } = await sut.getAll(auth, { page: 1, size: 10 });
+        expect(people.map((person) => person.id)).toEqual([personGroupId]);
+        expect(await sut.getById(auth, personGroupId)).toEqual(expect.objectContaining({ name: 'Amy' }));
       }
-
-      const auth = factory.auth({ user });
-      const getIds = async (dto: Partial<PersonSearchDto>) => {
-        const { people, total } = await sut.getAll(auth, { page: 1, size: 10, withHidden: true, ...dto });
-        expect(total).toBe(people.length);
-        return people.map(({ id }) => id).toSorted();
-      };
-
-      await expect(getIds({ isFavorite: true })).resolves.toEqual([favorite.personGroupId]);
-      await expect(getIds({ isFavorite: false })).resolves.toEqual(
-        [hidden.personGroupId, neither.personGroupId].toSorted(),
-      );
-      await expect(getIds({ isHidden: true })).resolves.toEqual([hidden.personGroupId]);
-      await expect(getIds({ isHidden: false })).resolves.toEqual(
-        [favorite.personGroupId, neither.personGroupId].toSorted(),
-      );
-      await expect(getIds({ isFavorite: true, isHidden: true })).resolves.toEqual([]);
     });
 
-    it('should include hidden people when filtering by isHidden without withHidden', async () => {
-      const { ctx, sut } = setup(await getKyselyDB());
-      const { user } = await ctx.newUser();
-      const { asset } = await ctx.newAsset({ ownerId: user.id });
-      const { person: hidden } = await ctx.newPerson({ ownerId: user.id, isHidden: true });
-      const { person: visible } = await ctx.newPerson({ ownerId: user.id });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: hidden.personGroupId });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: visible.personGroupId });
-
-      const auth = factory.auth({ user });
-
-      await expect(sut.getAll(auth, { page: 1, size: 10, isHidden: true })).resolves.toEqual(
-        expect.objectContaining({ people: [expect.objectContaining({ id: hidden.personGroupId })], total: 1 }),
-      );
-      await expect(sut.getAll(auth, { page: 1, size: 10, isHidden: false })).resolves.toEqual(
-        expect.objectContaining({ people: [expect.objectContaining({ id: visible.personGroupId })], total: 1 }),
-      );
-    });
-  });
-
-  describe('getById', () => {
-    it('should require person.read access', async () => {
+    it('serves one thumbnail per person, the same to every member', async () => {
       const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id });
+      const { familyId, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await ctx.get(PersonRepository).update(personGroupId, { thumbnailPath: '/data/thumbs/people/am/y.jpeg' });
 
-      await expect(sut.getById(factory.auth(), person.personGroupId)).rejects.toThrow(
-        'Not found or no person.read access',
-      );
+      const paths = await Promise.all(auths.map((auth) => sut.getThumbnail(auth, personGroupId)));
+
+      expect(new Set(paths.map((response) => response.path))).toEqual(new Set(['/data/thumbs/people/am/y.jpeg']));
     });
 
-    it('should return own version of shared person but copy over a shared name and birth date', async () => {
+    it('fails to serve a thumbnail when there is none', async () => {
       const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id, name: "User2's person", birthDate: new Date() });
-      await ctx.newPersonUser({ personGroupId: person.personGroupId, sharedById: user2.id, sharedWithId: user.id });
+      const { familyId, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
 
-      await expect(sut.getById(factory.auth({ user }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({
-          id: person.personGroupId,
-          name: person.name,
-          birthDate: expect.any(String),
-          otherPeople: [expect.objectContaining({ sharedById: user2.id })],
-        }),
-      );
-    });
-
-    it('should include the users the person is shared by and shared with', async () => {
-      const { ctx, sut } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      await ctx.newPersonUser({
-        personGroupId: person.personGroupId,
-        sharedById: owner.id,
-        sharedWithId: user1.id,
-        role: PersonUserRole.Write,
-      });
-
-      await expect(sut.getById(factory.auth({ user: owner }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({
-          sharedBy: [],
-          sharedWith: [expect.objectContaining({ id: user1.id, email: user1.email, role: PersonUserRole.Write })],
-        }),
-      );
-      await expect(sut.getById(factory.auth({ user: user1 }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({
-          sharedBy: [expect.objectContaining({ id: owner.id, email: owner.email, role: PersonUserRole.Write })],
-          sharedWith: [],
-        }),
-      );
-    });
-  });
-
-  describe('getThumbnail', () => {
-    it('should require person.read access', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-
-      await expect(sut.getThumbnail(factory.auth(), person.personGroupId)).rejects.toThrow(
-        'Not found or no person.read access',
-      );
-    });
-
-    it('should return own thumbnail path', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-
-      await expect(sut.getThumbnail(factory.auth({ user }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ path: person.thumbnailPath }),
-      );
-    });
-
-    it('should fall back to shared thumbnail path', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id });
-      await ctx.newPersonUser({ personGroupId: person.personGroupId, sharedById: user2.id, sharedWithId: user.id });
-
-      await expect(sut.getThumbnail(factory.auth({ user }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ path: person.thumbnailPath }),
-      );
-    });
-
-    it('should fail if there is no (shared) thumbnail available', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id, thumbnailPath: undefined });
-      await ctx.newPerson({ ownerId: user2.id, personGroupId: person.personGroupId });
-
-      await expect(sut.getThumbnail(factory.auth({ user }), person.personGroupId)).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(sut.getThumbnail(auths[0], personGroupId)).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 
   describe('update', () => {
-    it('should throw an error when there is no access', async () => {
+    it('hides a person for the whole family, and stars one for the member only', async () => {
       const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user2.id });
+      const { familyId, users, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId });
 
-      await expect(sut.update(factory.auth({ user }), person.personGroupId, { name: 'New name' })).rejects.toThrow(
-        'Not found or no person.update access',
+      await sut.update(auths[1], personGroupId, { isHidden: true, isFavorite: true });
+
+      const admin = await sut.getById(auths[0], personGroupId);
+      const member = await sut.getById(auths[1], personGroupId);
+      expect(admin).toEqual(expect.objectContaining({ isHidden: true, isFavorite: false }));
+      expect(member).toEqual(expect.objectContaining({ isHidden: true, isFavorite: true }));
+      expect((await sut.getAll(auths[0], { page: 1, size: 10 })).people).toEqual([]);
+      expect((await sut.getAll(auths[2], { page: 1, size: 10 })).people).toEqual([]);
+    });
+
+    it('lets a viewer star a person, but not name, hide or date them', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      const viewer = auths[2];
+
+      await expect(sut.update(viewer, personGroupId, { name: 'Changed' })).rejects.toThrow();
+      await expect(sut.update(viewer, personGroupId, { isHidden: true })).rejects.toThrow();
+      await expect(sut.update(viewer, personGroupId, { birthDate: '2000-01-01' })).rejects.toThrow();
+      await expect(sut.update(viewer, personGroupId, { isFavorite: true })).resolves.toEqual(
+        expect.objectContaining({ name: 'Amy', isHidden: false, isFavorite: true }),
       );
     });
 
-    it('should update the name and birth date for every user with write access', async () => {
+    it('names a person for everyone', async () => {
       const { ctx, sut } = setup();
-      const personRepo = ctx.get(PersonRepository);
-      const { user } = await ctx.newUser();
-      const { user: writer } = await ctx.newUser();
-      const { user: reader } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: writer.id, name: 'Old name' });
-      const { personGroupId } = person;
-      await ctx.newPerson({ ownerId: reader.id, personGroupId, name: 'Old name' });
-      await ctx.newPersonUser({
-        personGroupId,
-        sharedById: writer.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Write,
-      });
-      await ctx.newPersonUser({
-        personGroupId,
-        sharedById: reader.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Read,
-      });
+      const { familyId, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, {});
 
-      await expect(
-        sut.update(factory.auth({ user }), personGroupId, { name: 'New name', birthDate: '2000-01-01' }),
-      ).resolves.toEqual(expect.objectContaining({ name: 'New name', birthDate: '2000-01-01' }));
+      await sut.update(auths[1], personGroupId, { name: 'Amy', birthDate: '1960-02-20' });
 
-      await expect(personRepo.getByGroupId({ ownerId: user.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'New name', birthDate: new Date('2000-01-01') }),
-      );
-      await expect(personRepo.getByGroupId({ ownerId: writer.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'New name', birthDate: new Date('2000-01-01') }),
-      );
-      await expect(personRepo.getByGroupId({ ownerId: reader.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'Old name', birthDate: null }),
-      );
+      for (const auth of auths) {
+        expect(await sut.getById(auth, personGroupId)).toEqual(
+          expect.objectContaining({ name: 'Amy', birthDate: '1960-02-20' }),
+        );
+      }
+    });
+  });
+
+  describe('create', () => {
+    it('creates one family person and its person group, and nothing per member', async () => {
+      const { ctx, sut } = setup();
+      const { auths } = await newFamily(ctx);
+
+      const person = await sut.create(auths[1], { name: 'New', isFavorite: true });
+
+      expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
+      expect(person).toEqual(expect.objectContaining({ name: 'New', isFavorite: true }));
+      expect(await sut.getById(auths[0], person.id)).toEqual(expect.objectContaining({ isFavorite: false }));
     });
 
-    it('should only update the specified user when userId is provided', async () => {
+    it('is refused for a viewer', async () => {
       const { ctx, sut } = setup();
-      const personRepo = ctx.get(PersonRepository);
-      const { user } = await ctx.newUser();
-      const { user: writer } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: writer.id, name: 'Old name' });
-      const { personGroupId } = person;
-      await ctx.newPersonUser({
-        personGroupId,
-        sharedById: writer.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Write,
-      });
+      const { auths } = await newFamily(ctx);
 
-      await expect(
-        sut.update(factory.auth({ user }), personGroupId, { name: 'New name', userId: writer.id }),
-      ).resolves.toEqual(expect.objectContaining({ name: 'New name' }));
+      await expect(sut.create(auths[2], { name: 'New' })).rejects.toThrow();
+      expect(await countRows(ctx)).toEqual({ groups: 0, people: 0 });
+    });
+  });
 
-      await expect(personRepo.getByGroupId({ ownerId: writer.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'New name' }),
-      );
-      await expect(personRepo.getByGroupId({ ownerId: user.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'Old name' }),
-      );
+  describe('reassignFaces', () => {
+    it('lets a member move a face of another member to a person', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id });
+
+      await sut.reassignFacesById(auths[0], personGroupId, { id: assetFace.id });
+
+      const face = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', assetFace.id).executeTakeFirstOrThrow();
+      expect(face.personGroupId).toBe(personGroupId);
     });
 
-    it('should only update personal properties for the current user', async () => {
+    it('is refused for a viewer', async () => {
       const { ctx, sut } = setup();
-      const personRepo = ctx.get(PersonRepository);
-      const { user } = await ctx.newUser();
-      const { user: writer } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: writer.id, name: 'Old name' });
-      const { personGroupId } = person;
-      await ctx.newPersonUser({
-        personGroupId,
-        sharedById: writer.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Write,
-      });
+      const { familyId, users, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id });
 
-      await expect(
-        sut.update(factory.auth({ user }), personGroupId, { name: 'New name', isFavorite: true, isHidden: true }),
-      ).resolves.toEqual(expect.objectContaining({ name: 'New name', isFavorite: true, isHidden: true }));
-
-      await expect(personRepo.getByGroupId({ ownerId: writer.id, personGroupId })).resolves.toEqual(
-        expect.objectContaining({ name: 'New name', isFavorite: false, isHidden: false }),
-      );
-    });
-
-    it('should not allow personal properties to be updated for another user', async () => {
-      const { ctx, sut } = setup();
-      const { user } = await ctx.newUser();
-      const { user: writer } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: writer.id });
-      const { personGroupId } = person;
-      await ctx.newPersonUser({
-        personGroupId,
-        sharedById: writer.id,
-        sharedWithId: user.id,
-        role: PersonUserRole.Write,
-      });
-
-      await expect(
-        sut.update(factory.auth({ user }), personGroupId, { isFavorite: true, userId: writer.id }),
-      ).rejects.toThrow('Only name and birthDate can be updated for other users');
+      await expect(sut.reassignFacesById(auths[2], personGroupId, { id: assetFace.id })).rejects.toThrow();
     });
   });
 
   describe('delete', () => {
-    it('should throw an error when there is no access', async () => {
-      const { sut } = setup();
-      const auth = factory.auth();
-      const personId = factory.uuid();
-      await expect(sut.delete(auth, personId, {})).rejects.toThrow('Not found or no person.delete access');
+    it('deletes a person for the family, and refuses someone in the family tree', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [lonely, related, other] = [
+        await repository.createPerson(familyId, { name: 'Lonely' }),
+        await repository.createPerson(familyId, { name: 'Related' }),
+        await repository.createPerson(familyId, { name: 'Other' }),
+      ];
+      await ctx.database
+        .insertInto('family_relation')
+        .values({ familyId, personGroupId: related, relatedPersonGroupId: other, type: RelationType.Friend, createdById: users[0].id })
+        .execute();
+
+      await expect(sut.delete(auths[1], related)).rejects.toThrow('family tree');
+      await sut.delete(auths[1], lonely);
+
+      expect(await ctx.database.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', lonely).execute()).toEqual([]);
+      expect(await ctx.database.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', related).execute()).toHaveLength(1);
     });
 
-    it('should delete the person', async () => {
-      const { sut, ctx } = setup();
-      const personRepo = ctx.get(PersonRepository);
-      const storageMock = ctx.getMock(StorageRepository);
-      const { user } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-      const auth = factory.auth({ user });
-      storageMock.unlink.mockResolvedValue();
+    it('is refused for a viewer', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, auths } = await newFamily(ctx);
+      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
 
-      await expect(personRepo.getByGroupId(person)).resolves.toEqual(
-        expect.objectContaining({ personGroupId: person.personGroupId }),
-      );
-      await expect(sut.delete(auth, person.personGroupId, {})).resolves.toBeUndefined();
-      await expect(personRepo.getByGroupId(person)).resolves.toBeUndefined();
-
-      expect(storageMock.unlink).toHaveBeenCalledWith(person.thumbnailPath);
+      await expect(sut.delete(auths[2], personGroupId)).rejects.toThrow();
     });
   });
 
-  describe('deleteAll', () => {
-    it('should throw an error when there is no access', async () => {
-      const { sut } = setup();
-      const auth = factory.auth();
-      const personId = factory.uuid();
-      await expect(sut.deleteAll(auth, { ids: [personId] })).rejects.toThrow('Not found or no person.delete access');
+  describe('mergePeople', () => {
+    it('folds faces, relations, cover and favorites into the first person, for the whole family', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [target, source, friend] = [
+        await repository.createPerson(familyId, { name: 'Amy' }),
+        await repository.createPerson(familyId, { name: 'Amelia' }),
+        await repository.createPerson(familyId, { name: 'Friend' }),
+      ];
+      const sourceFace = await addFace(ctx, { ownerId: users[1].id, axis: 1, personGroupId: source });
+      await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId: target });
+      await repository.update(source, { faceAssetId: sourceFace, thumbnailPath: '/data/thumbs/people/so/urce.jpeg' });
+      await ctx.database
+        .insertInto('family_relation')
+        .values({ familyId, personGroupId: source, relatedPersonGroupId: friend, type: RelationType.Friend, createdById: users[0].id })
+        .execute();
+      await repository.setFavorite(users[1].id, source, true);
+      await repository.setFavorite(users[0].id, target, true);
+
+      const results = await sut.mergePeople(auths[1], { ids: [target, source] });
+
+      expect(results).toEqual([
+        { id: target, success: true },
+        { id: source, success: true },
+      ]);
+      const people = await ctx.database.selectFrom('family_person').select(['personGroupId', 'faceAssetId', 'thumbnailPath']).execute();
+      expect(people.map((person) => person.personGroupId).sort()).toEqual([target, friend].sort());
+      // the target had no cover, so it took the source's, picture file and all
+      expect(people.find((person) => person.personGroupId === target)).toEqual(
+        expect.objectContaining({ faceAssetId: sourceFace, thumbnailPath: '/data/thumbs/people/so/urce.jpeg' }),
+      );
+      const faces = await ctx.database.selectFrom('asset_face').select('personGroupId').execute();
+      expect(faces.every((face) => face.personGroupId === target)).toBe(true);
+      const relations = await ctx.database.selectFrom('family_relation').select(['personGroupId', 'relatedPersonGroupId']).execute();
+      expect(relations).toEqual([{ personGroupId: target, relatedPersonGroupId: friend }]);
+      const favorites = await ctx.database.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
+      expect(favorites.map((favorite) => [favorite.userId, favorite.personGroupId]).sort()).toEqual(
+        [
+          [users[0].id, target],
+          [users[1].id, target],
+        ].sort(),
+      );
+      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', source).execute()).toEqual([]);
     });
 
-    it('should delete the person', async () => {
-      const { sut, ctx } = setup();
-      const storageMock = ctx.getMock(StorageRepository);
-      const personRepo = ctx.get(PersonRepository);
-      const { user } = await ctx.newUser();
-      const { person: person1 } = await ctx.newPerson({ ownerId: user.id });
-      const { person: person2 } = await ctx.newPerson({ ownerId: user.id });
-      const auth = factory.auth({ user });
-      storageMock.unlink.mockResolvedValue();
+    it('is refused for a viewer', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, auths } = await newFamily(ctx);
+      const repository = ctx.get(PersonRepository);
+      const [target, source] = [
+        await repository.createPerson(familyId, { name: 'Amy' }),
+        await repository.createPerson(familyId, { name: 'Amelia' }),
+      ];
 
-      await expect(
-        sut.deleteAll(auth, { ids: [person1.personGroupId, person2.personGroupId] }),
-      ).resolves.toBeUndefined();
-      await expect(personRepo.getByGroupId(person1)).resolves.toBeUndefined();
-      await expect(personRepo.getByGroupId(person2)).resolves.toBeUndefined();
+      const results = await sut.mergePeople(auths[2], { ids: [target, source] }).catch(() => []);
 
-      expect(storageMock.unlink).toHaveBeenCalledTimes(2);
-      expect(storageMock.unlink).toHaveBeenCalledWith(person1.thumbnailPath);
-      expect(storageMock.unlink).toHaveBeenCalledWith(person2.thumbnailPath);
+      expect(results.every((result) => !result.success)).toBe(true);
+      expect(await countRows(ctx)).toEqual({ groups: 2, people: 2 });
+    });
+  });
+
+  describe('recognition', () => {
+    const recognize = async (sut: PersonService, ids: string[]) => {
+      for (const id of ids) {
+        await sut.handleRecognizeFaces({ id, deferred: true });
+      }
+    };
+
+    it("joins one family person across two members' photos", async () => {
+      const { ctx, sut } = setup();
+      const { users } = await newFamily(ctx);
+      const faces = [
+        await addFace(ctx, { ownerId: users[0].id, axis: 7 }),
+        await addFace(ctx, { ownerId: users[1].id, axis: 7 }),
+        await addFace(ctx, { ownerId: users[0].id, axis: 7 }),
+      ];
+
+      await recognize(sut, faces);
+
+      const rows = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', 'in', faces).execute();
+      expect(new Set(rows.map((row) => row.personGroupId)).size).toBe(1);
+      expect(rows[0].personGroupId).not.toBeNull();
+      expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
+    });
+
+    it("matches a new member's photos to the people the family already has, copying nothing", async () => {
+      const { ctx, sut } = setup();
+      const { familyId, clusterGroupId, users } = await newFamily(ctx, [FamilyRole.Admin]);
+      const known = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await addFace(ctx, { ownerId: users[0].id, axis: 3, personGroupId: known });
+      const { user: newcomer } = await ctx.newUser({ clusterGroupId });
+      await ctx.database.insertInto('family_member').values({ userId: newcomer.id, familyId, role: FamilyRole.Member }).execute();
+      const before = await countRows(ctx);
+      const face = await addFace(ctx, { ownerId: newcomer.id, axis: 3 });
+
+      await recognize(sut, [face]);
+
+      const row = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', face).executeTakeFirstOrThrow();
+      expect(row.personGroupId).toBe(known);
+      expect(await countRows(ctx)).toEqual(before);
+    });
+
+    it("keeps matching against a removed member's photos, and a face of theirs joins the same person", async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin, FamilyRole.Member]);
+      const known = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await addFace(ctx, { ownerId: users[1].id, axis: 5, personGroupId: known });
+      await ctx.database.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', users[1].id).execute();
+      const face = await addFace(ctx, { ownerId: users[0].id, axis: 5 });
+
+      await recognize(sut, [face]);
+
+      const row = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', face).executeTakeFirstOrThrow();
+      expect(row.personGroupId).toBe(known);
+      expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
+    });
+
+    it('does not join a pet to a person, or a person to a pet', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin]);
+      const person = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
+      await addFace(ctx, { ownerId: users[0].id, axis: 9, personGroupId: person });
+      const pet = await addFace(ctx, { ownerId: users[0].id, axis: 9, sourceType: SourceType.Pet });
+      const human = await addFace(ctx, { ownerId: users[0].id, axis: 9 });
+
+      await sut.handleRecognizeFaces({ id: pet, deferred: true });
+      await sut.handleRecognizeFaces({ id: human, deferred: true });
+
+      const petRow = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', pet).executeTakeFirstOrThrow();
+      const humanRow = await ctx.database.selectFrom('asset_face').select('personGroupId').where('id', '=', human).executeTakeFirstOrThrow();
+      expect(petRow.personGroupId).toBeNull();
+      expect(humanRow.personGroupId).toBe(person);
+    });
+
+    it('creates the person group and the family person directly, with the face as the cover', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin]);
+      const faces = [
+        await addFace(ctx, { ownerId: users[0].id, axis: 11 }),
+        await addFace(ctx, { ownerId: users[0].id, axis: 11 }),
+        await addFace(ctx, { ownerId: users[0].id, axis: 11 }),
+      ];
+
+      await recognize(sut, [faces[0]]);
+
+      const people = await ctx.database.selectFrom('family_person').select(['familyId', 'faceAssetId']).execute();
+      expect(people).toEqual([{ familyId, faceAssetId: faces[0] }]);
+      expect(ctx.getMock(JobRepository).queue).toHaveBeenCalledWith({
+        name: JobName.PersonGenerateThumbnail,
+        data: { personGroupId: expect.any(String) },
+      });
+    });
+  });
+
+  describe('handleQueueRecognizeFaces', () => {
+    it('forgets who the machine recognized, deletes the people nobody wrote anything about, and queues every face again', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin]);
+      const jobRepo = ctx.getMock(JobRepository);
+      jobRepo.waitForQueueCompletion.mockResolvedValue();
+      jobRepo.getJobCounts.mockResolvedValue({ active: 0, waiting: 0, completed: 0, delayed: 0, failed: 0 });
+      const repository = ctx.get(PersonRepository);
+      const unnamed = await repository.createPerson(familyId, {});
+      const named = await repository.createPerson(familyId, { name: 'Amy' });
+      const faceA = await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId: unnamed });
+      const faceB = await addFace(ctx, { ownerId: users[0].id, axis: 2, personGroupId: named });
+
+      await sut.handleQueueRecognizeFaces({ force: true });
+
+      const remaining = await ctx.database.selectFrom('family_person').select('personGroupId').execute();
+      expect(remaining).toEqual([{ personGroupId: named }]);
+      const queued = jobRepo.queueAll.mock.calls.flat(2).map((job) => (job as { data: { id: string } }).data.id);
+      expect(queued.sort()).toEqual([faceA, faceB].sort());
     });
   });
 
@@ -509,173 +513,6 @@ describe(PersonService.name, () => {
       expect(ctx.getMock(MachineLearningRepository).detectFaces).toHaveBeenCalledWith(
         'edited_file.jpg',
         config.machineLearning.facialRecognition,
-      );
-    });
-  });
-
-  describe('handleQueueRecognizeFaces', () => {
-    it('should delete all people and queue faces for recognition', async () => {
-      const { sut, ctx } = setup();
-      const jobRepo = ctx.getMock(JobRepository);
-      ctx.getMock(StorageRepository).unlink.mockResolvedValue();
-      jobRepo.waitForQueueCompletion.mockResolvedValue();
-      jobRepo.getJobCounts.mockResolvedValue({ active: 0, waiting: 0, completed: 0, delayed: 0, failed: 0 });
-      jobRepo.queueAll.mockResolvedValue();
-
-      const { user } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser();
-      const { asset } = await ctx.newAsset({ ownerId: user.id });
-      const { asset: assetUser1 } = await ctx.newAsset({ ownerId: user1.id });
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-      const { person: personUser1 } = await ctx.newPerson({ ownerId: user1.id });
-      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
-      const { assetFace: assetFaceUser1 } = await ctx.newAssetFace({
-        assetId: assetUser1.id,
-        personGroupId: personUser1.personGroupId,
-      });
-
-      await sut.handleQueueRecognizeFaces({ force: true });
-
-      await expect(ctx.database.selectFrom('person').selectAll().execute()).resolves.toHaveLength(0);
-      expect(jobRepo.queueAll).toHaveBeenCalledWith(
-        expect.objectContaining([
-          { name: JobName.FacialRecognition, data: { id: assetFace.id, deferred: false } },
-          { name: JobName.FacialRecognition, data: { id: assetFaceUser1.id, deferred: false } },
-        ]),
-      );
-    });
-
-    it('should only delete all people of a specified cluster group and queue their faces for recognition', async () => {
-      const { sut, ctx } = setup();
-      const jobRepo = ctx.getMock(JobRepository);
-      ctx.getMock(StorageRepository).unlink.mockResolvedValue();
-      jobRepo.waitForQueueCompletion.mockResolvedValue();
-      jobRepo.getJobCounts.mockResolvedValue({ active: 0, waiting: 0, completed: 0, delayed: 0, failed: 0 });
-      jobRepo.queueAll.mockResolvedValue();
-
-      const { user } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser();
-      const { asset } = await ctx.newAsset({ ownerId: user.id });
-      const { asset: assetUser1 } = await ctx.newAsset({ ownerId: user1.id });
-      const { person } = await ctx.newPerson({ ownerId: user.id });
-      const { person: personUser1 } = await ctx.newPerson({ ownerId: user1.id });
-      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
-      const { assetFace: assetFaceUser1 } = await ctx.newAssetFace({
-        assetId: assetUser1.id,
-        personGroupId: personUser1.personGroupId,
-      });
-
-      await sut.handleQueueRecognizeFaces({ force: true, clusterGroupId: user.clusterGroupId });
-
-      await expect(ctx.database.selectFrom('person').selectAll().execute()).resolves.toHaveLength(1);
-      expect(jobRepo.queueAll).toHaveBeenCalledWith(
-        expect.objectContaining([{ name: JobName.FacialRecognition, data: { id: assetFace.id, deferred: false } }]),
-      );
-      expect(jobRepo.queueAll).not.toHaveBeenCalledWith(
-        expect.objectContaining([
-          { name: JobName.FacialRecognition, data: { id: assetFace.id, deferred: false } },
-          { name: JobName.FacialRecognition, data: { id: assetFaceUser1.id, deferred: false } },
-        ]),
-      );
-    });
-  });
-
-  describe('mergePeople', () => {
-    it('should merge people of multiple users', async () => {
-      const { sut, ctx } = setup();
-      const storageMock = ctx.getMock(StorageRepository);
-      const { user: user1 } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser({ clusterGroupId: user1.clusterGroupId });
-      const { person: person1 } = await ctx.newPerson({ ownerId: user1.id, name: undefined });
-      const { person: person2 } = await ctx.newPerson({ ownerId: user1.id });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person1.personGroupId,
-      });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person2.personGroupId,
-        name: undefined,
-      });
-      const { asset } = await ctx.newAsset({ ownerId: user2.id });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: person2.personGroupId });
-      storageMock.unlink.mockResolvedValue();
-
-      const auth = factory.auth({ user: user1 });
-
-      await sut.mergePeople(auth, { ids: [person1.personGroupId, person2.personGroupId] });
-      const user1People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user1.id }));
-      const user2People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user2.id }));
-      expect(user1People).toEqual([expect.objectContaining({ personGroupId: person1.personGroupId })]);
-      expect(user2People).toEqual([expect.objectContaining({ personGroupId: person1.personGroupId })]);
-      await expect(ctx.get(PersonRepository).getFaces(asset.id, { viewingUserId: asset.ownerId })).resolves.toEqual([
-        expect.objectContaining({ personGroupId: person1.personGroupId }),
-      ]);
-    });
-
-    it('should skip people with a different name', async () => {
-      const { sut, ctx } = setup();
-      const storageMock = ctx.getMock(StorageRepository);
-      const { user: user1 } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser({ clusterGroupId: user1.clusterGroupId });
-      const { person: person1 } = await ctx.newPerson({ ownerId: user1.id });
-      const { person: person2 } = await ctx.newPerson({ ownerId: user1.id });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person1.personGroupId,
-        name: 'Person 1',
-      });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person2.personGroupId,
-        name: 'Person 2',
-      });
-      storageMock.unlink.mockResolvedValue();
-
-      const auth = factory.auth({ user: user1 });
-
-      await sut.mergePeople(auth, { ids: [person1.personGroupId, person2.personGroupId] });
-      const user1People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user1.id }));
-      const user2People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user2.id }));
-      expect(user1People).toEqual([expect.objectContaining({ personGroupId: person1.personGroupId })]);
-      expect(user2People).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ personGroupId: person1.personGroupId }),
-          expect.objectContaining({ personGroupId: person2.personGroupId }),
-        ]),
-      );
-    });
-
-    it('should skip people with a different birth date', async () => {
-      const { sut, ctx } = setup();
-      const storageMock = ctx.getMock(StorageRepository);
-      const { user: user1 } = await ctx.newUser();
-      const { user: user2 } = await ctx.newUser({ clusterGroupId: user1.clusterGroupId });
-      const { person: person1 } = await ctx.newPerson({ ownerId: user1.id });
-      const { person: person2 } = await ctx.newPerson({ ownerId: user1.id });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person1.personGroupId,
-        birthDate: DateTime.now().minus({ years: 1 }).toJSDate(),
-      });
-      await ctx.newPerson({
-        ownerId: user2.id,
-        personGroupId: person2.personGroupId,
-        birthDate: DateTime.now().minus({ years: 2 }).toJSDate(),
-      });
-      storageMock.unlink.mockResolvedValue();
-
-      const auth = factory.auth({ user: user1 });
-
-      await sut.mergePeople(auth, { ids: [person1.personGroupId, person2.personGroupId] });
-      const user1People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user1.id }));
-      const user2People = await Array.fromAsync(ctx.get(PersonRepository).getAll({ ownerId: user2.id }));
-      expect(user1People).toEqual([expect.objectContaining({ personGroupId: person1.personGroupId })]);
-      expect(user2People).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ personGroupId: person1.personGroupId }),
-          expect.objectContaining({ personGroupId: person2.personGroupId }),
-        ]),
       );
     });
   });
@@ -1362,175 +1199,6 @@ describe(PersonService.name, () => {
           }),
         ]),
       );
-    });
-  });
-
-  describe('upsertPeopleUsers', () => {
-    it('should throw error for sharedWith users that are not in the same cluster group', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser();
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      const auth = factory.auth({ user: owner });
-
-      await expect(
-        sut.upsertPeopleUsers(auth, {
-          personIds: [person.personGroupId],
-          sharedWithIds: [user1.id],
-          role: PersonUserRole.Read,
-        }),
-      ).rejects.toThrow('All users must be in the same cluster group');
-
-      await expect(sut.getUsersForPeople(auth, {})).resolves.toHaveLength(0);
-    });
-
-    it('should add user to person', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      const auth = factory.auth({ user: owner });
-
-      await sut.upsertPeopleUsers(auth, {
-        personIds: [person.personGroupId],
-        sharedWithIds: [user1.id],
-        role: PersonUserRole.Read,
-      });
-
-      await expect(sut.getUsersForPeople(auth, {})).resolves.toEqual([
-        expect.objectContaining({
-          sharedBy: expect.objectContaining({ id: owner.id }),
-          sharedWith: expect.objectContaining({ id: user1.id }),
-        }),
-      ]);
-    });
-
-    it('should update the name and birthdate when sharing to an existing copy', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id, name: 'Owner name', birthDate: '1990-01-01' });
-      await ctx.newPerson({ ownerId: user1.id, personGroupId: person.personGroupId, name: '', birthDate: null });
-
-      await sut.upsertPeopleUsers(factory.auth({ user: owner }), {
-        personIds: [person.personGroupId],
-        sharedWithIds: [user1.id],
-        role: PersonUserRole.Read,
-      });
-
-      await expect(sut.getById(factory.auth({ user: user1 }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ name: 'Owner name', birthDate: '1990-01-01' }),
-      );
-    });
-
-    it('should skip updating when sharing to an existing copy with values', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id, name: 'Owner name', birthDate: '1990-01-01' });
-      await ctx.newPerson({
-        ownerId: user1.id,
-        personGroupId: person.personGroupId,
-        name: 'User1 name',
-        birthDate: '2000-02-02',
-      });
-
-      await sut.upsertPeopleUsers(factory.auth({ user: owner }), {
-        personIds: [person.personGroupId],
-        sharedWithIds: [user1.id],
-        role: PersonUserRole.Read,
-      });
-
-      await expect(sut.getById(factory.auth({ user: user1 }), person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ name: 'User1 name', birthDate: '2000-02-02' }),
-      );
-    });
-  });
-
-  describe('removeUsersFromPeople', () => {
-    it('should work with an empty list', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: sharedWith } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      const auth = factory.auth({ user: owner });
-
-      await sut.upsertPeopleUsers(auth, {
-        personIds: [person.personGroupId],
-        sharedWithIds: [sharedWith.id],
-        role: PersonUserRole.Read,
-      });
-
-      await sut.removeUsersFromPeople(auth, []);
-
-      await expect(sut.getUsersForPeople(auth, {})).resolves.toHaveLength(1);
-    });
-
-    it('should throw an error when there is no access', async () => {
-      const { sut, ctx } = setup();
-      const { user } = await ctx.newUser();
-      const { user: owner } = await ctx.newUser({ clusterGroupId: user.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      const auth = factory.auth({ user });
-
-      await expect(
-        sut.removeUsersFromPeople(auth, [{ personId: person.personGroupId, sharedWithId: user.id }]),
-      ).rejects.toThrow('Not found or no person.update access');
-    });
-
-    it('should delete only the requested person and user pairs', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: user1 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { user: user2 } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person: person1 } = await ctx.newPerson({ ownerId: owner.id });
-      const { person: person2 } = await ctx.newPerson({ ownerId: owner.id });
-      const auth = factory.auth({ user: owner });
-
-      await sut.upsertPeopleUsers(auth, {
-        personIds: [person1.personGroupId, person2.personGroupId],
-        sharedWithIds: [user1.id, user2.id],
-        role: PersonUserRole.Read,
-      });
-
-      await expect(sut.getUsersForPeople(auth, {})).resolves.toHaveLength(4);
-
-      await sut.removeUsersFromPeople(auth, [
-        { personId: person1.personGroupId, sharedWithId: user1.id },
-        { personId: person2.personGroupId, sharedWithId: user2.id },
-      ]);
-
-      const shares = await sut.getUsersForPeople(auth, {});
-      expect(shares).toHaveLength(2);
-      expect(shares).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ personId: person1.personGroupId, sharedWithId: user2.id }),
-          expect.objectContaining({ personId: person2.personGroupId, sharedWithId: user1.id }),
-        ]),
-      );
-    });
-
-    it('should not delete the same pair shared by another user', async () => {
-      const { sut, ctx } = setup();
-      const { user: owner } = await ctx.newUser();
-      const { user: otherOwner } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { user: sharedWith } = await ctx.newUser({ clusterGroupId: owner.clusterGroupId });
-      const { person } = await ctx.newPerson({ ownerId: owner.id });
-      await ctx.newPerson({ ownerId: otherOwner.id, personGroupId: person.personGroupId });
-
-      const auth = factory.auth({ user: owner });
-      const otherAuth = factory.auth({ user: otherOwner });
-      const dto = { personIds: [person.personGroupId], sharedWithIds: [sharedWith.id], role: PersonUserRole.Read };
-
-      await sut.upsertPeopleUsers(auth, dto);
-      await sut.upsertPeopleUsers(otherAuth, dto);
-
-      await sut.removeUsersFromPeople(auth, [{ personId: person.personGroupId, sharedWithId: sharedWith.id }]);
-
-      await expect(sut.getUsersForPeople(auth, {})).resolves.toEqual([]);
-      await expect(sut.getUsersForPeople(otherAuth, {})).resolves.toEqual([
-        expect.objectContaining({ personId: person.personGroupId, sharedWithId: sharedWith.id }),
-      ]);
     });
   });
 });

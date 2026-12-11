@@ -90,18 +90,22 @@ const familyPeopleCount = (ctx: Setup['ctx']) =>
     .select((eb) => eb.fn.countAll<number>().as('n'))
     .executeTakeFirstOrThrow();
 
-const getName = async (ctx: Setup['ctx'], ownerId: string, personGroupId: string) => {
-  const row = await getPersonRow(ctx, ownerId, personGroupId);
+const getName = async (ctx: Setup['ctx'], personGroupId: string) => {
+  const row = await getPersonRow(ctx, personGroupId);
   return row?.name;
 };
 
-const getPersonRow = (ctx: Setup['ctx'], ownerId: string, personGroupId: string) =>
+const getPersonRow = (ctx: Setup['ctx'], personGroupId: string) =>
   ctx.database
-    .selectFrom('person')
+    .selectFrom('family_person')
     .select(['name', 'birthDate'])
-    .where('ownerId', '=', ownerId)
     .where('personGroupId', '=', personGroupId)
     .executeTakeFirst();
+
+const countGroups = async (ctx: Setup['ctx']) =>
+  Number(
+    (await ctx.database.selectFrom('person_group').select((eb) => eb.fn.countAll().as('n')).executeTakeFirstOrThrow()).n,
+  );
 
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
@@ -110,6 +114,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
+  await defaultDatabase.deleteFrom('person_group').execute();
   await defaultDatabase.deleteFrom('partner').execute();
 });
 
@@ -119,21 +124,25 @@ afterAll(() => {
 
 describe(FamilyPeopleService.name, () => {
   describe('shared names', () => {
-    it('gives a new member the names the family already has', async () => {
+    it('gives a new member the names the family already has, without copying anyone', async () => {
       const setupResult = setup();
-      const { member, amyId } = await newFamily(setupResult);
+      const { memberAuth, amyId } = await newFamily(setupResult);
 
-      const row = await getPersonRow(setupResult.ctx, member.id, amyId);
+      const row = await getPersonRow(setupResult.ctx, amyId);
       expect(row?.name).toBe('Amy');
+      // the one Amy, whoever asks: nothing was made for the member who joined
+      expect(await countGroups(setupResult.ctx)).toBe(1);
+      expect((await familyPeopleCount(setupResult.ctx)).n).toBe(1);
+      expect((await setupResult.sut.getAll(memberAuth)).map((person) => person.name)).toEqual(['Amy']);
     });
 
     it('shares a name changed through the stock people screen with everyone', async () => {
       const setupResult = setup();
-      const { admin, memberAuth, amyId } = await newFamily(setupResult);
+      const { memberAuth, amyId } = await newFamily(setupResult);
 
       await setupResult.stockPeople.update(memberAuth, amyId, { name: 'Amy Baker' });
 
-      expect(await getName(setupResult.ctx, admin.id, amyId)).toBe('Amy Baker');
+      expect(await getName(setupResult.ctx, amyId)).toBe('Amy Baker');
       const [amy] = await setupResult.sut.getAll(memberAuth);
       expect(amy.name).toBe('Amy Baker');
       const history = await setupResult.ctx.database
@@ -165,7 +174,7 @@ describe(FamilyPeopleService.name, () => {
       });
 
       expect(ancestor).toEqual(expect.objectContaining({ faceCount: 0, deathDate: '1980-01-01', gender: 'female' }));
-      expect(await getName(setupResult.ctx, member.id, ancestor.id)).toBe('Great-grandma Rose');
+      expect(await getName(setupResult.ctx, ancestor.id)).toBe('Great-grandma Rose');
       const adminView = await setupResult.sut.getAll(adminAuth);
       expect(adminView.map(({ name }) => name)).toContain('Great-grandma Rose');
     });
@@ -295,9 +304,8 @@ describe(FamilyPeopleService.name, () => {
         relatedPersonId: amyId,
         type: RelationType.Parent,
       });
-      // a person outside the family's records, with no faces: the stock cleanup should still remove it
+      // someone only recognition knows, with no faces left and nothing written down: the cleanup removes them
       const { person: stray } = await ctx.newPerson({ ownerId: admin.id, name: '' });
-      await ctx.database.deleteFrom('family_person').where('personGroupId', '=', stray.personGroupId).execute();
 
       await stockPeople.handlePersonCleanup();
 
@@ -306,16 +314,17 @@ describe(FamilyPeopleService.name, () => {
       expect(names).toEqual(expect.arrayContaining(['Amy', 'Great-grandma Ada']));
       expect(await sut.getRelations(memberAuth)).toHaveLength(1);
       const strayRows = await ctx.database
-        .selectFrom('person')
-        .select('ownerId')
+        .selectFrom('family_person')
+        .select('personGroupId')
         .where('personGroupId', '=', stray.personGroupId)
         .execute();
       expect(strayRows).toEqual([]);
+      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', stray.personGroupId).execute()).toEqual([]);
     });
   });
 
   describe('face thumbnails', () => {
-    it('shows a member the face from another member’s copy of the person', async () => {
+    it('shows every member the one picture of the person', async () => {
       const setupResult = setup();
       const { ctx, stockPeople } = setupResult;
       const { admin, memberAuth, amyId } = await newFamily(setupResult);
@@ -323,9 +332,8 @@ describe(FamilyPeopleService.name, () => {
       const { asset } = await ctx.newAsset({ ownerId: admin.id });
       const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: amyId });
       await ctx.database
-        .updateTable('person')
+        .updateTable('family_person')
         .set({ thumbnailPath: '/thumbs/amy.jpeg', faceAssetId: assetFace.id })
-        .where('ownerId', '=', admin.id)
         .where('personGroupId', '=', amyId)
         .execute();
 
@@ -338,19 +346,14 @@ describe(FamilyPeopleService.name, () => {
   describe('dates known only in part', () => {
     it('keeps a year or a month as given, and gives the stock records only exact dates', async () => {
       const setupResult = setup();
-      const { ctx, sut } = setupResult;
-      const { admin, memberAuth } = await newFamily(setupResult);
+      const { sut } = setupResult;
+      const { memberAuth } = await newFamily(setupResult);
 
       const great = await sut.create(memberAuth, { name: 'Great Gran', birthDate: '1880', deathDate: '1951-03' });
       expect(great).toEqual(expect.objectContaining({ birthDate: '1880', deathDate: '1951-03' }));
       // the stock person record has no idea of "just the year": it gets no birth date
-      const stock = await ctx.database
-        .selectFrom('person')
-        .select('birthDate')
-        .where('personGroupId', '=', great.id)
-        .where('ownerId', '=', admin.id)
-        .executeTakeFirst();
-      expect(stock?.birthDate ?? null).toBeNull();
+      const stock = await setupResult.stockPeople.getById(memberAuth, great.id);
+      expect(stock.birthDate).toBeNull();
 
       const exact = await sut.update(memberAuth, great.id, { birthDate: '1880-06-02' });
       expect(exact.birthDate).toBe('1880-06-02');
@@ -379,16 +382,15 @@ describe(FamilyPeopleService.name, () => {
 
       const after = await sut.setCover(memberAuth, amyId, { assetId: second.id });
 
-      const covers = await ctx.database
-        .selectFrom('person')
-        .select(['ownerId', 'faceAssetId'])
+      const cover = await ctx.database
+        .selectFrom('family_person')
+        .select('faceAssetId')
         .where('personGroupId', '=', amyId)
-        .execute();
-      expect(covers.length).toBeGreaterThanOrEqual(2);
-      expect(covers.every((cover) => cover.faceAssetId === chosen.id)).toBe(true);
+        .executeTakeFirstOrThrow();
+      expect(cover.faceAssetId).toBe(chosen.id);
       expect(ctx.getMock(JobRepository).queue).toHaveBeenCalledWith({
         name: JobName.PersonGenerateThumbnail,
-        data: { ownerId: member.id, personGroupId: amyId },
+        data: { personGroupId: amyId },
       });
       // the apps see a new version and drop their cached picture
       expect(after.updatedAt).not.toBe(before.updatedAt);
@@ -481,19 +483,19 @@ describe(FamilyPeopleService.name, () => {
 
       // a cover set before the photo went into a Locked folder
       await ctx.database
-        .updateTable('person')
+        .updateTable('family_person')
         .set({ faceAssetId: lockedFace.id })
         .where('personGroupId', '=', amyId)
         .execute();
       const family = await ctx.database.selectFrom('family').select('id').executeTakeFirstOrThrow();
       await sut.repairCovers(family.id);
 
-      const covers = await ctx.database
-        .selectFrom('person')
+      const cover = await ctx.database
+        .selectFrom('family_person')
         .select('faceAssetId')
         .where('personGroupId', '=', amyId)
-        .execute();
-      expect(covers.every((cover) => cover.faceAssetId === sharedFace.id)).toBe(true);
+        .executeTakeFirstOrThrow();
+      expect(cover.faceAssetId).toBe(sharedFace.id);
     });
 
     it('counts only the photos the family can see: not trashed or Locked ones', async () => {
@@ -524,7 +526,7 @@ describe(FamilyPeopleService.name, () => {
   });
 
   describe('merging', () => {
-    it('merges every member’s copy, and keeps details, relations and faces', async () => {
+    it('merges the people of every member’s photos, and keeps details, relations and faces', async () => {
       const setupResult = setup();
       const { ctx, sut, stockPeople, stockJobs } = setupResult;
       const { admin, member, adminAuth, memberAuth, amyId } = await newFamily(setupResult);
@@ -556,11 +558,12 @@ describe(FamilyPeopleService.name, () => {
       const names = everyone.map((person) => person.name).sort();
       expect(names).toEqual(['Amy', 'Husband', 'Kid']);
       const leftovers = await ctx.database
-        .selectFrom('person')
-        .select('ownerId')
+        .selectFrom('family_person')
+        .select('personGroupId')
         .where('personGroupId', '=', twin.id)
         .execute();
       expect(leftovers).toEqual([]);
+      expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', twin.id).execute()).toEqual([]);
       // the kept person's details win; the merged one fills the gaps
       const amy = await sut.get(memberAuth, amyId);
       expect(amy).toEqual(
@@ -592,8 +595,8 @@ describe(FamilyPeopleService.name, () => {
       // Amy had no photos before, so she had no cover face: she gets one from the merged photos, and
       // her picture is made (an accidental photo-less duplicate kept by a merge still shows a face)
       const covers = await ctx.database
-        .selectFrom('person')
-        .select(['ownerId', 'faceAssetId'])
+        .selectFrom('family_person')
+        .select('faceAssetId')
         .where('personGroupId', '=', amyId)
         .execute();
       const mergedFaces = await ctx.database
@@ -608,7 +611,7 @@ describe(FamilyPeopleService.name, () => {
       }
       expect(stockJobs.queue).toHaveBeenCalledWith({
         name: JobName.PersonGenerateThumbnail,
-        data: { ownerId: admin.id, personGroupId: amyId },
+        data: { personGroupId: amyId },
       });
       const history = await ctx.database
         .selectFrom('family_history')
@@ -659,16 +662,17 @@ describe(FamilyPeopleService.name, () => {
         .execute(),
     });
 
-    it('leaves the family’s details, links, relations and history alone when the stock merge fails', async () => {
+    it('leaves the family’s details, links, relations and history alone when the merge is refused', async () => {
       const setupResult = setup();
-      const { ctx, stockCtx, stockPeople } = setupResult;
-      const { adminAuth, amyId, twin } = await newLinkedPair(setupResult);
+      const { ctx, sut, stockPeople } = setupResult;
+      const { adminAuth, memberAuth, amyId, twin, kid } = await newLinkedPair(setupResult);
+      // the twin is a parent of the kid, and the kid a parent of Amy: merging the twin into Amy would make her
+      // her own ancestor
+      await sut.createRelation(memberAuth, { personId: kid.id, relatedPersonId: amyId, type: RelationType.Parent });
       const before = await familyState(ctx);
-      vi.spyOn(stockCtx.get(PersonRepository), 'reassignFaces').mockRejectedValue(new Error('copy failed'));
 
-      const results = await stockPeople.mergePeople(adminAuth, { ids: [amyId, twin.id] });
+      await expect(stockPeople.mergePeople(adminAuth, { ids: [amyId, twin.id] })).rejects.toThrow('cannot be merged');
 
-      expect(results).toContainEqual(expect.objectContaining({ id: twin.id, success: false }));
       // both accounts stay linked, the target gained nothing, no relation moved, nothing was recorded
       expect(await familyState(ctx)).toEqual(before);
       expect(before.people.map((person) => person.linkedUserId).filter(Boolean)).toHaveLength(2);

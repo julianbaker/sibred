@@ -74,6 +74,8 @@ beforeEach(async () => {
   process.env.IMMICH_FAMILY_ENABLED = 'true';
   // one family per server: each test starts without one
   await defaultDatabase.deleteFrom('family').execute();
+  // people that earlier tests left behind would be taken into the new family
+  await defaultDatabase.deleteFrom('person_group').execute();
   await defaultDatabase.deleteFrom('partner').execute();
 });
 
@@ -365,13 +367,17 @@ describe(FamilyService.name, () => {
   });
 
   describe('setupFromCli', () => {
-    it('turns an existing admin library into the family, keeping names and birth dates', async () => {
+    it('turns an existing admin library into the family, with its people as they are', async () => {
       const { sut, ctx } = setup();
       const { user: admin } = await ctx.newUser({ isAdmin: true });
       const { asset } = await ctx.newAsset({ ownerId: admin.id });
-      const { person } = await ctx.newPerson({ ownerId: admin.id, name: 'Grandma', birthDate: new Date('1938-02-03') });
-      await ctx.newPerson({ ownerId: admin.id, name: '' });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+      // a server that recognized people before the family existed has person groups but no family people yet
+      const group = await ctx.database
+        .insertInto('person_group')
+        .values({ clusterGroupId: admin.clusterGroupId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await ctx.newAssetFace({ assetId: asset.id, personGroupId: group.id });
 
       const report = await sut.setupFromCli({ email: admin.email, name: 'Test family' });
 
@@ -380,9 +386,7 @@ describe(FamilyService.name, () => {
           familyName: 'Test family',
           members: 1,
           assets: 1,
-          people: 2,
-          namedPeople: 1,
-          peopleWithBirthDate: 1,
+          people: 1,
           faces: 1,
           facesWithPerson: 1,
         }),
@@ -390,9 +394,9 @@ describe(FamilyService.name, () => {
       const familyPerson = await ctx.database
         .selectFrom('family_person')
         .selectAll()
-        .where('personGroupId', '=', person.personGroupId)
+        .where('personGroupId', '=', group.id)
         .executeTakeFirstOrThrow();
-      expect(familyPerson.name).toBe('Grandma');
+      expect(familyPerson.familyId).toBe(report.familyId);
     });
 
     it('is safe to run again', async () => {
@@ -413,17 +417,17 @@ describe(FamilyService.name, () => {
   });
 
   describe('addMemberFromCli', () => {
-    it('brings an existing account and its people into the family', async () => {
+    it('brings an existing account into the family, with its photos, and copies no people', async () => {
       const { sut, ctx } = setup();
       const { user: admin } = await ctx.newUser({ isAdmin: true });
       const { user: cousin } = await ctx.newUser();
       await ctx.newAsset({ ownerId: cousin.id });
-      await ctx.newPerson({ ownerId: cousin.id, name: 'Cousin friend' });
-      await sut.setupFromCli({ email: admin.email });
+      const first = await sut.setupFromCli({ email: admin.email });
+      await ctx.newPerson({ familyId: first.familyId, name: 'Cousin friend' });
 
       const report = await sut.addMemberFromCli({ email: cousin.email, role: FamilyRole.Member });
 
-      expect(report).toEqual(expect.objectContaining({ members: 2, assets: 1, namedPeople: 1 }));
+      expect(report).toEqual(expect.objectContaining({ members: 2, assets: 1, namedPeople: 1, people: 1 }));
       expect(await clusterOf(ctx, cousin.id)).toBe(await clusterOf(ctx, admin.id));
     });
 

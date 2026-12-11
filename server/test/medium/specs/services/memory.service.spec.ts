@@ -2,6 +2,7 @@ import { Kysely } from 'kysely';
 import { DateTime } from 'luxon';
 import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AssetFileType, MemoryType } from 'src/enum.js';
+import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
@@ -26,6 +27,8 @@ const setup = (db?: Kysely<DB>) => {
       AccessRepository,
       AssetRepository,
       DatabaseRepository,
+      // people, and so their birthdays, are the family's
+      FamilyRepository,
       MemoryRepository,
       UserRepository,
       SystemMetadataRepository,

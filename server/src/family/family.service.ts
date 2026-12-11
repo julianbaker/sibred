@@ -284,6 +284,11 @@ export class FamilyService extends BaseService {
       throw new BadRequestException('User not found');
     }
 
+    // one scope for face recognition: their photos are matched against the family's faces
+    if (user.clusterGroupId !== membership.clusterGroupId) {
+      await this.userRepository.update(userId, { clusterGroupId: membership.clusterGroupId });
+    }
+
     // membership and history in one transaction
     const added = await this.familyRepository.addMemberWithHistory(
       { userId, familyId: membership.familyId, role, addedById: actor.userId },
