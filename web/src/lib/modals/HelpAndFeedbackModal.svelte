@@ -42,8 +42,6 @@
       </Stack>
     {/if}
 
-    <Heading size="tiny">{$t('official_immich_resources')}</Heading>
-
     <Stack class="mt-5">
       {@render link(ExternalRoute.docs(), mdiInformationOutline, $t('documentation'))}
       {@render link('https://github.com/julianbaker/sibred', mdiGithub, $t('source'))}

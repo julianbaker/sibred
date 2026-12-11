@@ -14,15 +14,9 @@
   import { getUiTranslations } from '#lib/utils/ui-translations.ts';
   import { getServerConfig } from '@immich/sdk';
   import {
-    CORE_PAGE_COMMANDS,
     CommandPaletteProvider,
-    MOBILE_APP_COMMANDS,
-    OTHER_SITE_COMMANDS,
-    PROJECT_SUPPORT_COMMANDS,
-    SOCIAL_COMMANDS,
     ScreencastOverlay,
     TooltipProvider,
-    defaultProvider,
     modalManager,
     setLocale,
     setTranslations,
@@ -248,11 +242,7 @@
       providers={[
         getPagesProvider($t),
         getSettingsProvider($t),
-        defaultProvider({ name: $t('documentation'), types: ['doc', 'documentation'], actions: CORE_PAGE_COMMANDS }),
-        defaultProvider({ name: $t('support'), actions: PROJECT_SUPPORT_COMMANDS }),
-        defaultProvider({ name: 'Socials', types: ['social', 'socials'], actions: SOCIAL_COMMANDS }),
-        defaultProvider({ name: $t('mobile_app'), actions: MOBILE_APP_COMMANDS }),
-        defaultProvider({ name: 'Sites', types: ['site', 'sites'], actions: OTHER_SITE_COMMANDS }),
+        // sibred: no palette entries for Immich's own sites (docs, blog, store, socials, its mobile apps) (P169)
       ]}
     />
   </TooltipProvider>
