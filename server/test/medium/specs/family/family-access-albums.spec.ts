@@ -5,6 +5,7 @@ import {
   AlbumUserRole,
   AssetFileType,
   AssetVisibility,
+  JobName,
   Permission,
   SyncEntityType,
   SyncRequestType,
@@ -21,18 +22,25 @@ import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { DownloadRepository } from 'src/repositories/download.repository.js';
+import { EmailRepository } from 'src/repositories/email.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MapRepository } from 'src/repositories/map.repository.js';
+import { NotificationRepository } from 'src/repositories/notification.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { StackRepository } from 'src/repositories/stack.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { DownloadService } from 'src/services/download.service.js';
+import { NotificationService } from 'src/services/notification.service.js';
 import { SearchService } from 'src/services/search.service.js';
 import { StackService } from 'src/services/stack.service.js';
 import { TimelineService } from 'src/services/timeline.service.js';
@@ -56,6 +64,8 @@ const real = [
   AlbumUserRepository,
   AssetJobRepository,
   AssetRepository,
+  ConfigRepository,
+  SystemMetadataRepository,
   ClusterGroupRepository,
   DatabaseRepository,
   DownloadRepository,
@@ -66,7 +76,14 @@ const real = [
   StackRepository,
   UserRepository,
 ];
-const mock = [LoggingRepository, EventRepository];
+const mock = [
+  LoggingRepository,
+  EventRepository,
+  EmailRepository,
+  JobRepository,
+  NotificationRepository,
+  WebsocketRepository,
+];
 
 const make = <T extends new (...args: any[]) => any>(service: T) =>
   newMediumService(service, { database: defaultDatabase, real, mock });
@@ -87,6 +104,7 @@ const setup = () => {
     search: make(SearchService).sut as SearchService,
     stacks: make(StackService).sut as StackService,
     access: ctx.get(AccessRepository),
+    notifications: make(NotificationService),
   };
 };
 
@@ -557,5 +575,65 @@ describe('album covers and Hidden photos in albums', () => {
 
     expect(await canDo(s, f.bobAuth, Permission.AssetShare, theirs.id)).toBe(false);
     expect(await canDo(s, f.bobAuth, Permission.AssetShare, shown.id)).toBe(true);
+  });
+
+  it('attaches the cover to an invite email only while it is a live Timeline or Archive photo', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: cover } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await s.ctx.newAssetFile({ assetId: cover.id, type: AssetFileType.Thumbnail, path: '/thumbs/cover.jpg' });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id, albumThumbnailAssetId: cover.id }, [cover.id]);
+    const email = s.notifications.ctx.getMock(EmailRepository);
+    email.renderEmail.mockResolvedValue({ html: '', text: '' });
+    const jobs = s.notifications.ctx.getMock(JobRepository);
+    jobs.queue.mockResolvedValue();
+    s.notifications.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
+    s.notifications.ctx.getMock(NotificationRepository).create.mockResolvedValue({} as any);
+
+    const attachments = async () => {
+      jobs.queue.mockClear();
+      await s.notifications.sut.handleAlbumInvite({ id: album.id, recipientId: f.carol.id, senderName: 'Bob' });
+      const sent = jobs.queue.mock.calls.map(([job]) => job).find(({ name }) => name === JobName.SendMail);
+      return (sent?.data as { imageAttachments?: unknown[] } | undefined)?.imageAttachments;
+    };
+
+    expect(await attachments()).toHaveLength(1);
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Hidden })
+      .where('id', '=', cover.id)
+      .execute();
+    expect(await attachments()).toBeUndefined();
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Timeline, deletedAt: new Date() })
+      .where('id', '=', cover.id)
+      .execute();
+    expect(await attachments()).toBeUndefined();
+  });
+
+  it('keeps another member’s Locked photo out of an album’s timeline', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: theirs } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: mine } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    for (const { id } of [theirs, mine]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+      await defaultDatabase
+        .updateTable('asset')
+        .set({ visibility: AssetVisibility.Locked })
+        .where('id', '=', id)
+        .execute();
+    }
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [theirs.id, mine.id]);
+    const auth = { ...f.bobAuth, session: { hasElevatedPermission: true } } as Auth;
+
+    const dto = { albumId: album.id, visibility: AssetVisibility.Locked };
+    const buckets = await s.timeline.getTimeBuckets(auth, dto);
+    const ids: string[] = [];
+    for (const { timeBucket } of buckets) {
+      ids.push(...JSON.parse(await s.timeline.getTimeBucket(auth, { ...dto, timeBucket })).id);
+    }
+    expect(ids).toEqual([mine.id]);
   });
 });
