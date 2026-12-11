@@ -41,8 +41,7 @@ export const ageOnPartial = (birth: string | null, taken: string | null): number
   const before = (month: number, day: number) => tm < month || (tm === month && td < day);
   // youngest and oldest they could be, over every day the birth could have been
   const oldest = ty - by - (bm === undefined ? (before(1, 1) ? 1 : 0) : before(bm, bd ?? 1) ? 1 : 0);
-  const youngest =
-    ty - by - (bm === undefined ? (before(12, 31) ? 1 : 0) : before(bm, bd ?? daysIn(by, bm)) ? 1 : 0);
+  const youngest = ty - by - (bm === undefined ? (before(12, 31) ? 1 : 0) : before(bm, bd ?? daysIn(by, bm)) ? 1 : 0);
   if (oldest !== youngest || youngest < 0) {
     return null;
   }

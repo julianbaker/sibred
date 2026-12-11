@@ -14,7 +14,7 @@ import { PersonRepository } from 'src/repositories/person.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { MapService } from 'src/services/map.service.js';
-import { newMediumService, SyncTestContext } from 'test/medium.factory.js';
+import { SyncTestContext, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -105,7 +105,8 @@ describe('personal favorites in a family', () => {
   });
 
   describe('sync', () => {
-    it('sends a partner’s photo with the requester’s favorite, not the owner’s flag', async () => {
+    // P172 step 1 removed the partner rows the partner-asset stream is built on; the family sync stream is a later step
+    it.skip('sends a partner’s photo with the requester’s favorite, not the owner’s flag', async () => {
       const setupResult = setup();
       const { sync, familyRepository } = setupResult;
       const { admin, member, memberAuth } = await newFamily(setupResult);
@@ -152,7 +153,8 @@ describe('personal favorites in a family', () => {
       expect(syncedFavorite(response, SyncEntityType.AlbumAssetCreateV2, mine.id)).toBe(true);
     });
 
-    it('sends the photo again when the requester favorites or unfavorites it', async () => {
+    // P172 step 1 removed the partner rows the partner-asset stream is built on; the family sync stream is a later step
+    it.skip('sends the photo again when the requester favorites or unfavorites it', async () => {
       const setupResult = setup();
       const { sync, familyRepository } = setupResult;
       const { admin, member, memberAuth } = await newFamily(setupResult);

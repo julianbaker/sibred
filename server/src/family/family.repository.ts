@@ -143,6 +143,23 @@ export class FamilyRepository {
   }
 
   /**
+  Everyone whose uploads belong to this user's family (the user, the other current members, and removed members:
+  their photos stay in the family). Empty when the user is not a current member. This is the one list the family's
+  timeline, search, memories, map and statistics are scoped by (`asset.ownerId` means "uploaded by").
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async getFamilyUploaderIds(userId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('family_member as me')
+      .innerJoin('family_member as uploader', 'uploader.familyId', 'me.familyId')
+      .select('uploader.userId')
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .execute();
+    return rows.map(({ userId }) => userId);
+  }
+
+  /**
   True when a family admin removed this user: their sign-in is locked (password, passkey, session token, API key).
   False for everyone else, including people who were never in a family.
   */
@@ -439,10 +456,11 @@ export class FamilyRepository {
       }
       await trx.updateTable('family_member').set({ role }).where('userId', '=', userId).execute();
       if (role === FamilyRole.Viewer) {
-        // a Viewer only looks: editing the family's albums ends with the role change, not at a later reconcile
+        // a Viewer only looks (every published album is readable through the family rule): editing the family's
+        // albums ends with the role change, not at a later reconcile
         await sql`
-          update "album_user" au set "role" = ${AlbumUserRole.Viewer}
-          from "album_user" owner_row
+          delete from "album_user" au
+          using "album_user" owner_row
           join "family_member" m on m."userId" = owner_row."userId" and m."familyId" = ${familyId}
           where owner_row."albumId" = au."albumId" and owner_row."role" = ${AlbumUserRole.Owner}
             and au."userId" = ${userId} and au."role" = ${AlbumUserRole.Editor}
@@ -765,50 +783,6 @@ export class FamilyRepository {
       );
   }
 
-  /**
-  Partner rows in both directions between every pair of members, all shown in the timeline. This is
-  what makes stock timeline, search, map, people lists and the mobile sync (with backfill) include
-  every member's photos. Each row the family creates (or switches into the timeline) is recorded in
-  `family_partner_grant` with what was there before, so removing a member can put it back. Rows the
-  users already shared themselves (in the timeline) are left unrecorded and never touched.
-  */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async ensurePartnerMesh(familyId: string): Promise<void> {
-    // under the family lock, so a removal in flight cannot be followed by grants from the older member list
-    await this.db.transaction().execute(async (trx) => {
-      await this.lockFamily(trx, familyId);
-      await this.writePartnerMesh(trx, familyId);
-    });
-  }
-
-  private async writePartnerMesh(db: Kysely<DB>, familyId: string): Promise<void> {
-    await sql`
-      with desired as (
-        select a."userId" as "sharedById", b."userId" as "sharedWithId"
-        from "family_member" a
-        -- a removed member's photos stay shared (they are the owner side), but nothing is shared with them
-        join "family_member" b on b."familyId" = a."familyId" and b."userId" != a."userId" and b."removedAt" is null
-        where a."familyId" = ${familyId}
-      ),
-      before as (
-        select d."sharedById", d."sharedWithId", p."inTimeline" as "prev", p."sharedById" is not null as "existed"
-        from desired d
-        left join "partner" p on p."sharedById" = d."sharedById" and p."sharedWithId" = d."sharedWithId"
-      ),
-      grants as (
-        insert into "family_partner_grant" ("sharedById", "sharedWithId", "previousInTimeline")
-        select "sharedById", "sharedWithId", case when "existed" then "prev" end
-        from before
-        where not "existed" or not "prev"
-        on conflict ("sharedById", "sharedWithId") do nothing
-      )
-      insert into "partner" ("sharedById", "sharedWithId", "inTimeline")
-      select "sharedById", "sharedWithId", true from desired
-      on conflict ("sharedById", "sharedWithId") do update set "inTimeline" = true
-      where "partner"."inTimeline" = false
-    `.execute(db);
-  }
-
   /** True when both users are members of the same family (the pair is part of the managed mesh). */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async isSameFamily(userA: string, userB: string): Promise<boolean> {
@@ -822,62 +796,6 @@ export class FamilyRepository {
       .where('b.removedAt', 'is', null)
       .executeTakeFirst();
     return !!row;
-  }
-
-  /**
-  Every member is an album user on every PUBLISHED album owned by another member (see `family_album`):
-  a Viewer, which is how a new member joins an album; the owner picks who edits (`setAlbumEditors`). Private
-  albums get nothing. Existing rows keep their role, except that a family Viewer is always cut back to
-  Viewer; owner rows are never touched. Every row the family creates or changes is recorded in
-  `family_album_grant` with the role it replaced (none for a new row).
-  */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async ensureAlbumUsers(familyId: string, options: { albumId?: string } = {}) {
-    // under the family lock, so a removal in flight cannot be followed by grants from the older member list
-    await this.db.transaction().execute(async (trx) => {
-      await this.lockFamily(trx, familyId);
-      await this.writeAlbumUsers(trx, familyId, options);
-    });
-  }
-
-  private async writeAlbumUsers(db: Kysely<DB>, familyId: string, options: { albumId?: string }) {
-    const { albumId } = options;
-    await sql`
-      with desired as (
-        select album."id" as "albumId", m."userId", m."role" = ${FamilyRole.Viewer} as "isViewer"
-        from "album"
-        join "family_album" fa on fa."albumId" = album."id" and fa."publishedAt" is not null
-        join "album_user" owner_row on owner_row."albumId" = album."id" and owner_row."role" = ${AlbumUserRole.Owner}
-        join "family_member" owner on owner."userId" = owner_row."userId" and owner."familyId" = ${familyId}
-        -- albums of a removed owner stay published (owner side), but nobody removed is added to an album
-        join "family_member" m on m."familyId" = ${familyId} and m."userId" != owner_row."userId" and m."removedAt" is null
-        where album."deletedAt" is null
-        ${albumId ? sql`and album."id" = ${albumId}` : sql``}
-      ),
-      before as (
-        select d."albumId", d."userId", d."isViewer", au."role" as "prev", au."userId" is not null as "existed"
-        from desired d
-        left join "album_user" au on au."albumId" = d."albumId" and au."userId" = d."userId"
-      ),
-      grants as (
-        insert into "family_album_grant" ("albumId", "userId", "previousRole")
-        select "albumId", "userId", case when "existed" then "prev"::text end
-        from before
-        -- a new row, or a Viewer's role cut back
-        where not "existed" or ("isViewer" and "prev" != ${AlbumUserRole.Viewer} and "prev" != ${AlbumUserRole.Owner})
-        on conflict ("albumId", "userId") do nothing
-      ),
-      added as (
-        insert into "album_user" ("albumId", "userId", "role")
-        select "albumId", "userId", ${AlbumUserRole.Viewer}::album_user_role_enum from desired
-        on conflict ("albumId", "userId") do nothing
-      )
-      -- viewers are viewers in albums, whatever an owner or an earlier role gave them
-      update "album_user" au set "role" = ${AlbumUserRole.Viewer}
-      from "desired" d
-      where d."isViewer" and au."albumId" = d."albumId" and au."userId" = d."userId"
-        and au."role" != ${AlbumUserRole.Viewer} and au."role" != ${AlbumUserRole.Owner}
-    `.execute(db);
   }
 
   // albums: private until published
@@ -946,26 +864,46 @@ export class FamilyRepository {
   }
 
   /**
-  The family state of every album the user is on (their own and shared ones), for an albums list: whether it is
-  published, whether they own it, and their role on it.
+  The family state of every album the user can open (their own, the ones they edit, and every album published to
+  their family), for an albums list: whether it is published, who owns it, and their own row on it (`role` is null
+  for a published album they only read).
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   getAlbumFamilyStates(userId: string) {
     return this.db
-      .selectFrom('album_user')
-      .innerJoin('album', (join) => join.onRef('album.id', '=', 'album_user.albumId').on('album.deletedAt', 'is', null))
+      .selectFrom('album')
       .innerJoin('album_user as owner_row', (join) =>
         join.onRef('owner_row.albumId', '=', 'album.id').on('owner_row.role', '=', sql.lit(AlbumUserRole.Owner)),
+      )
+      .leftJoin('album_user as mine', (join) =>
+        join.onRef('mine.albumId', '=', 'album.id').on('mine.userId', '=', userId),
       )
       .leftJoin('family_album', 'family_album.albumId', 'album.id')
       .select([
         'album.id as albumId',
-        'album_user.role as role',
+        'mine.role as role',
         'owner_row.userId as ownerId',
         'family_album.publishedAt',
         'family_album.publishedBy',
       ])
-      .where('album_user.userId', '=', userId)
+      .where('album.deletedAt', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('mine.userId', 'is not', null),
+          eb.and([
+            eb('family_album.publishedAt', 'is not', null),
+            eb.exists(
+              eb
+                .selectFrom('family_member as owner')
+                .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+                .select(sql.lit(1).as('one'))
+                .whereRef('owner.userId', '=', 'owner_row.userId')
+                .where('me.userId', '=', userId)
+                .where('me.removedAt', 'is', null),
+            ),
+          ]),
+        ]),
+      )
       .execute();
   }
 
@@ -986,9 +924,9 @@ export class FamilyRepository {
   }
 
   /**
-  Publishes an album to the family: everyone in the family becomes an album user, a Viewer except the chosen
-  editors. In one transaction under the family lock. Publishing again keeps the album's earlier time and
-  publisher, and sets the editors as given.
+  Publishes an album to the family: every current member can read it (the family rule, no row per member), and the
+  chosen editors get an Editor row. In one transaction under the family lock. Publishing again keeps the album's
+  earlier time and publisher, and sets the editors as given.
   */
   async publishAlbum(familyId: string, albumId: string, publishedBy: string, editorIds: string[]): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
@@ -1003,15 +941,10 @@ export class FamilyRepository {
           })),
         )
         .execute();
-      await this.writeAlbumUsers(trx, familyId, { albumId });
       await this.writeAlbumEditors(trx, familyId, albumId, editorIds);
     });
   }
 
-  /**
-  Sets who edits a published album: exactly `editorIds` (family admins and members) are Editors, every other
-  family member a Viewer. Returns false when the album is not published.
-  */
   /**
   Sets a published album's editors. `editors` is the new list, or a change worked out from the current editors
   under the family lock, so adding or removing one person never overwrites another change made meanwhile.
@@ -1031,8 +964,6 @@ export class FamilyRepository {
       if (!row?.publishedAt) {
         return false;
       }
-      // a member who joined since the last write gets their row first
-      await this.writeAlbumUsers(trx, familyId, { albumId });
       let editorIds = editors as string[];
       if (typeof editors === 'function') {
         const current = await trx
@@ -1049,8 +980,8 @@ export class FamilyRepository {
   }
 
   /**
-  Takes the retained Editor grant of a removed member off a published album (they come back as a Viewer, as every
-  editor taken off does). The removed member is not listed as an editor, but their grant is kept for Restore until
+  Takes the retained Editor grant of a removed member off a published album (their row is deleted, as for every
+  editor taken off). The removed member is not listed as an editor, but their grant is kept for Restore until
   the owner revokes it here. Returns false when the album is not published; nothing changes for anyone else.
   */
   async revokeRemovedEditor(familyId: string, albumId: string, userId: string): Promise<boolean> {
@@ -1065,8 +996,7 @@ export class FamilyRepository {
         return false;
       }
       await trx
-        .updateTable('album_user')
-        .set({ role: AlbumUserRole.Viewer })
+        .deleteFrom('album_user')
         .where('albumId', '=', albumId)
         .where('userId', '=', userId)
         .where('role', '=', AlbumUserRole.Editor)
@@ -1085,25 +1015,31 @@ export class FamilyRepository {
     });
   }
 
+  /**
+  Makes `editorIds` the album's editors: admins and members who are current members get (or keep) an Editor row,
+  every other current member's row is deleted (they still read the album through the family rule). The owner's row
+  and the rows of removed members (kept for Restore) are never touched.
+  */
   private async writeAlbumEditors(trx: Kysely<DB>, familyId: string, albumId: string, editorIds: string[]) {
     await sql`
-      with target as (
-        select au."userId", au."role" as "prev",
-          (case when au."userId" = any(${editorIds}::uuid[]) and m."role" != ${FamilyRole.Viewer}
-            then ${AlbumUserRole.Editor} else ${AlbumUserRole.Viewer} end)::album_user_role_enum as "role"
-        from "album_user" au
-        join "family_member" m on m."userId" = au."userId" and m."familyId" = ${familyId} and m."removedAt" is null
-        where au."albumId" = ${albumId} and au."role" != ${AlbumUserRole.Owner}
-      ),
-      changed as (select * from target where "prev" != "role"),
-      grants as (
-        insert into "family_album_grant" ("albumId", "userId", "previousRole")
-        select ${albumId}, "userId", "prev"::text from changed
-        on conflict ("albumId", "userId") do nothing
+      with added as (
+        insert into "album_user" ("albumId", "userId", "role")
+        select ${albumId}::uuid, m."userId", ${AlbumUserRole.Editor}::album_user_role_enum
+        from "family_member" m
+        where m."familyId" = ${familyId} and m."removedAt" is null and m."role" != ${FamilyRole.Viewer}
+          and m."userId" = any(${editorIds}::uuid[])
+          and not exists (
+            select 1 from "album_user" o
+            where o."albumId" = ${albumId} and o."userId" = m."userId" and o."role" = ${AlbumUserRole.Owner}
+          )
+        on conflict ("albumId", "userId") do update set "role" = excluded."role"
+        where "album_user"."role" != ${AlbumUserRole.Owner}
       )
-      update "album_user" au set "role" = c."role"
-      from changed c
-      where au."albumId" = ${albumId} and au."userId" = c."userId"
+      delete from "album_user" au
+      using "family_member" m
+      where au."albumId" = ${albumId} and au."role" != ${AlbumUserRole.Owner}
+        and m."userId" = au."userId" and m."familyId" = ${familyId} and m."removedAt" is null
+        and not (au."userId" = any(${editorIds}::uuid[]) and m."role" != ${FamilyRole.Viewer})
     `.execute(trx);
   }
 
@@ -1125,7 +1061,6 @@ export class FamilyRepository {
         .where('albumId', '=', albumId)
         .where('role', '!=', AlbumUserRole.Owner)
         .execute();
-      await trx.deleteFrom('family_album_grant').where('albumId', '=', albumId).execute();
     });
   }
 
@@ -1237,48 +1172,6 @@ export class FamilyRepository {
       .where('person.ownerId', '=', ownerId)
       .where('person.personGroupId', '=', personGroupId)
       .executeTakeFirst();
-  }
-
-  /**
-  Takes back all sharing the family wrote, whoever is a member: the explicit way to stop the family
-  from managing partner and album sharing (e.g. before running stock Immich again).
-  */
-  async releaseManagedSharing(): Promise<{ partners: number; albumUsers: number }> {
-    return this.db.transaction().execute(async (trx) => {
-      const partners = await sql<{ count: string }>`
-        with restored as (
-          update "partner" p set "inTimeline" = false
-          from "family_partner_grant" g
-          where g."previousInTimeline" = false and p."sharedById" = g."sharedById" and p."sharedWithId" = g."sharedWithId"
-        ),
-        removed as (
-          delete from "partner" p
-          using "family_partner_grant" g
-          where g."previousInTimeline" is null and p."sharedById" = g."sharedById" and p."sharedWithId" = g."sharedWithId"
-        ),
-        cleared as (delete from "family_partner_grant" returning 1)
-        select count(*)::text as count from cleared
-      `.execute(trx);
-      const albumUsers = await sql<{ count: string }>`
-        with restored as (
-          update "album_user" au set "role" = g."previousRole"::album_user_role_enum
-          from "family_album_grant" g
-          where g."previousRole" is not null and au."albumId" = g."albumId" and au."userId" = g."userId"
-            and au."role" != ${AlbumUserRole.Owner}
-        ),
-        removed as (
-          delete from "album_user" au
-          using "family_album_grant" g
-          where g."previousRole" is null and au."albumId" = g."albumId" and au."userId" = g."userId"
-            and au."role" != ${AlbumUserRole.Owner}
-        ),
-        -- published albums go back to private: with the family's sharing taken back, nobody else is on them
-        unpublished as (update "family_album" set "publishedAt" = null, "publishedBy" = null where "publishedAt" is not null),
-        cleared as (delete from "family_album_grant" returning 1)
-        select count(*)::text as count from cleared
-      `.execute(trx);
-      return { partners: Number(partners.rows[0].count), albumUsers: Number(albumUsers.rows[0].count) };
-    });
   }
 
   /** Personal favorites: which of these photos this user has marked. */

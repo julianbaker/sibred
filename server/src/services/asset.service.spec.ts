@@ -51,14 +51,16 @@ describe(AssetService.name, () => {
       const auth = AuthFactory.create();
       mocks.asset.getStatistics.mockResolvedValue(stats);
       await expect(sut.getStatistics(auth, { visibility: AssetVisibility.Timeline })).resolves.toEqual(statResponse);
-      expect(mocks.asset.getStatistics).toHaveBeenCalledWith(auth.user.id, { visibility: AssetVisibility.Timeline });
+      expect(mocks.asset.getStatistics).toHaveBeenCalledWith([auth.user.id], auth.user.id, {
+        visibility: AssetVisibility.Timeline,
+      });
     });
 
     it('should get the statistics for a user for archived assets', async () => {
       const auth = AuthFactory.create();
       mocks.asset.getStatistics.mockResolvedValue(stats);
       await expect(sut.getStatistics(auth, { visibility: AssetVisibility.Archive })).resolves.toEqual(statResponse);
-      expect(mocks.asset.getStatistics).toHaveBeenCalledWith(auth.user.id, {
+      expect(mocks.asset.getStatistics).toHaveBeenCalledWith([auth.user.id], auth.user.id, {
         visibility: AssetVisibility.Archive,
       });
     });
@@ -67,14 +69,14 @@ describe(AssetService.name, () => {
       const auth = AuthFactory.create();
       mocks.asset.getStatistics.mockResolvedValue(stats);
       await expect(sut.getStatistics(auth, { isFavorite: true })).resolves.toEqual(statResponse);
-      expect(mocks.asset.getStatistics).toHaveBeenCalledWith(auth.user.id, { isFavorite: true });
+      expect(mocks.asset.getStatistics).toHaveBeenCalledWith([auth.user.id], auth.user.id, { isFavorite: true });
     });
 
     it('should get the statistics for a user for all assets', async () => {
       const auth = AuthFactory.create();
       mocks.asset.getStatistics.mockResolvedValue(stats);
       await expect(sut.getStatistics(auth, {})).resolves.toEqual(statResponse);
-      expect(mocks.asset.getStatistics).toHaveBeenCalledWith(auth.user.id, {});
+      expect(mocks.asset.getStatistics).toHaveBeenCalledWith([auth.user.id], auth.user.id, {});
     });
   });
 
@@ -126,16 +128,6 @@ describe(AssetService.name, () => {
         authStub.adminSharedLink.sharedLink?.id,
         new Set([asset.id]),
       );
-    });
-
-    it('should allow partner sharing access', async () => {
-      const asset = AssetFactory.create();
-      mocks.access.asset.checkPartnerAccess.mockResolvedValue(new Set([asset.id]));
-      mocks.asset.getById.mockResolvedValue(getForAsset(asset));
-
-      await sut.get(authStub.admin, asset.id);
-
-      expect(mocks.access.asset.checkPartnerAccess).toHaveBeenCalledWith(authStub.admin.user.id, new Set([asset.id]));
     });
 
     it('should allow shared album access', async () => {

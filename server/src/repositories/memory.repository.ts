@@ -17,6 +17,7 @@ import { type YearMonthDay } from 'src/repositories/asset.repository.js';
 import { DB } from 'src/schema/index.js';
 import { MemoryTable } from 'src/schema/tables/memory.table.js';
 import type { IBulkAsset } from 'src/types.js';
+import { anyUuid } from 'src/utils/database.js';
 import { asLocalTime } from 'src/utils/date.js';
 
 const asMakeDate = (eb: ExpressionBuilder<DB, 'asset'>, { year, month, day }: YearMonthDay) =>
@@ -124,10 +125,10 @@ export class MemoryRepository implements IBulkAsset {
       .execute();
   }
 
-  private personAssets(ownerId: string, personGroupId: string) {
+  private personAssets(ownerIds: string[], personGroupId: string) {
     return this.db
       .selectFrom('asset')
-      .where('asset.ownerId', '=', ownerId)
+      .where('asset.ownerId', '=', anyUuid(ownerIds))
       .where('asset.visibility', '=', AssetVisibility.Timeline)
       .where('asset.deletedAt', 'is', null)
       .where((eb) =>
@@ -151,15 +152,15 @@ export class MemoryRepository implements IBulkAsset {
   }
 
   @GenerateSql({
-    params: [DummyValue.UUID, DummyValue.UUID, { year: 2000, month: 1, day: 1 }, { year: 2025, month: 1, day: 1 }],
+    params: [[DummyValue.UUID], DummyValue.UUID, { year: 2000, month: 1, day: 1 }, { year: 2025, month: 1, day: 1 }],
   })
   async getPersonBirthdayYears(
-    ownerId: string,
+    ownerIds: string[],
     personGroupId: string,
     birthDate: YearMonthDay,
     until: YearMonthDay,
   ): Promise<number[]> {
-    const rows = await this.personAssets(ownerId, personGroupId)
+    const rows = await this.personAssets(ownerIds, personGroupId)
       .where(sql`date_part('month', (asset."localDateTime" at time zone 'UTC')::date)::int`, '=', birthDate.month)
       .where(sql`date_part('day', (asset."localDateTime" at time zone 'UTC')::date)::int`, '=', birthDate.day)
       .where((eb) => eb(sql`(asset."localDateTime" at time zone 'UTC')::date`, '>=', asMakeDate(eb, birthDate)))
@@ -172,9 +173,9 @@ export class MemoryRepository implements IBulkAsset {
     return rows.map(({ year }) => year);
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, { year: 2000, month: 1, day: 1 }, 5] })
-  getPersonAssetsByDate(ownerId: string, personGroupId: string, date: YearMonthDay, limit: number) {
-    return this.personAssets(ownerId, personGroupId)
+  @GenerateSql({ params: [[DummyValue.UUID], DummyValue.UUID, { year: 2000, month: 1, day: 1 }, 5] })
+  getPersonAssetsByDate(ownerIds: string[], personGroupId: string, date: YearMonthDay, limit: number) {
+    return this.personAssets(ownerIds, personGroupId)
       .select(['asset.id'])
       .where((eb) => eb(sql`(asset."localDateTime" at time zone 'UTC')::date`, '=', asMakeDate(eb, date)))
       .orderBy('asset.localDateTime', 'desc')

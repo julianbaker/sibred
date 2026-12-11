@@ -1,14 +1,10 @@
 import { createZodDto } from 'nestjs-zod';
 import z from 'zod';
 import { RelationQualifier, RelationType } from 'src/family/family-relations.js';
-import { isoDatetimeToDate } from 'src/validation.js';
 import { PARTIAL_DATE } from 'src/family/partial-date.js';
+import { isoDatetimeToDate } from 'src/validation.js';
 
-
-const dateOnly = z
-  .string()
-  .regex(PARTIAL_DATE)
-  .describe('A date, as much as is known: YYYY, YYYY-MM or YYYY-MM-DD');
+const dateOnly = z.string().regex(PARTIAL_DATE).describe('A date, as much as is known: YYYY, YYYY-MM or YYYY-MM-DD');
 const GenderSchema = z
   .enum(['female', 'male'])
   .describe('Only used for words like "grandmother"')
@@ -42,7 +38,9 @@ const FamilyPersonResponseSchema = z
     faceCount: z.number().int().describe('Photos this person is recognised in'),
     kind: KindSchema,
     isHidden: z.boolean().describe('Hidden from People lists; still named on photos'),
-    updatedAt: z.string().describe('Changes whenever the person or their picture changes (use it to refresh a cached picture)'),
+    updatedAt: z
+      .string()
+      .describe('Changes whenever the person or their picture changes (use it to refresh a cached picture)'),
     relationToMe: RelationshipSchema.nullable().describe('How this person is related to the signed-in member'),
   })
   .meta({ id: 'FamilyPersonResponseDto' });
@@ -107,7 +105,9 @@ const RelativeKindSchema = z
     'godparent',
     'godchild',
   ])
-  .describe('How the relative is related to the person: their father, partner, pet, godmother; or, for a pet, a companion (the value "owner")')
+  .describe(
+    'How the relative is related to the person: their father, partner, pet, godmother; or, for a pet, a companion (the value "owner")',
+  )
   .meta({ id: 'FamilyRelativeKind' });
 
 const FamilyRelativeCreateSchema = z
@@ -118,7 +118,9 @@ const FamilyRelativeCreateSchema = z
     alsoWith: z
       .uuidv4()
       .optional()
-      .describe('Father/mother/parent: also the partner of this other parent. Child/pet: also the child or pet of this partner'),
+      .describe(
+        'Father/mother/parent: also the partner of this other parent. Child/pet: also the child or pet of this partner',
+      ),
   })
   .refine((dto) => !!dto.existingId !== !!dto.newName, { message: 'Give either existingId or newName' })
   .meta({ id: 'FamilyRelativeCreateDto' });

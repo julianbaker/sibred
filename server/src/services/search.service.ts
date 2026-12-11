@@ -23,13 +23,17 @@ import {
   mapPlaces,
 } from 'src/dtos/search.dto.js';
 import { AssetOrder, AssetVisibility, Permission } from 'src/enum.js';
+import { getFamilyUploaderIds } from 'src/family/family-scope.js';
 import { AssetSearchScope } from 'src/repositories/search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
-import { getMyPartnerIds } from 'src/utils/asset.util.js';
 import { isSmartSearchEnabled } from 'src/utils/misc.js';
 import { decodeSearchCursor, encodeSearchCursor } from 'src/utils/search-cursor.js';
 import { applyLockedVisibilityPolicy, collectFilterIds } from 'src/utils/search-filter.js';
+
+/** A legacy search that asks for trashed photos: those are the uploader's alone. */
+const wantsTrashed = (dto: { withDeleted?: boolean; trashedAfter?: Date; trashedBefore?: Date; isOffline?: boolean }) =>
+  !!(dto.withDeleted || dto.trashedAfter || dto.trashedBefore || dto.isOffline);
 
 @Injectable()
 export class SearchService extends BaseService {
@@ -48,14 +52,16 @@ export class SearchService extends BaseService {
   async getExploreData(auth: AuthDto) {
     const options = { maxFields: 12, minAssetsPerField: 5 };
 
-    const cities = await this.assetRepository.getAssetIdByCity(auth.user.id, options);
+    // family fork: explore covers the whole family's photos
+    const userIds = await getFamilyUploaderIds(this.familyRepository, auth.user.id);
+    const cities = await this.assetRepository.getAssetIdByCity(userIds, options);
     const cityAssets = await this.assetRepository.getByIdsWithAllRelationsButStacks(
       cities.items.map(({ data }) => data),
       auth.user.id,
     );
     const cityItems = cityAssets.map((asset) => ({ value: asset.exifInfo!.city!, data: mapAsset(asset, { auth }) }));
 
-    const recents = await this.assetRepository.getRecentlyCreatedAssetIds(auth.user.id, options.maxFields);
+    const recents = await this.assetRepository.getRecentlyCreatedAssetIds(userIds, options.maxFields);
     const recentAssets = await this.assetRepository.getByIdsWithAllRelationsButStacks(
       recents.items.map((item) => item.data),
       auth.user.id,
@@ -93,7 +99,7 @@ export class SearchService extends BaseService {
     } else if (auth.sharedLink) {
       throw new BadRequestException('Shared link access is only allowed in combination with an albumIds filter');
     } else {
-      userIds = await this.getUserIdsToSearch(auth, dto.visibility);
+      userIds = await this.getUserIdsToSearch(auth, dto.visibility, wantsTrashed(dto));
     }
 
     const page = dto.page ?? 1;
@@ -120,7 +126,7 @@ export class SearchService extends BaseService {
     // family fork: an album filter reveals which photos an album holds, so it needs the album (as metadata search)
     await this.requireAlbumFilterAccess(auth, dto.albumIds);
 
-    const userIds = await this.getUserIdsToSearch(auth, dto.visibility);
+    const userIds = await this.getUserIdsToSearch(auth, dto.visibility, wantsTrashed(dto));
     if (dto.visibility === AssetVisibility.Locked) {
       requireElevatedPermission(auth);
     }
@@ -144,7 +150,7 @@ export class SearchService extends BaseService {
       requireElevatedPermission(auth);
     }
 
-    const userIds = await this.getUserIdsToSearch(auth, dto.visibility);
+    const userIds = await this.getUserIdsToSearch(auth, dto.visibility, wantsTrashed(dto));
     const items = await this.searchRepository.searchRandom(dto.size, {
       ...dto,
       visibility: dto.visibility ?? (auth.session?.hasElevatedPermission ? undefined : 'not-locked'),
@@ -161,7 +167,7 @@ export class SearchService extends BaseService {
       requireElevatedPermission(auth);
     }
 
-    const userIds = await this.getUserIdsToSearch(auth, dto.visibility);
+    const userIds = await this.getUserIdsToSearch(auth, dto.visibility, wantsTrashed(dto));
     const items = await this.searchRepository.searchLargeAssets(dto.size, {
       ...dto,
       visibility: dto.visibility ?? (auth.session?.hasElevatedPermission ? undefined : 'not-locked'),
@@ -187,7 +193,7 @@ export class SearchService extends BaseService {
       throw new BadRequestException('Smart search is not enabled');
     }
 
-    const userIds = this.getUserIdsToSearch(auth, dto.visibility);
+    const userIds = this.getUserIdsToSearch(auth, dto.visibility, wantsTrashed(dto));
     const embedding = await this.resolveEmbedding(auth, dto, machineLearning);
     const page = dto.page ?? 1;
     const size = dto.size;
@@ -361,17 +367,15 @@ export class SearchService extends BaseService {
     throw new BadRequestException('Either `query` or `queryAssetId` must be set');
   }
 
-  private async getUserIdsToSearch(auth: AuthDto, visibility?: AssetVisibility): Promise<string[]> {
-    // Locked assets are personal. Never include partner IDs, regardless of A's elevated session.
-    if (visibility === AssetVisibility.Locked) {
+  /**
+  Whose photos a search covers: the whole family's (`asset.ownerId` means "uploaded by"). Locked photos, and
+  trashed ones when the search asks for them, are the uploader's alone, so those searches cover only your own.
+  */
+  private async getUserIdsToSearch(auth: AuthDto, visibility?: AssetVisibility, personal = false): Promise<string[]> {
+    if (visibility === AssetVisibility.Locked || personal) {
       return [auth.user.id];
     }
-    const partnerIds = await getMyPartnerIds({
-      userId: auth.user.id,
-      repository: this.partnerRepository,
-      timelineEnabled: true,
-    });
-    return [auth.user.id, ...partnerIds];
+    return getFamilyUploaderIds(this.familyRepository, auth.user.id);
   }
 
   private mapResponse(

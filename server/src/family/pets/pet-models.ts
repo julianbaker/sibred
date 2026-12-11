@@ -139,7 +139,10 @@ export class PetModels {
     const size = PET_MODEL_FILES.detector.size;
     // RGB, plain square resize (not letterboxed), as the model was trained
     const image = sharp(path).rotate().removeAlpha();
-    const { width = 0, height = 0 } = await image.clone().metadata().then((meta) => orientedSize(meta));
+    const { width = 0, height = 0 } = await image
+      .clone()
+      .metadata()
+      .then((meta) => orientedSize(meta));
     const rgb = await image.clone().resize(size, size, { fit: 'fill' }).raw().toBuffer();
     const input = new ort.Tensor('float32', toChw(rgb, size, size), [1, 3, size, size]);
     const output = await detector.run({ [detector.inputNames[0]]: input });
@@ -183,7 +186,9 @@ export class PetModels {
 
 /** The image's size after its EXIF rotation, which is how sharp's .rotate() hands us the pixels. */
 const orientedSize = (meta: { width?: number; height?: number; orientation?: number }) =>
-  (meta.orientation ?? 1) >= 5 ? { width: meta.height, height: meta.width } : { width: meta.width, height: meta.height };
+  (meta.orientation ?? 1) >= 5
+    ? { width: meta.height, height: meta.width }
+    : { width: meta.width, height: meta.height };
 
 /** RF-DETR exports name their outputs pred_boxes/logits or dets/labels. */
 const outputName = (session: Session, kind: 'boxes' | 'logits') => {

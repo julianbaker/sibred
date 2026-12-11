@@ -42,6 +42,7 @@ import {
   VectorIndex,
 } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
+import { getFamilyUploaderIds } from 'src/family/family-scope.js';
 import { BoundingBox } from 'src/repositories/machine-learning.repository.js';
 import { PersonId } from 'src/repositories/person.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -51,7 +52,7 @@ import { PersonUserTable } from 'src/schema/tables/person-user.table.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { requireFamilyWriter } from 'src/utils/access.js';
-import { getDimensions, getMyPartnerIds } from 'src/utils/asset.util.js';
+import { getDimensions } from 'src/utils/asset.util.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
 import { isHttpException } from 'src/utils/logger.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
@@ -62,16 +63,19 @@ const personKey = ({ ownerId, personGroupId }: PersonId) => `${ownerId}/${person
 
 @Injectable()
 export class PersonService extends BaseService {
+  private async getFamilyOtherUploaderIds(auth: AuthDto) {
+    const ids = await getFamilyUploaderIds(this.familyRepository, auth.user.id);
+    return ids.filter((id) => id !== auth.user.id);
+  }
+
   async getAll(auth: AuthDto, dto: PersonSearchDto): Promise<PeopleResponseDto> {
     const { withHidden = false, closestAssetId, closestPersonId, page, size, ...filters } = dto;
     const pagination = {
       take: size,
       skip: (page - 1) * size,
     };
-    const partnerIds = await getMyPartnerIds({
-      userId: auth.user.id,
-      repository: this.partnerRepository,
-    });
+    // family fork: counts cover the whole family's photos (the people themselves move to the family record in step 2)
+    const partnerIds = await this.getFamilyOtherUploaderIds(auth);
     const { items, hasNextPage, total, hidden } = await this.personRepository.getAllForUser(pagination, auth.user.id, {
       withHidden,
       partnerIds,
@@ -202,10 +206,8 @@ export class PersonService extends BaseService {
       ids: [{ personGroupId, ownerId: auth.user.id }],
     });
 
-    const partnerIds = await getMyPartnerIds({
-      userId: auth.user.id,
-      repository: this.partnerRepository,
-    });
+    // family fork: counts cover the whole family's photos (the people themselves move to the family record in step 2)
+    const partnerIds = await this.getFamilyOtherUploaderIds(auth);
     return this.personRepository.getStatistics(personGroupId, { ownerId: auth.user.id, partnerIds });
   }
 

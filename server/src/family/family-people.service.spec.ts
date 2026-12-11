@@ -235,10 +235,9 @@ describe(FamilyPeopleService.name, () => {
       mocks.family.addRelationsLocked.mockImplementation((_family, plan) =>
         Promise.resolve({
           newId: null,
-          relations: plan(
-            [row(a), row(b), row(c), row(child)],
-            [relation(a, child), relation(b, child)],
-          ).relations.map((item) => ({ ...item, id: newUuid() })),
+          relations: plan([row(a), row(b), row(c), row(child)], [relation(a, child), relation(b, child)]).relations.map(
+            (item) => ({ ...item, id: newUuid() }),
+          ),
         } as never),
       );
     });
@@ -251,9 +250,9 @@ describe(FamilyPeopleService.name, () => {
     });
 
     it('addRelative checks under the lock too', async () => {
-      await expect(
-        sut.addRelative(auth, child, { kind: 'parent', existingId: c } as never),
-      ).rejects.toThrow('already has two parents');
+      await expect(sut.addRelative(auth, child, { kind: 'parent', existingId: c } as never)).rejects.toThrow(
+        'already has two parents',
+      );
       expect(mocks.family.addRelationsLocked).toHaveBeenCalledTimes(1);
     });
 
@@ -290,7 +289,9 @@ describe(FamilyPeopleService.name, () => {
     const [target, source] = [newUuid(), newUuid()];
 
     beforeEach(() => {
-      mocks.family.getFamilyPerson.mockImplementation((_, id) => Promise.resolve({ personGroupId: id, name: id } as never));
+      mocks.family.getFamilyPerson.mockImplementation((_, id) =>
+        Promise.resolve({ personGroupId: id, name: id } as never),
+      );
       mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
       mocks.family.clearPrivateCovers.mockResolvedValue([]);
     });

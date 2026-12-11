@@ -25,7 +25,11 @@ describe(decodeDetections.name, () => {
     const pets = decodeDetections(boxes, logits, 3, 91, 1000, 800, 0.5);
 
     expect(pets).toHaveLength(2);
-    expect(pets[0]).toEqual({ species: 'dog', score: expect.closeTo(0.9, 5), box: { x1: 250, y1: 200, x2: 750, y2: 600 } });
+    expect(pets[0]).toEqual({
+      species: 'dog',
+      score: expect.closeTo(0.9, 5),
+      box: { x1: 250, y1: 200, x2: 750, y2: 600 },
+    });
     expect(pets[1]).toMatchObject({ species: 'cat', box: { x1: 100, y1: 240, x2: 300, y2: 560 } });
   });
 

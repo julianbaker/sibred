@@ -22,8 +22,14 @@ names. People without photos (ancestors) are person groups with no faces.
 @UpdatedAtTrigger('family_person_updatedAt')
 @Check({ name: 'family_person_gender_chk', expression: `"gender" IS NULL OR "gender" IN ('female', 'male')` })
 @Check({ name: 'family_person_kind_chk', expression: `"kind" IS NULL OR "kind" IN ('person', 'pet')` })
-@Check({ name: 'family_person_birth_format_chk', expression: String.raw`"birthDate" IS NULL OR "birthDate" ~ '^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$'` })
-@Check({ name: 'family_person_death_format_chk', expression: String.raw`"deathDate" IS NULL OR "deathDate" ~ '^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$'` })
+@Check({
+  name: 'family_person_birth_format_chk',
+  expression: String.raw`"birthDate" IS NULL OR "birthDate" ~ '^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$'`,
+})
+@Check({
+  name: 'family_person_death_format_chk',
+  expression: String.raw`"deathDate" IS NULL OR "deathDate" ~ '^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$'`,
+})
 // dates hold what's known ('1951', '1951-03', '1951-03-14'): a death counts from the last day it could
 // have been, so "died March 1951" isn't before "born 14 March 1951"
 @Check({

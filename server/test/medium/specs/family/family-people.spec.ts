@@ -1,6 +1,6 @@
 import { Kysely } from 'kysely';
-import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { AssetVisibility, JobName, SourceType } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { RelationQualifier, RelationType } from 'src/family/family-relations.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
@@ -85,7 +85,10 @@ const newFamily = async ({ ctx, family }: Setup) => {
 };
 
 const familyPeopleCount = (ctx: Setup['ctx']) =>
-  ctx.database.selectFrom('family_person').select((eb) => eb.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+  ctx.database
+    .selectFrom('family_person')
+    .select((eb) => eb.fn.countAll<number>().as('n'))
+    .executeTakeFirstOrThrow();
 
 const getName = async (ctx: Setup['ctx'], ownerId: string, personGroupId: string) => {
   const row = await getPersonRow(ctx, ownerId, personGroupId);
@@ -458,7 +461,9 @@ describe(FamilyPeopleService.name, () => {
       await expect(sut.addRelative(memberAuth, alice.id, { kind: 'owner', existingId: rex.id })).rejects.toThrow(
         'Only a pet has companions',
       );
-      await expect(sut.addRelative(memberAuth, rex.id, { kind: 'sibling', newName: 'Spot' })).rejects.toThrow('companions');
+      await expect(sut.addRelative(memberAuth, rex.id, { kind: 'sibling', newName: 'Spot' })).rejects.toThrow(
+        'companions',
+      );
     });
   });
 
@@ -475,11 +480,19 @@ describe(FamilyPeopleService.name, () => {
       await expect(sut.setCover(memberAuth, amyId, { assetId: locked.id })).rejects.toThrow('can see');
 
       // a cover set before the photo went into a Locked folder
-      await ctx.database.updateTable('person').set({ faceAssetId: lockedFace.id }).where('personGroupId', '=', amyId).execute();
+      await ctx.database
+        .updateTable('person')
+        .set({ faceAssetId: lockedFace.id })
+        .where('personGroupId', '=', amyId)
+        .execute();
       const family = await ctx.database.selectFrom('family').select('id').executeTakeFirstOrThrow();
       await sut.repairCovers(family.id);
 
-      const covers = await ctx.database.selectFrom('person').select('faceAssetId').where('personGroupId', '=', amyId).execute();
+      const covers = await ctx.database
+        .selectFrom('person')
+        .select('faceAssetId')
+        .where('personGroupId', '=', amyId)
+        .execute();
       expect(covers.every((cover) => cover.faceAssetId === sharedFace.id)).toBe(true);
     });
 
@@ -583,7 +596,11 @@ describe(FamilyPeopleService.name, () => {
         .select(['ownerId', 'faceAssetId'])
         .where('personGroupId', '=', amyId)
         .execute();
-      const mergedFaces = await ctx.database.selectFrom('asset_face').select('id').where('personGroupId', '=', amyId).execute();
+      const mergedFaces = await ctx.database
+        .selectFrom('asset_face')
+        .select('id')
+        .where('personGroupId', '=', amyId)
+        .execute();
       const mergedFaceIds = mergedFaces.map((face) => face.id);
       expect(covers.length).toBeGreaterThan(0);
       for (const cover of covers) {
@@ -611,8 +628,16 @@ describe(FamilyPeopleService.name, () => {
       await sut.createRelation(memberAuth, { personId: twin.id, relatedPersonId: kid.id, type: RelationType.Parent });
       const { asset } = await ctx.newAsset({ ownerId: admin.id });
       await ctx.newAssetFace({ assetId: asset.id, personGroupId: twin.id });
-      await ctx.database.updateTable('family_person').set({ linkedUserId: admin.id }).where('personGroupId', '=', amyId).execute();
-      await ctx.database.updateTable('family_person').set({ linkedUserId: member.id }).where('personGroupId', '=', twin.id).execute();
+      await ctx.database
+        .updateTable('family_person')
+        .set({ linkedUserId: admin.id })
+        .where('personGroupId', '=', amyId)
+        .execute();
+      await ctx.database
+        .updateTable('family_person')
+        .set({ linkedUserId: member.id })
+        .where('personGroupId', '=', twin.id)
+        .execute();
       return { ...base, twin, kid };
     };
 
@@ -627,7 +652,11 @@ describe(FamilyPeopleService.name, () => {
         .select(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
         .orderBy('id')
         .execute(),
-      history: await ctx.database.selectFrom('family_history').select('action').where('action', '=', 'person.merge').execute(),
+      history: await ctx.database
+        .selectFrom('family_history')
+        .select('action')
+        .where('action', '=', 'person.merge')
+        .execute(),
     });
 
     it('leaves the family’s details, links, relations and history alone when the stock merge fails', async () => {
@@ -655,7 +684,9 @@ describe(FamilyPeopleService.name, () => {
 
       const state = await familyState(ctx);
       const amy = state.people.find((person) => person.personGroupId === amyId);
-      expect(amy).toEqual(expect.objectContaining({ linkedUserId: admin.id, bio: 'Loved the sea.', deathDate: '2020-01-01' }));
+      expect(amy).toEqual(
+        expect.objectContaining({ linkedUserId: admin.id, bio: 'Loved the sea.', deathDate: '2020-01-01' }),
+      );
       expect(state.people.find((person) => person.personGroupId === twin.id)).toBeUndefined();
       expect(state.people.some((person) => person.linkedUserId === member.id)).toBe(false);
       expect(state.relations).toEqual([
@@ -670,11 +701,19 @@ describe(FamilyPeopleService.name, () => {
       const { ctx, sut, stockPeople } = setupResult;
       const { member, adminAuth, memberAuth, amyId } = await newFamily(setupResult);
       const twin = await sut.create(memberAuth, { name: 'Amy B' });
-      await ctx.database.updateTable('family_person').set({ linkedUserId: member.id }).where('personGroupId', '=', twin.id).execute();
+      await ctx.database
+        .updateTable('family_person')
+        .set({ linkedUserId: member.id })
+        .where('personGroupId', '=', twin.id)
+        .execute();
 
       await stockPeople.mergePeople(adminAuth, { ids: [amyId, twin.id] });
 
-      const amy = await ctx.database.selectFrom('family_person').select('linkedUserId').where('personGroupId', '=', amyId).executeTakeFirstOrThrow();
+      const amy = await ctx.database
+        .selectFrom('family_person')
+        .select('linkedUserId')
+        .where('personGroupId', '=', amyId)
+        .executeTakeFirstOrThrow();
       expect(amy.linkedUserId).toBe(member.id);
     });
   });

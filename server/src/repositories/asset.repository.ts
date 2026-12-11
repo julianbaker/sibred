@@ -709,17 +709,21 @@ export class AssetRepository {
       .executeTakeFirst();
   }
 
-  getStatistics(ownerId: string, { visibility, isFavorite, isTrashed }: AssetStatsOptions): Promise<AssetStats> {
+  getStatistics(
+    ownerIds: string[],
+    viewingUserId: string,
+    { visibility, isFavorite, isTrashed }: AssetStatsOptions,
+  ): Promise<AssetStats> {
     return this.db
       .selectFrom('asset')
       .select((eb) => eb.fn.countAll<number>().filterWhere('type', '=', AssetType.Audio).as(AssetType.Audio))
       .select((eb) => eb.fn.countAll<number>().filterWhere('type', '=', AssetType.Image).as(AssetType.Image))
       .select((eb) => eb.fn.countAll<number>().filterWhere('type', '=', AssetType.Video).as(AssetType.Video))
       .select((eb) => eb.fn.countAll<number>().filterWhere('type', '=', AssetType.Other).as(AssetType.Other))
-      .where('ownerId', '=', asUuid(ownerId))
+      .where('ownerId', '=', anyUuid(ownerIds))
       .$if(visibility === undefined, withDefaultVisibility)
       .$if(!!visibility, (qb) => qb.where('asset.visibility', '=', visibility!))
-      .$if(isFavorite !== undefined, (qb) => qb.where((eb) => eb(isFavoriteOf(eb, ownerId), '=', isFavorite!)))
+      .$if(isFavorite !== undefined, (qb) => qb.where((eb) => eb(isFavoriteOf(eb, viewingUserId), '=', isFavorite!)))
       .$if(!!isTrashed, (qb) => qb.where('asset.status', '!=', AssetStatus.Deleted))
       .where('deletedAt', isTrashed ? 'is not' : 'is', null)
       .executeTakeFirstOrThrow();
@@ -996,8 +1000,8 @@ export class AssetRepository {
     return query.executeTakeFirstOrThrow();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, { minAssetsPerField: 5, maxFields: 12 }] })
-  async getAssetIdByCity(ownerId: string, { minAssetsPerField, maxFields }: AssetExploreFieldOptions) {
+  @GenerateSql({ params: [[DummyValue.UUID], { minAssetsPerField: 5, maxFields: 12 }] })
+  async getAssetIdByCity(ownerIds: string[], { minAssetsPerField, maxFields }: AssetExploreFieldOptions) {
     const items = await this.db
       .with('cities', (qb) =>
         qb
@@ -1013,7 +1017,7 @@ export class AssetRepository {
       .distinctOn('asset_exif.city')
       .select(['assetId as data', 'asset_exif.city as value'])
       .$narrowType<{ value: NotNull }>()
-      .where('ownerId', '=', asUuid(ownerId))
+      .where('ownerId', '=', anyUuid(ownerIds))
       .where('visibility', '=', AssetVisibility.Timeline)
       .where('type', '=', AssetType.Image)
       .where('deletedAt', 'is', null)
@@ -1023,12 +1027,12 @@ export class AssetRepository {
     return { fieldName: 'exifInfo.city', items };
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, 12] })
-  async getRecentlyCreatedAssetIds(ownerId: string, maxAssets: number) {
+  @GenerateSql({ params: [[DummyValue.UUID], 12] })
+  async getRecentlyCreatedAssetIds(ownerIds: string[], maxAssets: number) {
     const items = await this.db
       .selectFrom('asset')
       .select(['id as data', 'createdAt as value'])
-      .where('ownerId', '=', asUuid(ownerId))
+      .where('ownerId', '=', anyUuid(ownerIds))
       .where('asset.visibility', '=', AssetVisibility.Timeline)
       .where('type', '=', AssetType.Image)
       .where('deletedAt', 'is', null)

@@ -103,31 +103,6 @@ describe(TimelineService.name, () => {
       );
     });
 
-    it('should include partner shared assets', async () => {
-      const json = `[{ id: ['asset-id'] }]`;
-      mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
-      mocks.partner.getAll.mockResolvedValue([]);
-
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          visibility: AssetVisibility.Timeline,
-          userId: authStub.admin.user.id,
-          withPartners: true,
-        }),
-      ).resolves.toEqual(json);
-      expect(mocks.asset.getTimeBucket).toHaveBeenCalledWith(
-        'bucket',
-        {
-          timeBucket: 'bucket',
-          visibility: AssetVisibility.Timeline,
-          withPartners: true,
-          userIds: [authStub.admin.user.id],
-        },
-        authStub.admin,
-      );
-    });
-
     it('should check permissions to read tag', async () => {
       const json = `[{ id: ['asset-id'] }]`;
       mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
@@ -171,131 +146,112 @@ describe(TimelineService.name, () => {
       );
     });
 
-    it('should throw an error if withParners is true and visibility is archive or hidden', async () => {
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          visibility: AssetVisibility.Archive,
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
-
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          visibility: AssetVisibility.Hidden,
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('should default to timeline visibility if withPartners is true and visibility is undefined', async () => {
+    it("should return another family member's timeline, archive included, like your own", async () => {
       const json = `[{ id: ['asset-id'] }]`;
       mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
-      mocks.partner.getAll.mockResolvedValue([]);
+      mocks.access.family.checkTimelineReadAccess.mockResolvedValue(new Set(['member-id']));
 
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).resolves.toEqual(json);
-      expect(mocks.asset.getTimeBucket).toHaveBeenCalledWith(
-        'bucket',
-        expect.objectContaining({ visibility: AssetVisibility.Timeline, userIds: [authStub.admin.user.id] }),
-        authStub.admin,
-      );
-    });
-
-    it("should default to timeline visibility for another user's timeline", async () => {
-      const json = `[{ id: ['asset-id'] }]`;
-      mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
-      mocks.access.timeline.checkPartnerAccess.mockResolvedValue(new Set(['partner-id']));
-
-      await expect(sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'partner-id' })).resolves.toEqual(
-        json,
-      );
-      expect(mocks.asset.getTimeBucket).toHaveBeenCalledWith(
-        'bucket',
-        { timeBucket: 'bucket', visibility: AssetVisibility.Timeline, userIds: ['partner-id'] },
-        authStub.admin,
-      );
-    });
-
-    it("should throw an error for another user's archived, hidden, trashed or favorite assets", async () => {
-      mocks.access.timeline.checkPartnerAccess.mockResolvedValue(new Set(['partner-id']));
-
-      for (const dto of [
-        { visibility: AssetVisibility.Archive },
-        { visibility: AssetVisibility.Hidden },
-        { isTrashed: true },
-        { isFavorite: true },
-        { isFavorite: false },
-      ]) {
+      for (const dto of [{}, { visibility: AssetVisibility.Archive }, { isFavorite: true }]) {
         await expect(
-          sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'partner-id', ...dto }),
+          sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'member-id', ...dto }),
+        ).resolves.toEqual(json);
+        expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+          'bucket',
+          { timeBucket: 'bucket', userIds: ['member-id'], ...dto },
+          authStub.admin,
+        );
+      }
+    });
+
+    it("should refuse someone outside the family's timeline", async () => {
+      await expect(sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'stranger-id' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mocks.asset.getTimeBucket).not.toHaveBeenCalled();
+    });
+
+    it("should throw an error for another member's trashed or locked assets", async () => {
+      mocks.access.family.checkTimelineReadAccess.mockResolvedValue(new Set(['member-id']));
+
+      for (const dto of [{ isTrashed: true }]) {
+        await expect(
+          sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', userId: 'member-id', ...dto }),
         ).rejects.toThrow(BadRequestException);
       }
+      await expect(
+        sut.getTimeBucket(authStub.adminWithElevatedPermission, {
+          timeBucket: 'bucket',
+          userId: 'member-id',
+          visibility: AssetVisibility.Locked,
+        }),
+      ).rejects.toThrow(BadRequestException);
 
       expect(mocks.asset.getTimeBucket).not.toHaveBeenCalled();
     });
 
-    it("should throw an error for another user's locked assets even with an elevated session", async () => {
-      mocks.access.timeline.checkPartnerAccess.mockResolvedValue(new Set(['partner-id']));
+    describe('with the family on', () => {
+      beforeEach(() => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+      });
 
-      await expect(
-        sut.getTimeBucket(authStub.adminWithElevatedPermission, {
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      it("should cover every family member's photos (a removed member's too) when no user is named", async () => {
+        const json = `[{ id: ['asset-id'] }]`;
+        const ids = [authStub.admin.user.id, 'member-id', 'removed-id'];
+        mocks.asset.getTimeBucket.mockResolvedValue({ assets: json });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue(ids);
+
+        await expect(sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket' })).resolves.toEqual(json);
+        expect(mocks.asset.getTimeBucket).toHaveBeenCalledWith(
+          'bucket',
+          { timeBucket: 'bucket', userIds: ids },
+          authStub.admin,
+        );
+      });
+
+      it('should cover the same family for archive and favorites', async () => {
+        const ids = [authStub.admin.user.id, 'member-id'];
+        mocks.asset.getTimeBucket.mockResolvedValue({ assets: '[]' });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue(ids);
+
+        for (const dto of [{ visibility: AssetVisibility.Archive }, { isFavorite: true }]) {
+          await sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', ...dto });
+          expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+            'bucket',
+            { timeBucket: 'bucket', userIds: ids, ...dto },
+            authStub.admin,
+          );
+        }
+      });
+
+      it('should keep Locked and trashed photos to your own', async () => {
+        mocks.asset.getTimeBucket.mockResolvedValue({ assets: '[]' });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue([authStub.admin.user.id, 'member-id']);
+
+        await sut.getTimeBucket(authStub.admin, { timeBucket: 'bucket', isTrashed: true });
+        expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+          'bucket',
+          { timeBucket: 'bucket', isTrashed: true, userIds: [authStub.admin.user.id] },
+          authStub.admin,
+        );
+
+        await sut.getTimeBucket(authStub.adminWithElevatedPermission, {
           timeBucket: 'bucket',
-          userId: 'partner-id',
           visibility: AssetVisibility.Locked,
-        }),
-      ).rejects.toThrow(BadRequestException);
-      expect(mocks.asset.getTimeBucket).not.toHaveBeenCalled();
-    });
-
-    it('should throw an error if withParners is true and isFavorite is either true or false', async () => {
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          isFavorite: true,
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
-
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          isFavorite: false,
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('should throw an error if withParners is true and isTrash is true', async () => {
-      await expect(
-        sut.getTimeBucket(authStub.admin, {
-          timeBucket: 'bucket',
-          isTrashed: true,
-          withPartners: true,
-          userId: authStub.admin.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('should throw an error if withPartners is true and visibility is locked', async () => {
-      await expect(
-        sut.getTimeBucket(authStub.adminWithElevatedPermission, {
-          timeBucket: 'bucket',
-          visibility: AssetVisibility.Locked,
-          withPartners: true,
-          userId: authStub.adminWithElevatedPermission.user.id,
-        }),
-      ).rejects.toThrow(BadRequestException);
+        });
+        expect(mocks.asset.getTimeBucket).toHaveBeenLastCalledWith(
+          'bucket',
+          {
+            timeBucket: 'bucket',
+            visibility: AssetVisibility.Locked,
+            userIds: [authStub.adminWithElevatedPermission.user.id],
+          },
+          authStub.adminWithElevatedPermission,
+        );
+      });
     });
   });
 });

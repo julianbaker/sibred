@@ -12,7 +12,6 @@ import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
-import { FamilyAlbumGrantTable, FamilyPartnerGrantTable } from 'src/family/schema/family-sharing-grant.table.js';
 import { FamilyTable } from 'src/family/schema/family.table.js';
 import {
   album_user_role_enum,
@@ -155,10 +154,8 @@ export class ImmichDatabase {
     FamilyRelationTable,
     FamilyCommentTable,
     FamilyAppLoginCodeTable,
-    FamilyPartnerGrantTable,
     FamilyAssetFavoriteTable,
     FamilyAssetLikeTable,
-    FamilyAlbumGrantTable,
     FamilyAlbumTable,
     FamilyAlbumAssetTable,
     FaceSearchTable,
@@ -324,10 +321,8 @@ export interface DB {
   family_relation: FamilyRelationTable;
   family_comment: FamilyCommentTable;
   family_app_login_code: FamilyAppLoginCodeTable;
-  family_partner_grant: FamilyPartnerGrantTable;
   family_asset_favorite: FamilyAssetFavoriteTable;
   family_asset_like: FamilyAssetLikeTable;
-  family_album_grant: FamilyAlbumGrantTable;
   family_album: FamilyAlbumTable;
   family_album_asset: FamilyAlbumAssetTable;
 

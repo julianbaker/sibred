@@ -3,6 +3,7 @@ import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { ImmichWorker, UserStatus } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
+import { getFamilyUploaderIds } from 'src/family/family-scope.js';
 import {
   FamilyBrandingResponseDto,
   FamilyCreateDto,
@@ -19,7 +20,6 @@ import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyMembership, FamilyReport } from 'src/family/family.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
-import { getMyPartnerIds } from 'src/utils/asset.util.js';
 
 type Actor = { userId: string | null };
 
@@ -31,16 +31,11 @@ const SERVER_ADMIN_MESSAGE =
 @Injectable()
 export class FamilyService extends BaseService {
   /**
-  The Library's City filter: every place with a photo or video the Library's search finds (the same owners as that
-  search: you and everyone whose timeline you see, which is the whole family).
+  The Library's City filter: every place with a photo or video the Library's search finds (the same uploaders as
+  that search: the whole family).
   */
   async getLibraryPlaces(auth: AuthDto): Promise<FamilyLibraryPlaceDto[]> {
-    const partnerIds = await getMyPartnerIds({
-      userId: auth.user.id,
-      repository: this.partnerRepository,
-      timelineEnabled: true,
-    });
-    return this.familyRepository.getLibraryPlaces([auth.user.id, ...partnerIds]);
+    return this.familyRepository.getLibraryPlaces(await getFamilyUploaderIds(this.familyRepository, auth.user.id));
   }
 
   async getMyFamily(auth: AuthDto): Promise<FamilyResponseDto> {
@@ -105,21 +100,9 @@ export class FamilyService extends BaseService {
     if (!membership) {
       throw new BadRequestException('The family could not be created');
     }
-    await this.familyRepository.ensurePartnerMesh(membership.familyId);
-    await this.familyRepository.ensureAlbumUsers(membership.familyId);
     await this.familyRepository.seedFamilyPeople(membership.familyId);
     await this.familyRepository.mirrorFamilyPeople(membership.familyId);
     return this.familyRepository.getReport(membership.familyId);
-  }
-
-  /**
-  For `immich-admin family-release-sharing`: takes back the partner and album sharing the family wrote,
-  restoring what existed before (rows the users made themselves stay). The explicit way out of managed
-  sharing, e.g. before going back to stock Immich; while the family features run, startup writes the
-  sharing again.
-  */
-  releaseSharingFromCli() {
-    return this.familyRepository.releaseManagedSharing();
   }
 
   /** For `immich-admin family-add-member`: brings an existing account into the family. */
@@ -338,18 +321,16 @@ export class FamilyService extends BaseService {
   }
 
   /**
-  Brings the managed sharing and shared people up to date with the members. Every step is repeatable, a
+  Brings the shared people up to date with the members. Every step is repeatable, a
   failure is logged and does not undo the membership change, and startup runs it again.
   */
   private async reconcileSharing(familyId: string) {
     try {
-      await this.familyRepository.ensurePartnerMesh(familyId);
-      await this.familyRepository.ensureAlbumUsers(familyId);
       // new members' people join the family's, and they get the family's names
       await this.familyRepository.seedFamilyPeople(familyId);
       await this.familyRepository.mirrorFamilyPeople(familyId);
     } catch (error) {
-      this.logger.error(`Family sharing could not be brought up to date (it is retried at startup): ${error}`);
+      this.logger.error(`Family people could not be brought up to date (it is retried at startup): ${error}`);
     }
   }
 

@@ -145,7 +145,7 @@ describe(FamilyService.name, () => {
   });
 
   describe('addMember', () => {
-    it('moves the user into the family cluster group and shares both ways', async () => {
+    it('moves the user into the family cluster group and writes no partner rows', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { user: member } = await ctx.ctx.newUser();
@@ -153,15 +153,10 @@ describe(FamilyService.name, () => {
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
 
       expect(await clusterOf(ctx.ctx, member.id)).toBe(await clusterOf(ctx.ctx, admin.id));
-      expect(await getPartners(ctx.ctx)).toEqual(
-        expect.arrayContaining([
-          { sharedById: admin.id, sharedWithId: member.id, inTimeline: true },
-          { sharedById: member.id, sharedWithId: admin.id, inTimeline: true },
-        ]),
-      );
+      expect(await getPartners(ctx.ctx)).toEqual([]);
     });
 
-    it('adds the new member to published albums as a viewer, whatever their role', async () => {
+    it('opens published albums to the new member through the family rule, with no album rows', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
@@ -172,8 +167,8 @@ describe(FamilyService.name, () => {
       await ctx.sut.addMember(adminAuth, { userId: viewer.id, role: FamilyRole.Viewer });
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
 
-      expect(await getAlbumRole(ctx.ctx, album.id, viewer.id)).toBe(AlbumUserRole.Viewer);
-      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Viewer);
+      expect(await getAlbumRole(ctx.ctx, album.id, viewer.id)).toBeUndefined();
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBeUndefined();
       expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBe(AlbumUserRole.Owner);
     });
 
@@ -221,7 +216,7 @@ describe(FamilyService.name, () => {
   });
 
   describe('updateMember', () => {
-    it('downgrades album access when a member becomes a viewer', async () => {
+    it('removes edit rights when a member becomes a viewer', async () => {
       const ctx = setup();
       const { admin, adminAuth } = await newFamily(ctx);
       const { album } = await ctx.ctx.newAlbum({ ownerId: admin.id });
@@ -238,7 +233,7 @@ describe(FamilyService.name, () => {
 
       await ctx.sut.updateMember(adminAuth, member.id, { role: FamilyRole.Viewer });
 
-      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Viewer);
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBeUndefined();
       expect(await getAlbumRole(ctx.ctx, album.id, admin.id)).toBe(AlbumUserRole.Owner);
     });
 
@@ -265,7 +260,7 @@ describe(FamilyService.name, () => {
       await ctx.sut.removeMember(adminAuth, member.id);
 
       expect(await getPartners(ctx.ctx)).toEqual(partnersBefore);
-      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBe(AlbumUserRole.Viewer);
+      expect(await getAlbumRole(ctx.ctx, album.id, member.id)).toBeUndefined();
       expect(await clusterOf(ctx.ctx, member.id)).toBe(adminCluster);
       // they are no longer a member: nothing of the family opens for them as a member
       await expect(ctx.sut.getMyFamily(factory.auth({ user: member }))).rejects.toThrow('not in a family');

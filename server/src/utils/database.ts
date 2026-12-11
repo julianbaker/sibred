@@ -117,13 +117,15 @@ export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string
   if (!isFamilyEnabled() || !userId) {
     return eb.ref('asset.isFavorite').$castTo<boolean>();
   }
-  return eb.exists(
-    eb
-      .selectFrom('family_asset_favorite')
-      .select(sql`1`.as('one'))
-      .whereRef('family_asset_favorite.assetId', '=', 'asset.id')
-      .where('family_asset_favorite.userId', '=', userId),
-  ).$castTo<boolean>();
+  return eb
+    .exists(
+      eb
+        .selectFrom('family_asset_favorite')
+        .select(sql`1`.as('one'))
+        .whereRef('family_asset_favorite.assetId', '=', 'asset.id')
+        .where('family_asset_favorite.userId', '=', userId),
+    )
+    .$castTo<boolean>();
 }
 
 export function withDefaultVisibility<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
@@ -827,8 +829,13 @@ function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch
 export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuilderV3Options, scope: AssetSearchScope) {
   const filter = options.filter ?? {};
   const branches = filter.or ?? [];
-  const ownershipPredicate = (eb: AssetExpressionBuilder) => eb('asset.ownerId', '=', anyUuid(scope.userIds));
-  // search universe: own+partner assets unless album-confined, which searches the albums instead;
+  // family fork: other members' trashed photos are theirs alone; only the caller's own trashed photos are searched
+  const ownershipPredicate = (eb: AssetExpressionBuilder) =>
+    eb.or([
+      eb.and([eb('asset.ownerId', '=', anyUuid(scope.userIds)), eb('asset.deletedAt', 'is', null)]),
+      eb('asset.ownerId', '=', scope.lockedOwnerId),
+    ]);
+  // search universe: the family's assets unless album-confined, which searches the albums instead;
   // ownership lands nowhere (top level confined), per unconfined branch, or hoisted globally
   const topConfined = isAlbumConfined(filter);
   const anyBranchConfined = branches.some((branch) => isAlbumConfined(branch));

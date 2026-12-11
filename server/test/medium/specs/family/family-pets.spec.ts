@@ -1,6 +1,6 @@
+import { Kysely } from 'kysely';
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Kysely } from 'kysely';
 import { AssetFileType, AssetVisibility, SourceType } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
@@ -47,7 +47,11 @@ const setup = () => {
   });
   // new pets ask for their face thumbnail, made by the stock thumbnail job
   pets.ctx.getMock(JobRepository).queue.mockResolvedValue();
-  const family = newMediumService(FamilyService, { database: defaultDatabase, real, mock: [LoggingRepository, EventRepository] });
+  const family = newMediumService(FamilyService, {
+    database: defaultDatabase,
+    real,
+    mock: [LoggingRepository, EventRepository],
+  });
   const people = newMediumService(FamilyPeopleService, {
     database: defaultDatabase,
     real,
@@ -63,7 +67,11 @@ const newFamily = async ({ ctx, family }: Setup) => {
   const { user: admin } = await ctx.newUser({ isAdmin: true });
   const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } });
   const created = await family.create(adminAuth, {});
-  const {clusterGroupId} = await ctx.database.selectFrom('user').select('clusterGroupId').where('id', '=', admin.id).executeTakeFirstOrThrow();
+  const { clusterGroupId } = await ctx.database
+    .selectFrom('user')
+    .select('clusterGroupId')
+    .where('id', '=', admin.id)
+    .executeTakeFirstOrThrow();
   return { admin, adminAuth, familyId: created.id, clusterGroupId };
 };
 
@@ -134,7 +142,11 @@ describe('pets and private photos', () => {
     await addFace(ctx, locked.id, SourceType.Pet, newEmbedding());
     await addFace(ctx, locked.id, SourceType.MachineLearning, newEmbedding());
     expect(await repository.removePetFacesOnPrivatePhotos()).toBe(1);
-    const left = await ctx.database.selectFrom('asset_face').select('sourceType').where('assetId', '=', locked.id).execute();
+    const left = await ctx.database
+      .selectFrom('asset_face')
+      .select('sourceType')
+      .where('assetId', '=', locked.id)
+      .execute();
     expect(left).toEqual([{ sourceType: SourceType.MachineLearning }]);
   });
 });

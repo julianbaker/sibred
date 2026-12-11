@@ -80,7 +80,7 @@ export class AlbumService extends BaseService {
     await this.albumRepository.updateThumbnails();
     const album = await this.findOrFail(id, auth.user.id);
 
-    const hasSharedUsers = album.albumUsers && album.albumUsers.length > 1;
+    const hasSharedUsers = (album.albumUsers && album.albumUsers.length > 1) || !!album.isPublished;
     const hasSharedLink = album.sharedLinks && album.sharedLinks.length > 0;
     const isShared = hasSharedUsers || hasSharedLink;
 

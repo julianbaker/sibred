@@ -140,7 +140,6 @@ beforeAll(async () => {
 beforeEach(async () => {
   process.env.IMMICH_FAMILY_ENABLED = 'true';
   await defaultDatabase.deleteFrom('family').execute();
-  await defaultDatabase.deleteFrom('partner').execute();
 });
 
 afterAll(() => {
@@ -205,21 +204,26 @@ describe('albums in a family', () => {
   });
 
   describe('publishing', () => {
-    it('shares the album with everyone as a viewer, and with the chosen members as editors', async () => {
+    it('lets every member read the album with no row of their own, and the chosen members edit it', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.annAuth);
 
       const state = await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
 
+      // only the owner and the editors have rows: reading comes from the family rule
       expect(await roles(albumId)).toEqual(
         new Map([
           [f.ann.id, AlbumUserRole.Owner],
           [f.bob.id, AlbumUserRole.Editor],
-          [f.admin.id, AlbumUserRole.Viewer],
-          [f.viewer.id, AlbumUserRole.Viewer],
         ]),
       );
+      for (const auth of [f.annAuth, f.bobAuth, f.adminAuth, f.viewerAuth]) {
+        expect(await can(s, auth, Permission.AlbumRead, albumId)).toBe(true);
+        expect(await can(s, auth, Permission.AlbumDownload, albumId)).toBe(true);
+        expect(await can(s, auth, Permission.ActivityCreate, albumId)).toBe(true);
+      }
+      expect(await can(s, f.serverAdminAuth, Permission.AlbumRead, albumId)).toBe(false);
       expect(state).toMatchObject({
         albumId,
         isOwner: true,
@@ -246,7 +250,9 @@ describe('albums in a family', () => {
       expect((await roles(albumId)).size).toBe(1);
 
       await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [] });
-      expect((await roles(albumId)).get(f.viewer.id)).toBe(AlbumUserRole.Viewer);
+      expect((await roles(albumId)).has(f.viewer.id)).toBe(false);
+      expect(await can(s, f.viewerAuth, Permission.AlbumRead, albumId)).toBe(true);
+      expect(await can(s, f.viewerAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
     });
 
     it('refuses editors outside the family or the owner', async () => {
@@ -311,10 +317,13 @@ describe('albums in a family', () => {
       expect(state.editorIds).toEqual([f.admin.id]);
       const now = await roles(albumId);
       expect(now.get(f.admin.id)).toBe(AlbumUserRole.Editor);
-      expect(now.get(f.bob.id)).toBe(AlbumUserRole.Viewer);
+      // no longer an editor: no row, but still reads the album
+      expect(now.has(f.bob.id)).toBe(false);
+      expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(true);
+      expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
     });
 
-    it('a member who joins later gets every published album as a viewer, and no private one', async () => {
+    it('a member who joins later reads every published album, and no private one', async () => {
       const s = setup();
       const f = await newFamily(s);
       const published = await createAlbum(s, f.annAuth);
@@ -324,8 +333,10 @@ describe('albums in a family', () => {
 
       await s.sut.addMember(f.adminAuth, { userId: newcomer.id, role: FamilyRole.Member });
 
-      expect((await roles(published)).get(newcomer.id)).toBe(AlbumUserRole.Viewer);
-      expect((await roles(priv)).has(newcomer.id)).toBe(false);
+      const newcomerAuth = factory.auth({ user: newcomer });
+      expect((await roles(published)).has(newcomer.id)).toBe(false);
+      expect(await can(s, newcomerAuth, Permission.AlbumRead, published)).toBe(true);
+      expect(await can(s, newcomerAuth, Permission.AlbumRead, priv)).toBe(false);
     });
 
     it('an album a joining member already had stays private', async () => {
@@ -351,7 +362,7 @@ describe('albums in a family', () => {
       expect(await roles(albumId)).toEqual(before);
     });
 
-    it("a member who joins after a removal is added to the removed member's published album, and the removed one to nothing new", async () => {
+    it("a member who joins after a removal reads the removed member's published album, and the removed one reads nothing", async () => {
       const s = setup();
       const f = await newFamily(s);
       const bobAlbum = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
@@ -363,10 +374,12 @@ describe('albums in a family', () => {
 
       await s.sut.addMember(f.adminAuth, { userId: newcomer.id, role: FamilyRole.Member });
 
-      expect((await roles(bobAlbum)).get(newcomer.id)).toBe(AlbumUserRole.Viewer);
-      expect((await roles(annAlbum)).get(newcomer.id)).toBe(AlbumUserRole.Viewer);
-      // Ann published her album after Bob was removed: nothing is written for him
-      expect((await roles(annAlbum)).has(f.bob.id)).toBe(false);
+      const newcomerAuth = factory.auth({ user: newcomer });
+      expect(await can(s, newcomerAuth, Permission.AlbumRead, bobAlbum)).toBe(true);
+      expect(await can(s, newcomerAuth, Permission.AlbumRead, annAlbum)).toBe(true);
+      // Ann published her album after Bob was removed: he reads neither it nor his own album
+      expect(await can(s, f.bobAuth, Permission.AlbumRead, annAlbum)).toBe(false);
+      expect(await can(s, f.adminAuth, Permission.AlbumRead, bobAlbum)).toBe(true);
     });
   });
 
@@ -388,12 +401,6 @@ describe('albums in a family', () => {
       expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(false);
       expect(await can(s, f.bobAuth, Permission.ActivityCreate, albumId)).toBe(false);
       expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
-      const grants = await defaultDatabase
-        .selectFrom('family_album_grant')
-        .select('userId')
-        .where('albumId', '=', albumId)
-        .execute();
-      expect(grants).toEqual([]);
     });
 
     it('keeps the photos others added', async () => {
@@ -420,7 +427,8 @@ describe('albums in a family', () => {
 
       expect(state.published).toBe(true);
       expect(state.editorIds).toEqual([]);
-      expect((await roles(albumId)).get(f.bob.id)).toBe(AlbumUserRole.Viewer);
+      expect((await roles(albumId)).has(f.bob.id)).toBe(false);
+      expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(true);
     });
   });
 
@@ -676,7 +684,7 @@ describe('albums in a family', () => {
         (await s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.admin.id] })).editorIds.toSorted(),
       ).toEqual([f.admin.id, f.bob.id].toSorted());
       expect((await s.familyAlbums.removeEditor(f.annAuth, albumId, f.bob.id)).editorIds).toEqual([f.admin.id]);
-      expect((await roles(albumId)).get(f.bob.id)).toBe(AlbumUserRole.Viewer);
+      expect((await roles(albumId)).has(f.bob.id)).toBe(false);
       await expect(s.familyAlbums.addEditors(f.annAuth, albumId, { userIds: [f.viewer.id] })).rejects.toThrow();
       await expect(s.familyAlbums.addEditors(f.bobAuth, albumId, { userIds: [f.bob.id] })).rejects.toThrow();
     });
@@ -773,26 +781,6 @@ describe('albums in a family', () => {
         .where('albumId', '=', albumId)
         .execute();
       expect(assets.map((item) => item.assetId)).toContain(annPhoto);
-    });
-  });
-
-  describe('taking back the family’s sharing (family-release-sharing)', () => {
-    it('makes published albums private again, with only their owner on them', async () => {
-      const s = setup();
-      const f = await newFamily(s);
-      const albumId = await createAlbum(s, f.bobAuth, [await photo(s, f.bob.id)]);
-      await s.familyAlbums.publish(f.bobAuth, albumId, { userIds: [] });
-
-      await s.sut.releaseSharingFromCli();
-
-      const row = await defaultDatabase
-        .selectFrom('family_album')
-        .selectAll()
-        .where('albumId', '=', albumId)
-        .executeTakeFirstOrThrow();
-      expect(row.publishedAt).toBeNull();
-      expect(row.publishedBy).toBeNull();
-      expect([...(await roles(albumId)).keys()]).toEqual([f.bob.id]);
     });
   });
 });

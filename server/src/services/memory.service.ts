@@ -13,6 +13,8 @@ import {
   mapMemory,
 } from 'src/dtos/memory.dto.js';
 import { DatabaseLock, JobName, MemoryType, Permission, QueueName, SystemMetadataKey } from 'src/enum.js';
+import { getFamilyUploaderIds } from 'src/family/family-scope.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { type YearMonthDay } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { addAssets, removeAssets } from 'src/utils/asset.util.js';
@@ -27,7 +29,12 @@ const MEMORY_ASSET_LIMIT = 25;
 export class MemoryService extends BaseService {
   @OnJob({ name: JobName.MemoryGenerate, queue: QueueName.BackgroundTask })
   async onMemoriesCreate() {
-    const users = await this.userRepository.getList({ withDeleted: false });
+    const allUsers = await this.userRepository.getList({ withDeleted: false });
+    // family fork: removed members cannot sign in, so they get no memories
+    const removed = isFamilyEnabled()
+      ? await this.familyRepository.getRemovedUserIds(allUsers.map(({ id }) => id))
+      : new Set<string>();
+    const users = allUsers.filter(({ id }) => !removed.has(id));
 
     await this.databaseRepository.withLock(DatabaseLock.MemoryCreation, async () => {
       const state = await this.systemMetadataRepository.get(SystemMetadataKey.MemoriesState);
@@ -66,7 +73,9 @@ export class MemoryService extends BaseService {
   private async createOnThisDayMemories(ownerId: string, target: DateTime) {
     const showAt = target.startOf('day').toISO();
     const hideAt = target.endOf('day').toISO();
-    const memories = await this.assetRepository.getByDayOfYear([ownerId], target);
+    // family fork: memories are the family's: made from every member's photos, one copy for each member
+    const uploaderIds = await getFamilyUploaderIds(this.familyRepository, ownerId);
+    const memories = await this.assetRepository.getByDayOfYear(uploaderIds, target);
     await Promise.all(
       memories.map(({ year, assets }) =>
         this.memoryRepository.create(
@@ -121,7 +130,9 @@ export class MemoryService extends BaseService {
     birthDate: YearMonthDay,
     until: YearMonthDay,
   ) {
-    const years = await this.memoryRepository.getPersonBirthdayYears(ownerId, personGroupId, birthDate, until);
+    // family fork: the birthday person's photos from the whole family
+    const uploaderIds = await getFamilyUploaderIds(this.familyRepository, ownerId);
+    const years = await this.memoryRepository.getPersonBirthdayYears(uploaderIds, personGroupId, birthDate, until);
     if (years.length === 0) {
       return [];
     }
@@ -139,7 +150,7 @@ export class MemoryService extends BaseService {
 
     const assets = await Promise.all(
       birthdayYears.map((year) =>
-        this.memoryRepository.getPersonAssetsByDate(ownerId, personGroupId, { ...birthDate, year }, assetsPerYear),
+        this.memoryRepository.getPersonAssetsByDate(uploaderIds, personGroupId, { ...birthDate, year }, assetsPerYear),
       ),
     );
 
@@ -170,9 +181,10 @@ export class MemoryService extends BaseService {
 
   async create(auth: AuthDto, dto: MemoryCreateDto) {
     const assetIds = dto.assetIds || [];
+    // family fork: a memory may hold any photo the member can see, not only their own
     const allowedAssetIds = await this.checkAccess({
       auth,
-      permission: Permission.AssetUpdate,
+      permission: Permission.AssetRead,
       ids: assetIds,
     });
     const memory = await this.memoryRepository.create(
@@ -216,7 +228,7 @@ export class MemoryService extends BaseService {
     const results = await addAssets(auth, repos, {
       parentId: id,
       assetIds: dto.ids,
-      permission: Permission.AssetUpdate,
+      permission: Permission.AssetRead,
     });
 
     const hasSuccess = results.some(({ success }) => success);

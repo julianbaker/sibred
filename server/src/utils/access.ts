@@ -222,7 +222,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
   switch (permission) {
     // uses album id
     case Permission.ActivityCreate: {
-      return await access.activity.checkCreateAccess(auth.user.id, ids);
+      // family fork: every current member comments on and likes a published album (activity switched on)
+      return withFamilyAccess(await access.activity.checkCreateAccess(auth.user.id, ids), ids, (rest) =>
+        access.family.checkPublishedAlbumAccess(auth.user.id, rest, { activityEnabled: true }),
+      );
     }
 
     // uses activity id
@@ -235,12 +238,9 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     case Permission.AssetRead: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
       const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
-      const isPartner = await access.asset.checkPartnerAccess(
-        auth.user.id,
-        ids.difference(isOwner).difference(isAlbum),
-      );
-      // family fork: the family's photos (timeline and archive, live) are readable by every member
-      return withFamilyAccess(isOwner.union(isAlbum).union(isPartner), ids, (rest) =>
+      // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
+      // readable by every current member; `ownerId` only means "uploaded by"
+      return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
         access.family.checkAssetReadAccess(auth.user.id, rest),
       );
     }
@@ -248,27 +248,28 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     case Permission.AssetShare: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, false);
       const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
-      const isPartner = await access.asset.checkPartnerAccess(
-        auth.user.id,
-        ids.difference(isOwner).difference(isAlbum),
+      // family fork: admins and members may add any family photo to an album they may edit (public links are off,
+      // see familyRefuseSharedLinks); Viewers change nothing
+      return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
+        access.family.checkAssetShareAccess(auth.user.id, rest),
       );
-      // family fork: any member may add family photos to albums; public links are off (familyRefuseSharedLinks)
-      return isOwner.union(isAlbum).union(isPartner);
     }
 
     case Permission.AssetFileDownload: {
-      return access.assetFile.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
+      // family fork: the files of a photo (original, sidecar, thumbnails) are readable like the photo
+      return withFamilyAccess(
+        await access.assetFile.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission),
+        ids,
+        (rest) => access.family.checkAssetFileReadAccess(auth.user.id, rest),
+      );
     }
 
     case Permission.AssetView: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
       const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
-      const isPartner = await access.asset.checkPartnerAccess(
-        auth.user.id,
-        ids.difference(isOwner).difference(isAlbum),
-      );
-      // family fork: the family's photos (timeline and archive, live) are readable by every member
-      return withFamilyAccess(isOwner.union(isAlbum).union(isPartner), ids, (rest) =>
+      // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
+      // readable by every current member; `ownerId` only means "uploaded by"
+      return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
         access.family.checkAssetReadAccess(auth.user.id, rest),
       );
     }
@@ -276,12 +277,9 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     case Permission.AssetDownload: {
       const isOwner = await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
       const isAlbum = await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner));
-      const isPartner = await access.asset.checkPartnerAccess(
-        auth.user.id,
-        ids.difference(isOwner).difference(isAlbum),
-      );
-      // family fork: the family's photos (timeline and archive, live) are readable by every member
-      return withFamilyAccess(isOwner.union(isAlbum).union(isPartner), ids, (rest) =>
+      // family fork: every live, non-Locked photo uploaded by anyone in the family (a removed member too) is
+      // readable by every current member; `ownerId` only means "uploaded by"
+      return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
         access.family.checkAssetReadAccess(auth.user.id, rest),
       );
     }
@@ -321,7 +319,15 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
       return await access.asset.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
     }
 
-    case Permission.AssetFileRead:
+    case Permission.AssetFileRead: {
+      // family fork: the files of a photo (original, sidecar, thumbnails) are readable like the photo
+      return withFamilyAccess(
+        await access.assetFile.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission),
+        ids,
+        (rest) => access.family.checkAssetFileReadAccess(auth.user.id, rest),
+      );
+    }
+
     case Permission.AssetFileDelete: {
       return await access.assetFile.checkOwnerAccess(auth.user.id, ids, auth.session?.hasElevatedPermission);
     }
@@ -333,7 +339,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Viewer,
       );
-      return isOwner.union(isShared);
+      // family fork: a published album is readable by every current member, with no row per member
+      return withFamilyAccess(isOwner.union(isShared), ids, (rest) =>
+        access.family.checkPublishedAlbumAccess(auth.user.id, rest),
+      );
     }
 
     case Permission.AlbumAssetCreate: {
@@ -380,7 +389,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         ids.difference(isOwner),
         AlbumUserRole.Viewer,
       );
-      return isOwner.union(isShared);
+      // family fork: as AlbumRead
+      return withFamilyAccess(isOwner.union(isShared), ids, (rest) =>
+        access.family.checkPublishedAlbumAccess(auth.user.id, rest),
+      );
     }
 
     case Permission.AlbumAssetDelete: {
@@ -432,8 +444,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.TimelineRead: {
       const isOwner = ids.has(auth.user.id) ? new Set([auth.user.id]) : new Set<string>();
-      const isPartner = await access.timeline.checkPartnerAccess(auth.user.id, ids.difference(isOwner));
-      return isOwner.union(isPartner);
+      // family fork: the timeline of any uploader in your family
+      return withFamilyAccess(isOwner, ids, (rest) => access.family.checkTimelineReadAccess(auth.user.id, rest));
     }
 
     case Permission.TimelineDownload: {
@@ -487,10 +499,6 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.ClusterGroupRequestRead: {
       return access.clusterGroupRequest.checkOwnerAccess(auth.user.id, ids);
-    }
-
-    case Permission.PartnerUpdate: {
-      return access.partner.checkUpdateAccess(auth.user.id, ids);
     }
 
     case Permission.PasskeyRead:

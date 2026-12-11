@@ -139,7 +139,7 @@ describe('family photo edits', () => {
     ).rejects.toThrow('Only the owner can change');
   });
 
-  it('keeps each person\'s favorite on a family photo separate, never on the photo itself', async () => {
+  it("keeps each person's favorite on a family photo separate, never on the photo itself", async () => {
     const setupResult = setup();
     const { admin, member, asset } = await newFamily(setupResult);
     setupResult.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();

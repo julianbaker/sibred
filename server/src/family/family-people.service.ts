@@ -460,7 +460,9 @@ export class FamilyPeopleService extends BaseService {
       },
     );
     if (mergedIds.length < plan.sourceIds.length) {
-      this.logger.warn(`Merge into ${targetId} did not complete for ${plan.sourceIds.length - mergedIds.length} people`);
+      this.logger.warn(
+        `Merge into ${targetId} did not complete for ${plan.sourceIds.length - mergedIds.length} people`,
+      );
     }
     if (mergedIds.length > 0) {
       const membership = await this.familyRepository.getMembership(auth.user.id);
@@ -563,7 +565,10 @@ export class FamilyPeopleService extends BaseService {
       { id: membership.familyId, clusterGroupId: membership.clusterGroupId },
       (people, existing) => {
         const error = validateRelation(
-          new FamilyGraph(this.toGraphPeople(people), existing.map((item) => this.toStored(item))),
+          new FamilyGraph(
+            this.toGraphPeople(people),
+            existing.map((item) => this.toStored(item)),
+          ),
           candidate,
         );
         if (error) {
@@ -1014,7 +1019,14 @@ export class FamilyPeopleService extends BaseService {
     );
   }
 
-  private toGraphPeople(people: Array<{ personGroupId: string; gender: string | null; kind: string | null; hasPetFaces?: boolean | number | null }>) {
+  private toGraphPeople(
+    people: Array<{
+      personGroupId: string;
+      gender: string | null;
+      kind: string | null;
+      hasPetFaces?: boolean | number | null;
+    }>,
+  ) {
     return people.map((person) => ({
       id: person.personGroupId,
       gender: (person.gender as Gender) ?? null,

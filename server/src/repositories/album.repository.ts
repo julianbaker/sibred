@@ -38,6 +38,53 @@ const withSharedLink = (eb: ExpressionBuilder<DB, 'album'>) =>
     eb.selectFrom('shared_link').selectAll('shared_link').whereRef('shared_link.albumId', '=', 'album.id'),
   ).as('sharedLinks');
 
+/**
+Family fork: the album is published to the family of its owner (see `family_album`) and the user is a current member
+of that family, so they read it without an `album_user` row.
+*/
+const isPublishedToUser = (userId: string) => (eb: ExpressionBuilder<DB, 'album'>) =>
+  eb.exists(
+    eb
+      .selectFrom('family_album')
+      .innerJoin('album_user as owner_row', (join) =>
+        join
+          .onRef('owner_row.albumId', '=', 'family_album.albumId')
+          .on('owner_row.role', '=', sql.lit(AlbumUserRole.Owner)),
+      )
+      .innerJoin('family_member as owner', 'owner.userId', 'owner_row.userId')
+      .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+      .select(sql.lit(1).as('one'))
+      .whereRef('family_album.albumId', '=', 'album.id')
+      .where('family_album.publishedAt', 'is not', null)
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null),
+  );
+
+/** Family fork: whether the album is published to the family (it then counts as shared, whoever is on it). */
+const withPublished = (eb: ExpressionBuilder<DB, 'album'>) =>
+  eb
+    .exists(
+      eb
+        .selectFrom('family_album')
+        .select(sql.lit(1).as('one'))
+        .whereRef('family_album.albumId', '=', 'album.id')
+        .where('family_album.publishedAt', 'is not', null),
+    )
+    .$castTo<boolean>()
+    .as('isPublished');
+
+/** The user is on the album (a row) or it is published to their family. */
+const isAlbumOpenTo = (userId: string) => (eb: ExpressionBuilder<DB, 'album'>) =>
+  eb.or([
+    eb.exists(
+      eb
+        .selectFrom('album_user')
+        .whereRef('album_user.albumId', '=', 'album.id')
+        .where('album_user.userId', '=', userId),
+    ),
+    isPublishedToUser(userId)(eb),
+  ]);
+
 const isAlbumOwned = (ownerId: string) => (eb: ExpressionBuilder<DB, 'album'>) =>
   eb.exists(
     eb
@@ -61,6 +108,7 @@ export class AlbumRepository {
       .where('album.deletedAt', 'is', null)
       .select(withAlbumUsers(authUserId))
       .select(withSharedLink)
+      .select(withPublished)
       .executeTakeFirst();
   }
 
@@ -70,17 +118,11 @@ export class AlbumRepository {
       .selectFrom('album')
       .selectAll('album')
       .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
-      .where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom('album_user')
-            .whereRef('album_user.albumId', '=', 'album.id')
-            .where('album_user.userId', '=', ownerId),
-        ),
-      )
+      .where(isAlbumOpenTo(ownerId))
       .where('album_asset.assetId', '=', assetId)
       .where('album.deletedAt', 'is', null)
       .select(withAlbumUsers(ownerId))
+      .select(withPublished)
       .orderBy('album.createdAt', 'desc')
       .execute();
   }
@@ -96,14 +138,7 @@ export class AlbumRepository {
       .selectFrom('album')
       .select('album.id')
       .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
-      .where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom('album_user')
-            .whereRef('album_user.albumId', '=', 'album.id')
-            .where('album_user.userId', '=', ownerId),
-        ),
-      )
+      .where(isAlbumOpenTo(ownerId))
       .where('album_asset.assetId', 'in', assetIds)
       .where('album.deletedAt', 'is', null)
       .select('album_asset.assetId')
@@ -147,28 +182,40 @@ export class AlbumRepository {
   }
 
   private buildAlbumBaseQuery(ownerId: string, { isOwned, isShared }: { isOwned?: boolean; isShared?: boolean }) {
-    return this.db
-      .selectFrom('album')
-      .innerJoin('album_user', (join) =>
-        join.onRef('album_user.albumId', '=', 'album.id').on('album_user.userId', '=', ownerId),
-      )
-      .where('album.deletedAt', 'is', null)
-      .$if(isOwned === true, (qb) => qb.where('album_user.role', '=', sql.lit(AlbumUserRole.Owner)))
-      .$if(isOwned === false, (qb) => qb.where('album_user.role', '!=', sql.lit(AlbumUserRole.Owner)))
-      .$if(isShared !== undefined, (qb) =>
-        qb.where((eb) => {
-          const isSharedAlbum = eb.or([
-            eb.exists(
-              eb
-                .selectFrom('album_user as au')
-                .whereRef('au.albumId', '=', 'album.id')
-                .where('au.role', '!=', sql.lit(AlbumUserRole.Owner)),
-            ),
-            eb.exists(eb.selectFrom('shared_link').whereRef('shared_link.albumId', '=', 'album.id')),
-          ]);
-          return isShared ? isSharedAlbum : eb.not(isSharedAlbum);
-        }),
-      );
+    return (
+      this.db
+        .selectFrom('album')
+        .leftJoin('album_user as mine', (join) =>
+          join.onRef('mine.albumId', '=', 'album.id').on('mine.userId', '=', ownerId),
+        )
+        .where('album.deletedAt', 'is', null)
+        // family fork: albums published to your family are yours to open without a row
+        .where(isAlbumOpenTo(ownerId))
+        .$if(isOwned === true, (qb) => qb.where('mine.role', '=', sql.lit(AlbumUserRole.Owner)))
+        .$if(isOwned === false, (qb) =>
+          qb.where((eb) => eb.or([eb('mine.role', 'is', null), eb('mine.role', '!=', sql.lit(AlbumUserRole.Owner))])),
+        )
+        .$if(isShared !== undefined, (qb) =>
+          qb.where((eb) => {
+            const isSharedAlbum = eb.or([
+              eb.exists(
+                eb
+                  .selectFrom('album_user as au')
+                  .whereRef('au.albumId', '=', 'album.id')
+                  .where('au.role', '!=', sql.lit(AlbumUserRole.Owner)),
+              ),
+              eb.exists(eb.selectFrom('shared_link').whereRef('shared_link.albumId', '=', 'album.id')),
+              eb.exists(
+                eb
+                  .selectFrom('family_album')
+                  .whereRef('family_album.albumId', '=', 'album.id')
+                  .where('family_album.publishedAt', 'is not', null),
+              ),
+            ]);
+            return isShared ? isSharedAlbum : eb.not(isSharedAlbum);
+          }),
+        )
+    );
   }
 
   @GenerateSql({ params: [DummyValue.UUID, { isOwned: true, isShared: true }] })
@@ -180,6 +227,7 @@ export class AlbumRepository {
       .selectAll('album')
       .select(withAlbumUsers(ownerId))
       .select(withSharedLink)
+      .select(withPublished)
       .$if(!!options.id, (qb) => qb.where('album.id', '=', options.id!))
       .$if(!!options.name, (qb) => qb.where('album.albumName', '=', options.name!))
       .orderBy('album.createdAt', 'desc')

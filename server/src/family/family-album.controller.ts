@@ -115,7 +115,10 @@ export class FamilyAlbumController {
     description: 'Owner only, on a published album. The member can still see the album; the other editors stay.',
     history: added(),
   })
-  removeFamilyAlbumEditor(@Auth() auth: AuthDto, @Param() { id, userId }: FamilyAlbumEditorParamDto): Promise<FamilyAlbumResponseDto> {
+  removeFamilyAlbumEditor(
+    @Auth() auth: AuthDto,
+    @Param() { id, userId }: FamilyAlbumEditorParamDto,
+  ): Promise<FamilyAlbumResponseDto> {
     return this.service.removeEditor(auth, id, userId);
   }
 }

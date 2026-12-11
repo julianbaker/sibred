@@ -7,7 +7,6 @@ import { ImmichFileResponse } from 'src/utils/file.js';
 import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
-import { PartnerFactory } from 'test/factories/partner.factory.js';
 import { PersonGroupFactory } from 'test/factories/person-group.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
 import { UserFactory } from 'test/factories/user.factory.js';
@@ -21,7 +20,6 @@ import {
   getForDetectedFaces,
   getForFaceSearch,
   getForFacialRecognitionJob,
-  getForPartner,
 } from 'test/mappers.js';
 import { newDate, newUuid } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
@@ -54,7 +52,6 @@ describe(PersonService.name, () => {
         total: 2,
         hidden: 1,
       });
-      mocks.partner.getAll.mockResolvedValue([]);
       await expect(sut.getAll(auth, { withHidden: true, page: 1, size: 10 })).resolves.toEqual({
         hasNextPage: false,
         total: 2,
@@ -83,7 +80,6 @@ describe(PersonService.name, () => {
         total: 2,
         hidden: 1,
       });
-      mocks.partner.getAll.mockResolvedValue([]);
       await expect(sut.getAll(auth, { withHidden: false, page: 1, size: 10 })).resolves.toEqual({
         hasNextPage: false,
         total: 2,
@@ -107,7 +103,6 @@ describe(PersonService.name, () => {
       const closestPersonId = newUuid();
 
       mocks.person.getAllForUser.mockResolvedValue({ items: [], hasNextPage: false, total: 0, hidden: 0 });
-      mocks.partner.getAll.mockResolvedValue([]);
       await expect(sut.getAll(auth, { closestPersonId, page: 1, size: 10 })).resolves.toEqual({
         people: [],
         hasNextPage: false,
@@ -1611,7 +1606,6 @@ describe(PersonService.name, () => {
       const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
 
       mocks.person.getStatistics.mockResolvedValue({ assets: 3 });
-      mocks.partner.getAll.mockResolvedValue([]);
       mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
       await expect(sut.getStatistics(auth, person.personGroupId)).resolves.toEqual({ assets: 3 });
       expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, {
@@ -1621,24 +1615,25 @@ describe(PersonService.name, () => {
       expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_READ_ROLES);
     });
 
-    it('should include all partners that are shown in the timeline', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create();
-      const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
-      const inTimeline = UserFactory.create();
-      const notInTimeline = UserFactory.create();
+    it("should count the whole family's photos", async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      try {
+        const auth = AuthFactory.create();
+        const person = PersonFactory.create();
+        const ids = [{ personGroupId: person.personGroupId, ownerId: auth.user.id }];
+        const other = UserFactory.create();
 
-      mocks.person.getStatistics.mockResolvedValue({ assets: 3 });
-      mocks.partner.getAll.mockResolvedValue([
-        getForPartner(PartnerFactory.from({ inTimeline: true }).sharedBy(inTimeline).sharedWith(auth.user).build()),
-        getForPartner(PartnerFactory.from({ inTimeline: false }).sharedBy(notInTimeline).sharedWith(auth.user).build()),
-      ]);
-      mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
-      await expect(sut.getStatistics(auth, person.personGroupId)).resolves.toEqual({ assets: 3 });
-      expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, {
-        ownerId: auth.user.id,
-        partnerIds: [inTimeline.id, notInTimeline.id],
-      });
+        mocks.person.getStatistics.mockResolvedValue({ assets: 3 });
+        mocks.family.getFamilyUploaderIds.mockResolvedValue([auth.user.id, other.id]);
+        mocks.access.person.checkAccess.mockResolvedValue(new Set(ids));
+        await expect(sut.getStatistics(auth, person.personGroupId)).resolves.toEqual({ assets: 3 });
+        expect(mocks.person.getStatistics).toHaveBeenCalledWith(person.personGroupId, {
+          ownerId: auth.user.id,
+          partnerIds: [other.id],
+        });
+      } finally {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      }
     });
 
     it('should require person.read permission', async () => {

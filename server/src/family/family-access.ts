@@ -10,7 +10,7 @@ const TRASH_OTHERS_ROLES = [FamilyRole.Admin];
 const ALL_ROLES = [FamilyRole.Admin, FamilyRole.Member, FamilyRole.Viewer];
 
 /**
-Removed members: their photos stay shared, so a photo's owner (`owner`) counts as a member whether or not they
+Removed members: their photos stay shared, so a photo's uploader (`owner`) counts as a member whether or not they
 were removed; the person asking (`me`) must be a current member.
 
 The one definition of a photo the family shares: in the owner's timeline or archive, and not trashed.
@@ -20,9 +20,15 @@ comments, faces and cached face crops all use this.
 export const FAMILY_VISIBILITIES = [AssetVisibility.Timeline, AssetVisibility.Archive];
 
 /**
-Access checks that let family members act on each other's photos. Stock checks grant the owner;
-these grant other members of the owner's family, by role, and only for photos the family shares
-(FAMILY_VISIBILITIES). The stock partner check misses archived photos, so reads are granted here too.
+What a member may read: FAMILY_VISIBILITIES, plus the Hidden video half of a Live Photo (it is shown with its
+still image, so whoever sees the still sees the video). Locked is never readable by anyone but the uploader.
+*/
+export const FAMILY_READ_VISIBILITIES = [...FAMILY_VISIBILITIES, AssetVisibility.Hidden];
+
+/**
+Access checks that let family members act on each other's photos. `asset.ownerId` means "uploaded by": it no
+longer decides who can SEE a photo. Every current member reads every live, non-Locked photo uploaded by anyone in
+the family (the uploader may be a removed member); writes go by role. Stock checks still grant the uploader.
 */
 export class FamilyAccess {
   constructor(private db: Kysely<DB>) {}
@@ -43,11 +49,69 @@ export class FamilyAccess {
     return !!row;
   }
 
-  /** Reading, viewing and downloading the family's photos: every member, whatever their role. */
+  /**
+  Reading, viewing and downloading the family's photos, including a Live Photo's video half: every current member,
+  whatever their role.
+  */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   checkAssetReadAccess(userId: string, assetIds: Set<string>): Promise<Set<string>> {
-    return this.checkAssetAccess(userId, assetIds, ALL_ROLES);
+    return this.checkAssetAccess(userId, assetIds, ALL_ROLES, FAMILY_READ_VISIBILITIES);
+  }
+
+  /** Adding the family's photos to an album the member may edit: admins and members (the album's own rules apply). */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  checkAssetShareAccess(userId: string, assetIds: Set<string>): Promise<Set<string>> {
+    return this.checkAssetAccess(userId, assetIds, EDIT_ROLES);
+  }
+
+  /**
+  Reading and downloading the files of a photo (original, sidecar, thumbnails): the same as reading the photo
+  itself, by asset file id.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  async checkAssetFileReadAccess(userId: string, fileIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || fileIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('asset_file')
+      .innerJoin('asset', 'asset.id', 'asset_file.assetId')
+      .innerJoin('family_member as owner', 'owner.userId', 'asset.ownerId')
+      .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+      .select('asset_file.id')
+      .where('asset_file.id', 'in', [...fileIds])
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', FAMILY_READ_VISIBILITIES)
+      .execute();
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  /**
+  Reading the timeline of these users: yourself, and every uploader in your family (removed members included, their
+  photos stay). The caller must be a current member.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  async checkTimelineReadAccess(userId: string, uploaderIds: Set<string>): Promise<Set<string>> {
+    if (!isFamilyEnabled() || uploaderIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('family_member as owner')
+      .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+      .select('owner.userId')
+      .where('owner.userId', 'in', [...uploaderIds])
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .execute();
+    return new Set(rows.map(({ userId }) => userId));
   }
 
   /** Metadata edits (dates, places, captions) on other members' photos: admins and members. */
@@ -86,6 +150,41 @@ export class FamilyAccess {
       .where('me.removedAt', 'is', null)
       .where('me.role', 'in', EDIT_ROLES)
       .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
+      .execute();
+    return new Set(rows.map(({ id }) => id));
+  }
+
+  /**
+  Of these albums, the published ones (see `family_album`) whose owner is in the caller's family, for a current
+  member. They read it without any `album_user` row; editing is still the album's own rows (the owner and the
+  editors the owner chose).
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
+  @ChunkedSet({ paramIndex: 1 })
+  async checkPublishedAlbumAccess(
+    userId: string,
+    albumIds: Set<string>,
+    options: { activityEnabled?: boolean } = {},
+  ): Promise<Set<string>> {
+    if (!isFamilyEnabled() || albumIds.size === 0) {
+      return new Set();
+    }
+
+    const rows = await this.db
+      .selectFrom('album')
+      .innerJoin('family_album', 'family_album.albumId', 'album.id')
+      .innerJoin('album_user as owner_row', (join) =>
+        join.onRef('owner_row.albumId', '=', 'album.id').on('owner_row.role', '=', sql.lit(AlbumUserRole.Owner)),
+      )
+      .innerJoin('family_member as owner', 'owner.userId', 'owner_row.userId')
+      .innerJoin('family_member as me', 'me.familyId', 'owner.familyId')
+      .select('album.id')
+      .where('album.id', 'in', [...albumIds])
+      .where('album.deletedAt', 'is', null)
+      .where('family_album.publishedAt', 'is not', null)
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .$if(!!options.activityEnabled, (qb) => qb.where('album.isActivityEnabled', '=', true))
       .execute();
     return new Set(rows.map(({ id }) => id));
   }
@@ -131,7 +230,12 @@ export class FamilyAccess {
     return new Set(rows.map(({ albumId }) => albumId));
   }
 
-  private async checkAssetAccess(userId: string, assetIds: Set<string>, roles: FamilyRole[]): Promise<Set<string>> {
+  private async checkAssetAccess(
+    userId: string,
+    assetIds: Set<string>,
+    roles: FamilyRole[],
+    visibilities: AssetVisibility[] = FAMILY_VISIBILITIES,
+  ): Promise<Set<string>> {
     if (!isFamilyEnabled() || assetIds.size === 0) {
       return new Set();
     }
@@ -146,7 +250,7 @@ export class FamilyAccess {
       .where('me.removedAt', 'is', null)
       .where('me.role', 'in', roles)
       .where('asset.deletedAt', 'is', null)
-      .where('asset.visibility', 'in', FAMILY_VISIBILITIES)
+      .where('asset.visibility', 'in', visibilities)
       .execute();
     return new Set(rows.map(({ id }) => id));
   }

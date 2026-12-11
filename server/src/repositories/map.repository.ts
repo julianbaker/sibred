@@ -92,53 +92,56 @@ export class MapRepository {
     albumIds: string[],
     { isArchived, isFavorite, fileCreatedAfter, fileCreatedBefore }: MapMarkerSearchOptions = {},
   ) {
-    return this.mapMarkersQuery()
-      // photos hidden behind a stack's cover get no pin, like the timeline: pins, counts and lists agree
-      .where((eb) =>
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('stack')
-              .whereRef('stack.id', '=', 'asset.stackId')
-              .whereRef('stack.primaryAssetId', '!=', 'asset.id'),
-          ),
-        ),
-      )
-      .$if(isArchived === true, (qb) =>
-        qb.where((eb) =>
-          eb.or([
-            eb('asset.visibility', '=', AssetVisibility.Timeline),
-            eb.and([eb('asset.ownerId', '=', authUserId), eb('asset.visibility', '=', AssetVisibility.Archive)]),
-          ]),
-        ),
-      )
-      .$if(isArchived === false || isArchived === undefined, (qb) =>
-        qb.where('asset.visibility', '=', AssetVisibility.Timeline),
-      )
-      .$if(isFavorite !== undefined, (q) => q.where((eb) => eb(isFavoriteOf(eb, authUserId), '=', isFavorite!)))
-      .$if(fileCreatedAfter !== undefined, (q) => q.where('fileCreatedAt', '>=', fileCreatedAfter!))
-      .$if(fileCreatedBefore !== undefined, (q) => q.where('fileCreatedAt', '<=', fileCreatedBefore!))
-      .where((eb) => {
-        const expression: Expression<SqlBool>[] = [];
-
-        if (ownerIds.length > 0) {
-          expression.push(eb('ownerId', 'in', ownerIds));
-        }
-
-        if (albumIds.length > 0) {
-          expression.push(
-            eb.exists((eb) =>
+    return (
+      this.mapMarkersQuery()
+        // photos hidden behind a stack's cover get no pin, like the timeline: pins, counts and lists agree
+        .where((eb) =>
+          eb.not(
+            eb.exists(
               eb
-                .selectFrom('album_asset')
-                .whereRef('asset.id', '=', 'album_asset.assetId')
-                .where('album_asset.albumId', 'in', albumIds),
+                .selectFrom('stack')
+                .whereRef('stack.id', '=', 'asset.stackId')
+                .whereRef('stack.primaryAssetId', '!=', 'asset.id'),
             ),
-          );
-        }
+          ),
+        )
+        // family fork: archived photos of other members follow the same filter as your own
+        .$if(isArchived === true, (qb) =>
+          qb.where((eb) =>
+            eb.or([
+              eb('asset.visibility', '=', AssetVisibility.Timeline),
+              eb('asset.visibility', '=', AssetVisibility.Archive),
+            ]),
+          ),
+        )
+        .$if(isArchived === false || isArchived === undefined, (qb) =>
+          qb.where('asset.visibility', '=', AssetVisibility.Timeline),
+        )
+        .$if(isFavorite !== undefined, (q) => q.where((eb) => eb(isFavoriteOf(eb, authUserId), '=', isFavorite!)))
+        .$if(fileCreatedAfter !== undefined, (q) => q.where('fileCreatedAt', '>=', fileCreatedAfter!))
+        .$if(fileCreatedBefore !== undefined, (q) => q.where('fileCreatedAt', '<=', fileCreatedBefore!))
+        .where((eb) => {
+          const expression: Expression<SqlBool>[] = [];
 
-        return eb.or(expression);
-      })
-      .execute();
+          if (ownerIds.length > 0) {
+            expression.push(eb('ownerId', 'in', ownerIds));
+          }
+
+          if (albumIds.length > 0) {
+            expression.push(
+              eb.exists((eb) =>
+                eb
+                  .selectFrom('album_asset')
+                  .whereRef('asset.id', '=', 'album_asset.assetId')
+                  .where('album_asset.albumId', 'in', albumIds),
+              ),
+            );
+          }
+
+          return eb.or(expression);
+        })
+        .execute()
+    );
   }
 
   private mapMarkersQuery() {

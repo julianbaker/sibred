@@ -354,14 +354,13 @@ describe('removing a family member', () => {
   });
 
   describe('Restore', () => {
-    it('brings back their role and sign-in, writes a history entry, and shares with them again', async () => {
+    it('brings back their role and sign-in and writes a history entry', async () => {
       const s = setup();
       const { admin, member, adminAuth } = await newFamily(s, FamilyRole.Viewer);
       await s.sut.removeMember(adminAuth, member.id);
       // someone joins while they are away
       const { user: newcomer } = await s.ctx.newUser();
       await s.sut.addMember(adminAuth, { userId: newcomer.id, role: FamilyRole.Member });
-      expect(await partnerPairs(s)).not.toContain(`${newcomer.id}>${member.id}`);
 
       const family = await s.sut.restoreMember(adminAuth, member.id);
 
@@ -371,16 +370,7 @@ describe('removing a family member', () => {
       expect(membership?.role).toBe(FamilyRole.Viewer);
       const row = await memberRow(s, member.id);
       expect([row.removedAt, row.removedById]).toEqual([null, null]);
-      expect(await partnerPairs(s)).toEqual(
-        new Set([
-          `${admin.id}>${member.id}`,
-          `${member.id}>${admin.id}`,
-          `${admin.id}>${newcomer.id}`,
-          `${newcomer.id}>${admin.id}`,
-          `${member.id}>${newcomer.id}`,
-          `${newcomer.id}>${member.id}`,
-        ]),
-      );
+      expect(await partnerPairs(s)).toEqual(new Set());
       const [latest] = await s.sut.getHistory(adminAuth, { take: 1, skip: 0 });
       expect(latest).toEqual(
         expect.objectContaining({
@@ -491,22 +481,15 @@ describe('removing a family member', () => {
   });
 
   describe('accounts made in Administration > Users', () => {
-    it("join the family as a Member, with the family's sharing", async () => {
+    it('join the family as a Member', async () => {
       const s = setup();
-      const { admin } = await newFamily(s);
+      await newFamily(s);
       const { user: created } = await s.ctx.newUser();
 
       await s.sut.onUserSignup({ notify: false, id: created.id });
 
       const membership = await s.family.getMembership(created.id);
       expect(membership?.role).toBe(FamilyRole.Member);
-      const partner = await s.ctx.database
-        .selectFrom('partner')
-        .selectAll()
-        .where('sharedById', '=', admin.id)
-        .where('sharedWithId', '=', created.id)
-        .executeTakeFirst();
-      expect(partner?.inTimeline).toBe(true);
     });
 
     it('does nothing when there is no family yet, and never adds an account twice', async () => {
@@ -1100,19 +1083,18 @@ describe('editors of an album and a removed member', () => {
         .select('role')
         .where('albumId', '=', album.id)
         .where('userId', '=', member.id)
-        .executeTakeFirstOrThrow();
+        .executeTakeFirst();
     const awaited7 = await role();
-    expect(awaited7.role).toBe(AlbumUserRole.Editor);
+    expect(awaited7?.role).toBe(AlbumUserRole.Editor);
 
     const response = await albums.sut.removeEditor(adminAuth, album.id, member.id);
 
     expect(response.editorIds).toEqual([]);
-    const awaited8 = await role();
-    expect(awaited8.role).toBe(AlbumUserRole.Viewer);
+    // the grant is gone; the album stays readable through the family rule
+    expect(await role()).toBeUndefined();
     // and restoring them does not bring the edit right back
     await s.sut.restoreMember(adminAuth, member.id);
-    const awaited9 = await role();
-    expect(awaited9.role).toBe(AlbumUserRole.Viewer);
+    expect(await role()).toBeUndefined();
   });
 
   it('keeps the retained editor grant through a restore when the owner did nothing', async () => {

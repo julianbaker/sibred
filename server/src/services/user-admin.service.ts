@@ -140,7 +140,7 @@ export class UserAdminService extends BaseService {
   }
 
   async getStatistics(auth: AuthDto, id: string, dto: AssetStatsDto): Promise<AssetStatsResponseDto> {
-    const stats = await this.assetRepository.getStatistics(id, dto);
+    const stats = await this.assetRepository.getStatistics([id], id, dto);
     return mapStats(stats);
   }
 

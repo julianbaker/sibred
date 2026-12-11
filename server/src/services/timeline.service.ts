@@ -2,11 +2,10 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { AuthDto, isMetadataHidden } from 'src/dtos/auth.dto.js';
 import { TimeBucketAssetDto, TimeBucketDto, TimeBucketsResponseDto } from 'src/dtos/time-bucket.dto.js';
 import { AssetVisibility, Permission } from 'src/enum.js';
-import { isFamilyEnabled } from 'src/family/family.flag.js';
+import { getFamilyUploaderIds } from 'src/family/family-scope.js';
 import { TimeBucketOptions } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
-import { getMyPartnerIds } from 'src/utils/asset.util.js';
 
 @Injectable()
 export class TimelineService extends BaseService {
@@ -32,14 +31,13 @@ export class TimelineService extends BaseService {
 
     if (userId) {
       userIds = [userId];
-      if (dto.withPartners) {
-        const partnerIds = await getMyPartnerIds({
-          userId: auth.user.id,
-          repository: this.partnerRepository,
-          timelineEnabled: !options.personId || undefined,
-        });
-        userIds.push(...partnerIds);
-      }
+    } else if (!dto.albumId) {
+      // family fork: the timeline is the family's: every member's photos. Locked and trashed photos are the
+      // uploader's alone, so those lists hold only your own.
+      userIds =
+        dto.visibility === AssetVisibility.Locked || dto.isTrashed
+          ? [auth.user.id]
+          : await getFamilyUploaderIds(this.familyRepository, auth.user.id);
     }
 
     return { ...options, userIds };
@@ -52,36 +50,14 @@ export class TimelineService extends BaseService {
 
     if (dto.albumId) {
       await this.requireAccess({ auth, permission: Permission.AlbumRead, ids: [dto.albumId] });
-    } else {
-      dto.userId ||= auth.user.id;
     }
 
-    if (dto.userId) {
-      await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId] });
+    // refuses shared links (they need an album); `userId` narrows to one uploader in your family
+    if (!dto.albumId) {
+      await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId ?? auth.user.id] });
     }
-
-    // family fork: favorites are personal and can be on any photo the family shares, so your Favorites
-    // are looked for across the family's photos, not only your own
-    const familyFavorites = isFamilyEnabled() && dto.isFavorite !== undefined;
-    if (familyFavorites && !dto.albumId && dto.userId === auth.user.id && !dto.isTrashed) {
-      const visibility = dto.visibility ?? AssetVisibility.Timeline;
-      if (visibility === AssetVisibility.Timeline) {
-        dto.withPartners = true;
-      }
-    }
-
-    const includesOtherUsers = dto.withPartners || (dto.userId && dto.userId !== auth.user.id);
-    if (includesOtherUsers) {
-      dto.visibility ??= AssetVisibility.Timeline;
-      if (
-        dto.visibility !== AssetVisibility.Timeline ||
-        dto.isTrashed ||
-        (dto.isFavorite !== undefined && !familyFavorites)
-      ) {
-        throw new BadRequestException(
-          'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
-        );
-      }
+    if (dto.userId && dto.userId !== auth.user.id && (dto.visibility === AssetVisibility.Locked || dto.isTrashed)) {
+      throw new BadRequestException('Locked and trashed assets can only be requested for yourself');
     }
 
     if (dto.tagId) {

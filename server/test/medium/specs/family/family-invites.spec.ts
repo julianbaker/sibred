@@ -157,7 +157,7 @@ describe(FamilyInviteService.name, () => {
   describe('accept', () => {
     it('creates the account in the family with the link’s role and signs in', async () => {
       const setupResult = setup();
-      const { admin, adminAuth } = await newFamily(setupResult);
+      const { adminAuth } = await newFamily(setupResult);
       const { token } = await setupResult.sut.create(adminAuth, {
         role: FamilyRole.Viewer,
         maxUses: 1,
@@ -169,13 +169,6 @@ describe(FamilyInviteService.name, () => {
       expect(login.accessToken).toEqual(expect.any(String));
       const membership = await setupResult.ctx.get(FamilyRepository).getMembership(login.userId);
       expect(membership?.role).toBe(FamilyRole.Viewer);
-      const partner = await setupResult.ctx.database
-        .selectFrom('partner')
-        .selectAll()
-        .where('sharedById', '=', admin.id)
-        .where('sharedWithId', '=', login.userId)
-        .executeTakeFirst();
-      expect(partner?.inTimeline).toBe(true);
 
       const [invite] = await setupResult.sut.getAll(adminAuth);
       expect(invite.status).toBe(FamilyInviteStatus.UsedUp);

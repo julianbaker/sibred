@@ -29,7 +29,6 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
     asset: {
       checkOwnerAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAlbumAccess: vitest.fn().mockResolvedValue(new Set()),
-      checkPartnerAccess: vitest.fn().mockResolvedValue(new Set()),
       checkSharedLinkAccess: vitest.fn().mockResolvedValue(new Set()),
     },
 
@@ -64,10 +63,6 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
       checkAccess: vitest.fn().mockResolvedValue(new Set()),
     },
 
-    partner: {
-      checkUpdateAccess: vitest.fn().mockResolvedValue(new Set()),
-    },
-
     passkey: {
       checkOwnerAccess: vitest.fn().mockResolvedValue(new Set()),
     },
@@ -80,10 +75,6 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
       checkOwnerAccess: vitest.fn().mockResolvedValue(new Set()),
     },
 
-    timeline: {
-      checkPartnerAccess: vitest.fn().mockResolvedValue(new Set()),
-    },
-
     tag: {
       checkOwnerAccess: vitest.fn().mockResolvedValue(new Set()),
     },
@@ -93,6 +84,10 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
       checkAssetReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetEditAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetTrashAccess: vitest.fn().mockResolvedValue(new Set()),
+      checkAssetShareAccess: vitest.fn().mockResolvedValue(new Set()),
+      checkAssetFileReadAccess: vitest.fn().mockResolvedValue(new Set()),
+      checkTimelineReadAccess: vitest.fn().mockResolvedValue(new Set()),
+      checkPublishedAlbumAccess: vitest.fn().mockResolvedValue(new Set()),
       checkFaceEditAccess: vitest.fn().mockResolvedValue(new Set()),
       getFamilyAlbumIds: vitest.fn().mockResolvedValue(new Set()),
       getPrivateFamilyAlbumIds: vitest.fn().mockResolvedValue(new Set()),

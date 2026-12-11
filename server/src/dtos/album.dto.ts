@@ -220,6 +220,8 @@ export type MapAlbumDto = {
   albumUsers?: AlbumUser[];
   assets?: ShallowDehydrateObject<MapAsset>[];
   sharedLinks?: ShallowDehydrateObject<AuthSharedLink>[];
+  /** Family fork: published to the family, so shared with every member whoever has a row on it. */
+  isPublished?: boolean;
   albumName: string;
   description: string | null;
   albumThumbnailAssetId: string | null;
@@ -264,7 +266,7 @@ export const mapAlbum = (entity: MaybeDehydrated<MapAlbumDto>, { auth }: { auth?
     updatedAt: asDateTimeString(entity.updatedAt),
     id: entity.id,
     albumUsers: auth?.sharedLink ? [] : albumUsers,
-    shared: hasSharedUser || hasSharedLink,
+    shared: hasSharedUser || hasSharedLink || !!entity.isPublished,
     hasSharedLink,
     startDate: asDateTimeString(startDate),
     endDate: asDateTimeString(endDate),

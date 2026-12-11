@@ -38,10 +38,16 @@ export const overlap = (
   a: { x1: number; y1: number; x2: number; y2: number; width: number; height: number },
   b: { x1: number; y1: number; x2: number; y2: number; width: number; height: number },
 ) => {
-  const n = (box: typeof a) => ({ x1: box.x1 / box.width, y1: box.y1 / box.height, x2: box.x2 / box.width, y2: box.y2 / box.height });
+  const n = (box: typeof a) => ({
+    x1: box.x1 / box.width,
+    y1: box.y1 / box.height,
+    x2: box.x2 / box.width,
+    y2: box.y2 / box.height,
+  });
   const p = n(a);
   const q = n(b);
-  const intersection = Math.max(0, Math.min(p.x2, q.x2) - Math.max(p.x1, q.x1)) * Math.max(0, Math.min(p.y2, q.y2) - Math.max(p.y1, q.y1));
+  const intersection =
+    Math.max(0, Math.min(p.x2, q.x2) - Math.max(p.x1, q.x1)) * Math.max(0, Math.min(p.y2, q.y2) - Math.max(p.y1, q.y1));
   const union = (p.x2 - p.x1) * (p.y2 - p.y1) + (q.x2 - q.x1) * (q.y2 - q.y1) - intersection;
   return union > 0 ? intersection / union : 0;
 };
@@ -258,7 +264,14 @@ export class FamilyPetService extends BaseService {
         continue;
       }
       const faceId = this.cryptoRepository.randomUUID();
-      facesToAdd.push({ id: faceId, assetId, sourceType: SourceType.Pet, imageWidth: width, imageHeight: height, ...boxColumns(pet.box) });
+      facesToAdd.push({
+        id: faceId,
+        assetId,
+        sourceType: SourceType.Pet,
+        imageWidth: width,
+        imageHeight: height,
+        ...boxColumns(pet.box),
+      });
       embeddings.push({ faceId, embedding });
     }
     const removed = existingFaces.filter((face) => !keep.has(face.id)).map((face) => face.id);
@@ -276,7 +289,9 @@ export class FamilyPetService extends BaseService {
       grouped = (await this.group(face.id)) || grouped;
     }
     if (facesToAdd.length > 0 || removed.length > 0) {
-      this.logger.log(`Pets in asset ${assetId}: ${facesToAdd.length} new, ${keep.size} kept, ${removed.length} removed`);
+      this.logger.log(
+        `Pets in asset ${assetId}: ${facesToAdd.length} new, ${keep.size} kept, ${removed.length} removed`,
+      );
     }
     return grouped || removed.length > 0;
   }
@@ -310,7 +325,10 @@ export class FamilyPetService extends BaseService {
     const person = await this.personRepository.getByGroupId({ ownerId: face.ownerId, personGroupId });
     if (!person) {
       await this.personRepository.create({ ownerId: face.ownerId, faceAssetId: face.id, personGroupId });
-      await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { ownerId: face.ownerId, personGroupId } });
+      await this.jobRepository.queue({
+        name: JobName.PersonGenerateThumbnail,
+        data: { ownerId: face.ownerId, personGroupId },
+      });
     }
     await this.personRepository.reassignFaces({ faceIds: [faceId], newPersonGroupId: personGroupId });
     return true;

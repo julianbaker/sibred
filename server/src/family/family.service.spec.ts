@@ -76,7 +76,7 @@ describe(FamilyService.name, () => {
         name: 'F',
         clusterGroupId: 'cg1',
       } as never);
-      mocks.family.ensurePartnerMesh.mockRejectedValue(new Error('boom'));
+      mocks.family.seedFamilyPeople.mockRejectedValue(new Error('boom'));
       mocks.family.getFamily.mockResolvedValue({ id: 'f', name: 'F', wordmark: null } as never);
       mocks.family.getMembers.mockResolvedValue([]);
       mocks.family.getRemovedMembers.mockResolvedValue([]);
@@ -99,7 +99,7 @@ describe(FamilyService.name, () => {
       await expect(sut.updateMember(adminAuth, newUuid(), { role: FamilyRole.Member })).rejects.toThrow(
         'at least one admin',
       );
-      expect(mocks.family.ensureAlbumUsers).not.toHaveBeenCalled();
+      expect(mocks.family.seedFamilyPeople).not.toHaveBeenCalled();
     });
 
     it('refuses to remove the last admin and changes nothing else', async () => {
@@ -139,7 +139,7 @@ describe(FamilyService.name, () => {
         expect(mocks.family.removeMemberChecked).toHaveBeenCalledWith(familyId, userId, adminAuth.user.id);
         expect(mocks.clusterGroup.create).not.toHaveBeenCalled();
         expect(mocks.person.reassignCluster).not.toHaveBeenCalled();
-        expect(mocks.family.ensurePartnerMesh).not.toHaveBeenCalled();
+        expect(mocks.family.seedFamilyPeople).not.toHaveBeenCalled();
         for (const sessionId of sessionIds) {
           expect(mocks.websocket.clientSend).toHaveBeenCalledWith('on_session_delete', sessionId, sessionId);
         }
@@ -164,7 +164,7 @@ describe(FamilyService.name, () => {
     describe('restoreMember', () => {
       const userId = newUuid();
 
-      it('brings them back with their role and brings the sharing up to date', async () => {
+      it('brings them back with their role and brings the people up to date', async () => {
         mocks.family.restoreMemberChecked.mockResolvedValue({
           result: 'restored',
           role: FamilyRole.Member,
@@ -175,8 +175,7 @@ describe(FamilyService.name, () => {
 
         expect(mocks.family.restoreMemberChecked).toHaveBeenCalledWith(familyId, userId, adminAuth.user.id);
         expect(mocks.event.emit).not.toHaveBeenCalledWith('UserRestore', expect.anything());
-        expect(mocks.family.ensurePartnerMesh).toHaveBeenCalledWith(familyId);
-        expect(mocks.family.ensureAlbumUsers).toHaveBeenCalledWith(familyId);
+        expect(mocks.family.seedFamilyPeople).toHaveBeenCalledWith(familyId);
       });
 
       it('tells everyone when a pending account deletion was cancelled', async () => {
@@ -201,7 +200,7 @@ describe(FamilyService.name, () => {
 
         mocks.family.restoreMemberChecked.mockResolvedValue({ result: 'not-admin' });
         await expect(sut.restoreMember(adminAuth, userId)).rejects.toThrow('Only a family admin');
-        expect(mocks.family.ensurePartnerMesh).not.toHaveBeenCalled();
+        expect(mocks.family.seedFamilyPeople).not.toHaveBeenCalled();
       });
     });
 
@@ -276,7 +275,7 @@ describe(FamilyService.name, () => {
       mocks.family.getMembership.mockResolvedValueOnce(void 0);
       mocks.user.get.mockResolvedValue({ id: userId, clusterGroupId: 'other' } as never);
       mocks.family.addMemberWithHistory.mockResolvedValue(true);
-      mocks.family.ensurePartnerMesh.mockRejectedValue(new Error('boom'));
+      mocks.family.seedFamilyPeople.mockRejectedValue(new Error('boom'));
       await expect(
         sut.addUserToFamily({ familyId, clusterGroupId: 'cg', role: FamilyRole.Admin }, userId, FamilyRole.Member, {
           userId: null,

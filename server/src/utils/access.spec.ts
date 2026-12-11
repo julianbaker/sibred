@@ -34,17 +34,84 @@ describe('family access grants', () => {
   describe(Permission.AssetShare, () => {
     it("should let a family member add another member's photo to an album", async () => {
       const access = newAccessRepositoryMock();
-      access.asset.checkPartnerAccess.mockResolvedValue(new Set([assetId]));
+      access.family.checkAssetShareAccess.mockResolvedValue(new Set([assetId]));
 
       await expect(checkAccess(access as never, { auth, permission: Permission.AssetShare, ids })).resolves.toEqual(
         ids,
       );
+      expect(access.family.checkAssetShareAccess).toHaveBeenCalledWith(auth.user.id, ids);
+    });
+
+    it('should not ask the family again for photos the stock checks already allow', async () => {
+      const access = newAccessRepositoryMock();
+      access.asset.checkOwnerAccess.mockResolvedValue(ids);
+
+      await expect(checkAccess(access as never, { auth, permission: Permission.AssetShare, ids })).resolves.toEqual(
+        ids,
+      );
+      expect(access.family.checkAssetShareAccess).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('files of a family photo', () => {
+    it.each([Permission.AssetFileRead, Permission.AssetFileDownload])(
+      'should let any member %s the files of a photo they may read',
+      async (permission) => {
+        const access = newAccessRepositoryMock();
+        access.family.checkAssetFileReadAccess.mockResolvedValue(new Set([assetId]));
+
+        await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(ids);
+        expect(access.family.checkAssetFileReadAccess).toHaveBeenCalledWith(auth.user.id, ids);
+      },
+    );
+
+    it('should keep deleting files to the uploader', async () => {
+      const access = newAccessRepositoryMock();
+      access.family.checkAssetFileReadAccess.mockResolvedValue(new Set([assetId]));
+
+      await expect(
+        checkAccess(access as never, { auth, permission: Permission.AssetFileDelete, ids }),
+      ).resolves.toEqual(new Set());
+    });
+  });
+
+  describe('timelines and published albums', () => {
+    it("should let a member read the timeline of anyone in the family, and nobody else's", async () => {
+      const access = newAccessRepositoryMock();
+      access.family.checkTimelineReadAccess.mockResolvedValue(new Set([assetId]));
+
+      await expect(checkAccess(access as never, { auth, permission: Permission.TimelineRead, ids })).resolves.toEqual(
+        ids,
+      );
+      access.family.checkTimelineReadAccess.mockResolvedValue(new Set());
+      await expect(checkAccess(access as never, { auth, permission: Permission.TimelineRead, ids })).resolves.toEqual(
+        new Set(),
+      );
+    });
+
+    it.each([Permission.AlbumRead, Permission.AlbumDownload])(
+      'should let any member %s an album published to the family',
+      async (permission) => {
+        const access = newAccessRepositoryMock();
+        access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set([assetId]));
+
+        await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(ids);
+      },
+    );
+
+    it('should not let a published album be edited through the family rule', async () => {
+      const access = newAccessRepositoryMock();
+      access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set([assetId]));
+
+      for (const permission of [Permission.AlbumUpdate, Permission.AlbumAssetCreate, Permission.AlbumDelete]) {
+        await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(new Set());
+      }
     });
   });
 
   describe('read access to archived and live family photos', () => {
     it.each([Permission.AssetRead, Permission.AssetView, Permission.AssetDownload])(
-      'should let any member %s a family photo the stock partner check denies',
+      'should let any member %s a family photo the stock checks deny',
       async (permission) => {
         const access = newAccessRepositoryMock();
         access.family.checkAssetReadAccess.mockResolvedValue(new Set([assetId]));
@@ -172,8 +239,8 @@ describe('family access grants', () => {
     it('should keep reading, downloading and adding family photos to albums', async () => {
       const access = newAccessRepositoryMock();
       access.family.isViewer.mockResolvedValue(true);
-      access.asset.checkPartnerAccess.mockResolvedValue(ids);
-      access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+      access.family.checkAssetReadAccess.mockResolvedValue(ids);
+      access.asset.checkOwnerAccess.mockResolvedValue(ids);
       access.album.checkOwnerAccess.mockResolvedValue(ids);
 
       for (const permission of [Permission.AssetRead, Permission.AssetDownload, Permission.AssetShare]) {
