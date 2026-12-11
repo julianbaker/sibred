@@ -1,6 +1,6 @@
-/* eslint-disable unicorn/no-await-expression-member, unicorn/no-unnecessary-parameters */
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
-import { AssetVisibility, SourceType } from 'src/enum.js';
+import { AssetFileType, AssetVisibility, SourceType } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { PersonRepository, type PersonSearchOptions } from 'src/repositories/person.repository.js';
@@ -72,6 +72,12 @@ const addFaces = async (ctx: MediumTestContext, ownerId: string, personGroupId: 
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
+
+const named = async (ctx: MediumTestContext, familyId: string, ownerId: string, name: string) => {
+  const { person } = await ctx.newPerson({ familyId, name });
+  await addFaces(ctx, ownerId, person.personGroupId);
+  return person;
+};
 
 describe(PersonRepository.name, () => {
   describe('createPerson', () => {
@@ -321,6 +327,281 @@ describe(PersonRepository.name, () => {
       const face = await sut.getFaceForFacialRecognitionJob(assetFace.id);
 
       expect(face?.asset).toEqual(expect.objectContaining({ ownerId: users[1].id, familyId }));
+    });
+  });
+
+  describe('getDataForThumbnailGenerationJob', () => {
+    it('does not return the edited preview path', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+      const { person } = await ctx.newPerson({ familyId, name: 'Amy' });
+      const { assetFace } = await ctx.newAssetFace({
+        assetId: asset.id,
+        personGroupId: person.personGroupId,
+        boundingBoxX1: 10,
+        boundingBoxY1: 10,
+        boundingBoxX2: 90,
+        boundingBoxY2: 90,
+      });
+      await sut.update(person.personGroupId, { faceAssetId: assetFace.id });
+      await ctx.newAssetFile({
+        assetId: asset.id,
+        type: AssetFileType.Preview,
+        path: 'preview_edited.jpg',
+        isEdited: true,
+      });
+      await ctx.newAssetFile({
+        assetId: asset.id,
+        type: AssetFileType.Preview,
+        path: 'preview_unedited.jpg',
+        isEdited: false,
+      });
+
+      const result = await sut.getDataForThumbnailGenerationJob(person.personGroupId);
+
+      expect(result).toEqual(expect.objectContaining({ previewPath: 'preview_unedited.jpg', familyId }));
+    });
+
+    it.each([
+      ['a Locked photo', { visibility: AssetVisibility.Locked }],
+      ['a Hidden photo', { visibility: AssetVisibility.Hidden }],
+      ['a photo in the trash', { deletedAt: new Date() }],
+    ])('gives nothing for a cover on %s', async (_, assetValues) => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id, ...assetValues });
+      const { person } = await ctx.newPerson({ familyId, name: 'Amy' });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+      await sut.update(person.personGroupId, { faceAssetId: assetFace.id });
+
+      await expect(sut.getDataForThumbnailGenerationJob(person.personGroupId)).resolves.toBeUndefined();
+    });
+
+    it("gives the face on an Archive photo, and on a removed member's photo", async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      await ctx.database
+        .updateTable('family_member')
+        .set({ removedAt: new Date() })
+        .where('userId', '=', users[1].id)
+        .execute();
+      const { person } = await ctx.newPerson({ familyId, name: 'Amy' });
+      const { asset } = await ctx.newAsset({ ownerId: users[1].id, visibility: AssetVisibility.Archive });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+      await sut.update(person.personGroupId, { faceAssetId: assetFace.id });
+
+      await expect(sut.getDataForThumbnailGenerationJob(person.personGroupId)).resolves.toBeDefined();
+    });
+
+    it('gives nothing for a cover on a photo of someone outside the family', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const { user: stranger } = await ctx.newUser();
+      const { person } = await ctx.newPerson({ familyId, name: 'Amy' });
+      const { asset } = await ctx.newAsset({ ownerId: stranger.id });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+      await sut.update(person.personGroupId, { faceAssetId: assetFace.id });
+
+      await expect(sut.getDataForThumbnailGenerationJob(person.personGroupId)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('forBirthdayMemories', () => {
+    const target = { year: 2025, month: 6, day: 13 };
+
+    it('returns people with a birthday on the given day', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const { person } = await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1990-06-13' });
+      await ctx.newPerson({ familyId, name: 'Bob', birthDate: '1990-06-14' });
+
+      await expect(sut.forBirthdayMemories(familyId, target)).resolves.toEqual([
+        { personGroupId: person.personGroupId, name: 'Alice', birthDate: { year: 1990, month: 6, day: 13 } },
+      ]);
+    });
+
+    it('does not return hidden people, unnamed people, people without a birth date, or one known only to the year or month', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1990-06-13', isHidden: true });
+      await ctx.newPerson({ familyId, name: '', birthDate: '1990-06-13' });
+      await ctx.newPerson({ familyId, name: 'Carol', birthDate: null });
+      await ctx.newPerson({ familyId, name: 'Dan', birthDate: '1990-06' as never });
+      await ctx.newPerson({ familyId, name: 'Eve', birthDate: '1990' as never });
+
+      await expect(sut.forBirthdayMemories(familyId, target)).resolves.toEqual([]);
+    });
+
+    it("does not return another family's people", async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const other = await ctx.database
+        .insertInto('family')
+        .values({ clusterGroupId: (await ctx.newUser()).user.clusterGroupId })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await ctx.newPerson({ familyId: other.id, name: 'Alice', birthDate: '1990-06-13' });
+
+      await expect(sut.forBirthdayMemories(familyId, target)).resolves.toEqual([]);
+    });
+
+    it('does not return people born in the target year', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      await ctx.newPerson({ familyId, name: 'Alice', birthDate: '2025-06-13' });
+
+      await expect(sut.forBirthdayMemories(familyId, target)).resolves.toEqual([]);
+    });
+
+    it('includes leap-day birthdays on february 28th of non-leap years', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const { person } = await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1992-02-29' });
+
+      const people = await sut.forBirthdayMemories(familyId, { year: 2025, month: 2, day: 28 });
+
+      expect(people.map(({ personGroupId }) => personGroupId)).toEqual([person.personGroupId]);
+    });
+
+    it('includes people born on february 28th on february 28th of non-leap years', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const { person } = await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1991-02-28' });
+
+      const people = await sut.forBirthdayMemories(familyId, { year: 2025, month: 2, day: 28 });
+
+      expect(people.map(({ personGroupId }) => personGroupId)).toEqual([person.personGroupId]);
+    });
+
+    it('does not include leap-day birthdays on february 28th of leap years', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1992-02-29' });
+
+      await expect(sut.forBirthdayMemories(familyId, { year: 2024, month: 2, day: 28 })).resolves.toEqual([]);
+    });
+
+    it('includes leap-day birthdays on february 29th of leap years', async () => {
+      const { ctx, sut } = setup();
+      const { familyId } = await newFamily(ctx);
+      const { person } = await ctx.newPerson({ familyId, name: 'Alice', birthDate: '1992-02-29' });
+
+      const people = await sut.forBirthdayMemories(familyId, { year: 2024, month: 2, day: 29 });
+
+      expect(people.map(({ personGroupId }) => personGroupId)).toEqual([person.personGroupId]);
+    });
+  });
+
+  describe('getForFeatureFaceUpdate', () => {
+    it('ignores soft deleted faces', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+      const { person } = await ctx.newPerson({ familyId });
+      await ctx.newAssetFace({ assetId: asset.id, deletedAt: new Date(), personGroupId: person.personGroupId });
+
+      await expect(
+        sut.getForFeatureFaceUpdate({ personGroupId: person.personGroupId, assetId: asset.id }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('getAllForFamily, paging, order and counts', () => {
+    it('pages through people who tie on every other sort key in a stable order', async () => {
+      const { ctx, sut } = setup(await getKyselyDB());
+      const { familyId, users } = await newFamily(ctx);
+      const ids: string[] = [];
+      for (let index = 0; index < 6; index++) {
+        ids.push((await named(ctx, familyId, users[0].id, 'Twin')).personGroupId);
+      }
+      await ctx.database
+        .updateTable('family_person')
+        .set({ createdAt: new Date('2024-01-01') })
+        .where('familyId', '=', familyId)
+        .execute();
+
+      const pages: string[] = [];
+      for (let skip = 0; skip < 6; skip += 2) {
+        const { items } = await sut.getAllForFamily({ take: 2, skip }, users[0].id, { familyId, withHidden: false });
+        pages.push(...items.map(({ personGroupId }) => personGroupId));
+      }
+      expect(pages).toEqual(ids.toSorted());
+    });
+
+    it('orders people by similarity to the closest person', async () => {
+      const { ctx, sut } = setup(await getKyselyDB());
+      const { familyId, users } = await newFamily(ctx);
+      // alphabetical order is the reverse of the order by similarity to Zed
+      const axes = { Zed: [1, 0], Mid: [1, 1], Abe: [0, 1] };
+      const people: Record<string, string> = {};
+      for (const [name, [x, y]] of Object.entries(axes)) {
+        const { person } = await ctx.newPerson({ familyId, name });
+        const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+        const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: person.personGroupId });
+        const embedding = `[${[x, y, ...Array.from({ length: 510 }, () => 0)]}]`;
+        await ctx.database.insertInto('face_search').values({ faceId: assetFace.id, embedding }).execute();
+        await sut.update(person.personGroupId, { faceAssetId: assetFace.id });
+        people[name] = person.personGroupId;
+      }
+      const { person: faceless } = await ctx.newPerson({ familyId, name: 'Faceless' });
+      const names = async (closestPersonId?: string) => {
+        const { items } = await sut.getAllForFamily({ take: 10, skip: 0 }, users[0].id, {
+          familyId,
+          withHidden: false,
+          closestPersonId,
+        });
+        return items.map(({ name }) => name);
+      };
+
+      await expect(names()).resolves.toEqual(['Abe', 'Mid', 'Zed']);
+      await expect(names(people.Zed)).resolves.toEqual(['Zed', 'Mid', 'Abe']);
+      // a person without a face has nothing to compare against, so the default order applies
+      await expect(names(faceless.personGroupId)).resolves.toEqual(['Abe', 'Mid', 'Zed']);
+    });
+
+    it('counts everyone who matches the filters, hidden people included, even on an empty page', async () => {
+      const { ctx, sut } = setup(await getKyselyDB());
+      const { familyId, users } = await newFamily(ctx);
+      await named(ctx, familyId, users[0].id, 'Alice');
+      await named(ctx, familyId, users[0].id, 'Bob');
+      const hidden = await named(ctx, familyId, users[0].id, 'Carol');
+      await sut.update(hidden.personGroupId, { isHidden: true });
+      const count = async (options?: Partial<PersonSearchOptions>) => {
+        const { total, hidden: hiddenCount } = await sut.getAllForFamily({ take: 100, skip: 0 }, users[0].id, {
+          familyId,
+          withHidden: false,
+          ...options,
+        });
+        return { total, hidden: hiddenCount };
+      };
+
+      await expect(listFor(sut, familyId, users[0].id)).resolves.toHaveLength(2);
+      await expect(count()).resolves.toEqual({ total: 3, hidden: 1 });
+      await expect(count({ name: 'alice' })).resolves.toEqual({ total: 1, hidden: 0 });
+      await expect(count({ isFavorite: true })).resolves.toEqual({ total: 0, hidden: 0 });
+      const { items, total } = await sut.getAllForFamily({ take: 10, skip: 10 }, users[0].id, {
+        familyId,
+        withHidden: false,
+      });
+      expect({ items, total }).toEqual({ items: [], total: 3 });
+    });
+
+    it('counts people with the same rules as the list (unnamed people need enough faces)', async () => {
+      const { ctx, sut } = setup(await getKyselyDB());
+      const { familyId, users } = await newFamily(ctx);
+      const alice = await named(ctx, familyId, users[0].id, 'Alice');
+      await sut.update(alice.personGroupId, { isHidden: true });
+      await ctx.newPerson({ familyId, name: '' });
+      const { person: seenOften } = await ctx.newPerson({ familyId, name: '' });
+      await addFaces(ctx, users[1].id, seenOften.personGroupId, 3);
+
+      const { total, hidden } = await sut.getAllForFamily({ take: 100, skip: 0 }, users[0].id, {
+        familyId,
+        withHidden: false,
+      });
+
+      expect({ total, hidden }).toEqual({ total: 2, hidden: 1 });
     });
   });
 });
