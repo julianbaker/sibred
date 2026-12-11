@@ -7,6 +7,7 @@
   import { familyState } from '#lib/family/family-state.svelte.ts';
   import { me } from '#lib/family/me.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { toExternalUrl } from '#lib/services/shared-link.service.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
@@ -117,11 +118,10 @@
     [FamilyInviteRequestStatus.Declined]: 'Declined',
   };
 
-  const toUrl = (path: string) => new URL(path, location.origin).href;
   const formatDate = (date: string) => new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
   const share = async (path: string) => {
-    const url = toUrl(path);
+    const url = toExternalUrl(path);
     if (navigator.share) {
       try {
         await navigator.share({ title: `Join ${family?.name ?? 'our family'} photos`, url });
@@ -161,7 +161,7 @@
           label: linkLabel.trim() || undefined,
         },
       });
-      newLink = invite.path ? toUrl(invite.path) : null;
+      newLink = invite.path ? toExternalUrl(invite.path) : null;
       linkLabel = '';
       await refresh();
     } catch (error) {
@@ -486,9 +486,9 @@
                 </div>
                 {#if request.path}
                   <Stack gap={1}>
-                    <code class="text-sm break-all">{toUrl(request.path)}</code>
+                    <code class="text-sm break-all">{toExternalUrl(request.path)}</code>
                     <div class="flex gap-2">
-                      <Button size="small" onclick={() => request.path && copyToClipboard(toUrl(request.path))}
+                      <Button size="small" onclick={() => request.path && copyToClipboard(toExternalUrl(request.path))}
                         >Copy</Button
                       >
                       <Button size="small" variant="outline" onclick={() => request.path && share(request.path)}>
