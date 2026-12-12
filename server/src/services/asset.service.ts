@@ -427,9 +427,14 @@ export class AssetService extends BaseService {
             name: JobName.AssetDelete,
             data: { id: asset.livePhotoVideoId, deleteOnDisk, motionCascade: true },
           });
-        } else if (motion.visibility === AssetVisibility.Hidden) {
-          await this.assetRepository.update({ id: motion.id, visibility: AssetVisibility.Timeline });
-          await this.eventRepository.emit('AssetShow', { assetId: motion.id, userId: motion.ownerId });
+        } else if (motion.visibility === AssetVisibility.Hidden && !motion.deletedAt) {
+          // it goes to its owner's trash (visible there, so it can be restored, and purged on the normal schedule)
+          await this.assetRepository.updateAll([motion.id], {
+            visibility: AssetVisibility.Timeline,
+            deletedAt: new Date(),
+            status: AssetStatus.Trashed,
+          });
+          await this.eventRepository.emit('AssetTrashAll', { assetIds: [motion.id], userId: motion.ownerId });
         }
       }
     }

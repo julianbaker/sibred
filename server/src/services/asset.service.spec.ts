@@ -838,7 +838,7 @@ describe(AssetService.name, () => {
       expect(mocks.stack.update).not.toHaveBeenCalled();
     });
 
-    it('should keep another member’s motion video when its still goes, and show it again', async () => {
+    it('should keep another member’s motion video when its still goes, and move it to its owner’s trash', async () => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
       const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
@@ -848,7 +848,11 @@ describe(AssetService.name, () => {
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
       expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
-      expect(mocks.asset.update).toHaveBeenCalledWith({ id: motionAsset.id, visibility: AssetVisibility.Timeline });
+      expect(mocks.asset.updateAll).toHaveBeenCalledWith([motionAsset.id], {
+        visibility: AssetVisibility.Timeline,
+        deletedAt: expect.any(Date),
+        status: AssetStatus.Trashed,
+      });
     });
 
     it('should skip a queued motion cleanup when a still points at the video again', async () => {

@@ -3,7 +3,7 @@ import { Kysely } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
-import { AssetType, AssetVisibility, JobName, Permission } from 'src/enum.js';
+import { AssetStatus, AssetType, AssetVisibility, JobName, Permission } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
@@ -667,7 +667,7 @@ describe('uploads that overlap', () => {
 });
 
 describe('a motion video two members share', () => {
-  it('survives one still being unlinked and the other deleted: it comes back as its owner’s own video', async () => {
+  it('survives one still being unlinked and the other deleted: it goes to its owner’s trash, restorable', async () => {
     const s = setup();
     const { firstAuth, first, second } = await newFamily(s);
     const { asset: video } = await s.ctx.newAsset({
@@ -691,10 +691,15 @@ describe('a motion video two members share', () => {
     expect(jobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
     const row = await defaultDatabase
       .selectFrom('asset')
-      .select(['ownerId', 'visibility', 'deletedAt'])
+      .select(['ownerId', 'visibility', 'deletedAt', 'status'])
       .where('id', '=', video.id)
       .executeTakeFirstOrThrow();
-    expect(row).toEqual({ ownerId: first.id, visibility: AssetVisibility.Timeline, deletedAt: null });
+    expect(row).toEqual({
+      ownerId: first.id,
+      visibility: AssetVisibility.Timeline,
+      deletedAt: expect.any(Date),
+      status: AssetStatus.Trashed,
+    });
   });
 
   it('a queued cleanup of a motion video is skipped when a still points at it again by the time it runs', async () => {
