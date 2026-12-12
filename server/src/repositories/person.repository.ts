@@ -15,6 +15,7 @@ import { AssetFace } from 'src/database.js';
 import { ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetFileType, SourceType, UserMetadataKey } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
+import { lockFamilyGraph } from 'src/family/graph-lock.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { shareableFace } from 'src/family/shareable-face.js';
 import { type YearMonthDay } from 'src/repositories/asset.repository.js';
@@ -190,6 +191,13 @@ const withFaceSearch = (eb: ExpressionBuilder<DB, 'asset_face'>) => {
   ).as('faceSearch');
 };
 
+/** Raised by an explicit delete when someone in the batch gained a relation before the delete could run. */
+export class PersonInFamilyTreeError extends Error {
+  constructor() {
+    super('Someone in the family tree cannot be deleted; remove their relations first');
+  }
+}
+
 @Injectable()
 export class PersonRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
@@ -225,13 +233,18 @@ export class PersonRepository {
   @GenerateSql({ params: [[DummyValue.UUID]] })
   delete(
     personGroupIds: string[],
-    { onlyUnneeded = false }: { onlyUnneeded?: boolean } = {},
+    { onlyUnneeded = false, notInTreeOf }: { onlyUnneeded?: boolean; notInTreeOf?: string } = {},
   ): Promise<{ personGroupId: string; thumbnailPath: string }[]> {
     if (personGroupIds.length === 0) {
       return Promise.resolve([]);
     }
 
     return this.db.transaction().execute(async (trx) => {
+      // an explicit delete answers to the family tree: under the graph lock nobody can add a relation to the
+      // people being deleted between the check and the delete (the lock comes first, as a merge takes it)
+      if (notInTreeOf) {
+        await lockFamilyGraph(trx, notInTreeOf);
+      }
       // lock in the order a merge does: the family_person rows by id, then their person_group rows. A star or a
       // relation being added takes a share lock on the person_group row, so once it is ours nothing new can land.
       const rows = await trx
@@ -254,6 +267,22 @@ export class PersonRepository {
         .execute();
 
       // a fresh statement, so it sees everything committed while we waited for the locks
+      if (notInTreeOf) {
+        const related = await trx
+          .selectFrom('family_relation')
+          .select('family_relation.id')
+          .where((eb) =>
+            eb.or([
+              eb('family_relation.personGroupId', 'in', ids),
+              eb('family_relation.relatedPersonGroupId', 'in', ids),
+            ]),
+          )
+          .limit(1)
+          .executeTakeFirst();
+        if (related) {
+          throw new PersonInFamilyTreeError();
+        }
+      }
       const selected = trx
         .selectFrom('family_person')
         .select(['family_person.personGroupId', 'family_person.thumbnailPath'])

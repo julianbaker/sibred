@@ -173,7 +173,7 @@ describe.each(PRIVATE)('a person whose only face is on a %s photo', (where) => {
     });
   });
 
-  it('is not given a cover by an imported face region', async () => {
+  it('is not named, found or given a cover by an imported face region', async () => {
     const { sut, ctx } = setup(MetadataService);
     const { admin } = await newFamily(ctx);
     const { asset } = await ctx.newAsset({ ownerId: admin.id, ...WHERE[where] });
@@ -189,7 +189,7 @@ describe.each(PRIVATE)('a person whose only face is on a %s photo', (where) => {
     );
 
     const rows = await db.selectFrom('family_person').select(['name', 'faceAssetId', 'thumbnailPath']).execute();
-    expect(rows).toEqual([{ name: 'Zed', faceAssetId: null, thumbnailPath: '' }]);
+    expect(rows).toEqual([]);
   });
 });
 
@@ -286,6 +286,64 @@ describe('imported face regions', () => {
       .executeTakeFirstOrThrow();
     expect(rows[0].faceAssetId).toBe(face.id);
     expect(admin.id).toBeDefined();
+  });
+});
+
+describe('imported face regions on re-extraction', () => {
+  const tags = {
+    RegionInfo: {
+      AppliedToDimensions: { W: 1000, H: 100, Unit: 'pixel' },
+      RegionList: [{ Type: 'Face', Name: 'Zed', Area: { X: 0.1, Y: 0.4, W: 0.2, H: 0.4, Unit: 'normalized' } }],
+    },
+  };
+  const run = async (sut: MetadataService, ownerId: string, assetId: string, originalPath: string) => {
+    const faces = await db
+      .selectFrom('asset_face')
+      .select(['id', 'sourceType', 'personGroupId'])
+      .where('assetId', '=', assetId)
+      .execute();
+    await (sut as any).applyTaggedFaces({ id: assetId, ownerId, clusterGroupId: 'x', faces, originalPath }, tags);
+  };
+
+  it('keeps the chosen photo as the cover when the same person is read again', async () => {
+    const { sut, ctx } = setup(MetadataService);
+    const { admin } = await newFamily(ctx);
+    const { asset } = await ctx.newAsset({ ownerId: admin.id });
+    await run(sut, admin.id, asset.id, asset.originalPath);
+    const first = await db
+      .selectFrom('family_person')
+      .select(['personGroupId', 'faceAssetId'])
+      .executeTakeFirstOrThrow();
+    await db.updateTable('family_person').set({ thumbnailPath: '/data/thumbs/people/zed.jpeg' }).execute();
+
+    await run(sut, admin.id, asset.id, asset.originalPath);
+
+    const after = await db
+      .selectFrom('family_person')
+      .select(['personGroupId', 'faceAssetId'])
+      .executeTakeFirstOrThrow();
+    const face = await db
+      .selectFrom('asset_face')
+      .select('id')
+      .where('assetId', '=', asset.id)
+      .executeTakeFirstOrThrow();
+    expect(after.personGroupId).toBe(first.personGroupId);
+    expect(first.faceAssetId).not.toBe(face.id);
+    expect(after.faceAssetId).toBe(face.id);
+  });
+
+  it('does not match a name to an existing person, or save a face, from a Locked photo', async () => {
+    const { sut, ctx } = setup(MetadataService);
+    const { familyId, admin } = await newFamily(ctx);
+    const existing = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Zed' });
+    const { asset } = await ctx.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Locked });
+
+    await run(sut, admin.id, asset.id, asset.originalPath);
+
+    expect(await db.selectFrom('asset_face').select('id').where('assetId', '=', asset.id).execute()).toEqual([]);
+    expect(await db.selectFrom('family_person').select('personGroupId').execute()).toEqual([
+      { personGroupId: existing },
+    ]);
   });
 });
 

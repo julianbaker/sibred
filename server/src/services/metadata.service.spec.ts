@@ -94,6 +94,7 @@ describe(MetadataService.name, () => {
     mocks.config.getWorker.mockReturnValue(ImmichWorker.Microservices);
     // face regions name people of the family
     mocks.family.getUploaderFamilyId.mockResolvedValue(familyId);
+    mocks.family.isSharedPhoto.mockResolvedValue(true);
     mocks.family.clearPrivateCovers.mockResolvedValue([]);
     mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
     mocks.family.getMembership.mockResolvedValue({ familyId, clusterGroupId: factory.uuid(), role: FamilyRole.Member });

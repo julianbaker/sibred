@@ -6,6 +6,7 @@ import { AssetVisibility, JobName, SourceType, StorageFolder } from 'src/enum.js
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
+import { lockFamilyGraph } from 'src/family/graph-lock.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
@@ -17,7 +18,7 @@ import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MachineLearningRepository } from 'src/repositories/machine-learning.repository.js';
 import { MediaRepository } from 'src/repositories/media.repository.js';
-import { PersonRepository } from 'src/repositories/person.repository.js';
+import { PersonInFamilyTreeError, PersonRepository } from 'src/repositories/person.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
@@ -660,5 +661,67 @@ describe('a forced rebuild against a concurrent edit', () => {
       .where('personGroupId', '=', person)
       .executeTakeFirst();
     expect(left).toBeDefined();
+  });
+  it('a delete waits for a relation being added and then refuses', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const person = await repo.createPerson(familyId, { name: 'Amy' });
+    const other = await repo.createPerson(familyId, { name: 'Bo' });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let written!: () => void;
+    const inserted = new Promise<void>((resolve) => (written = resolve));
+    const relating = db.transaction().execute(async (trx) => {
+      await lockFamilyGraph(trx, familyId);
+      await trx
+        .insertInto('family_relation')
+        .values({ familyId, personGroupId: other, relatedPersonGroupId: person, type: 'sibling' })
+        .execute();
+      written();
+      await gate;
+    });
+    await inserted;
+
+    const deleting = repo.delete([person], { notInTreeOf: familyId });
+    const outcome = deleting.then(() => 'deleted').catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await relating;
+
+    expect(await outcome).toBeInstanceOf(PersonInFamilyTreeError);
+    expect(
+      await db.selectFrom('family_person').select('personGroupId').where('personGroupId', '=', person).execute(),
+    ).toHaveLength(1);
+  });
+
+  it('a merge waits for a star being added to a source and carries it to the target', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const target = await repo.createPerson(familyId, { name: 'Amy' });
+    const source = await repo.createPerson(familyId, { name: 'Amy B' });
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let written!: () => void;
+    const inserted = new Promise<void>((resolve) => (written = resolve));
+    const starring = db.transaction().execute(async (trx) => {
+      await trx.insertInto('family_person_favorite').values({ userId: admin.id, personGroupId: source }).execute();
+      written();
+      await gate;
+    });
+    await inserted;
+
+    const merging = family.mergeFamilyPeople(familyId, target, [source], () => ({ values: {}, relations: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await starring;
+    expect((await merging).mergedIds).toEqual([source]);
+
+    const stars = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
+    expect(stars).toEqual([{ userId: admin.id, personGroupId: target }]);
   });
 });

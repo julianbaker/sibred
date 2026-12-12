@@ -928,7 +928,7 @@ export class MetadataService extends BaseService {
       id: string;
       ownerId: string;
       clusterGroupId: string;
-      faces: { id: string; sourceType: SourceType }[];
+      faces: { id: string; sourceType: SourceType; personGroupId?: string | null }[];
       originalPath: string;
     },
     tags: ImmichTags,
@@ -941,6 +941,13 @@ export class MetadataService extends BaseService {
     // member's photos are still the family's
     const familyId = await this.familyRepository.getUploaderFamilyId(asset.ownerId);
     if (!familyId) {
+      return;
+    }
+
+    // a name written in a photo only the owner may see (Locked, Hidden, in the trash) never becomes someone the
+    // family can see: no person is named or found from it, and no face is saved for it
+    if (!(await this.familyRepository.isSharedPhoto(asset.id))) {
+      this.logger.debug(`Skipping face regions of asset ${asset.id}: not a photo the family shares`);
       return;
     }
 
@@ -994,7 +1001,16 @@ export class MetadataService extends BaseService {
       await this.personRepository.createPeople(familyId, missing);
     }
 
-    const facesToRemove = asset.faces.filter((face) => face.sourceType === SourceType.Exif).map((face) => face.id);
+    const removedFaces = asset.faces.filter((face) => face.sourceType === SourceType.Exif);
+    const facesToRemove = removedFaces.map((face) => face.id);
+    // people whose cover is a face that is about to be replaced (the new face of the same person on this photo
+    // takes its place, so the family's chosen photo stays)
+    const coverOwners = new Set<string>();
+    for (const faceId of facesToRemove) {
+      for await (const { personGroupId } of this.personRepository.getAll({ faceAssetId: faceId })) {
+        coverOwners.add(personGroupId);
+      }
+    }
     if (facesToRemove.length > 0) {
       this.logger.debug(`Removing ${facesToRemove.length} faces for asset ${asset.id}: ${asset.originalPath}`);
     }
@@ -1012,7 +1028,18 @@ export class MetadataService extends BaseService {
     // a cover exists only once the faces are saved, and only a face the family may see becomes one (the photo may
     // be Locked, Hidden or in the trash); this also cuts the picture
     const familyPeople = BaseService.create(FamilyPeopleService, this);
-    for (const { personGroupId } of missing) {
+    for (const personGroupId of coverOwners) {
+      const replacement = facesToAdd.find((face) => face.personGroupId === personGroupId);
+      if (replacement) {
+        await familyPeople.changeCover(personGroupId, replacement.id!);
+      }
+    }
+    const affected = new Set<string>([
+      ...missing.map((person) => person.personGroupId),
+      ...coverOwners,
+      ...removedFaces.map((face) => face.personGroupId).filter((id): id is string => !!id),
+    ]);
+    for (const personGroupId of affected) {
       await familyPeople.repairCovers(familyId, personGroupId);
     }
   }

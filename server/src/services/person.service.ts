@@ -38,6 +38,7 @@ import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyHistoryAction } from 'src/family/family.enum.js';
 import { stockBirthDateChange } from 'src/family/partial-date.js';
 import { BoundingBox } from 'src/repositories/machine-learning.repository.js';
+import { PersonInFamilyTreeError } from 'src/repositories/person.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
@@ -296,6 +297,7 @@ export class PersonService extends BaseService {
           birthDate: person.birthDate,
           featureFaceAssetId: person.featureFaceAssetId,
           isFavorite: person.isFavorite,
+          color: person.color,
         });
         results.push({ id: person.id, success: true });
       } catch (error: Error | any) {
@@ -311,16 +313,24 @@ export class PersonService extends BaseService {
   async deleteAll(auth: AuthDto, { ids }: PeopleDeleteDto): Promise<void> {
     const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requirePersonAccess({ auth, permission: Permission.PersonDelete, ids });
-    // a person in the family tree is not deleted by accident: take their relations away first
+    // a person in the family tree is not deleted by accident: take their relations away first. Checked here for a
+    // clear early answer, and again under the graph lock in the delete itself (a relation added in between wins)
     const relations = await this.familyRepository.getRelations(familyId);
     const related = new Set(relations.flatMap((relation) => [relation.personGroupId, relation.relatedPersonGroupId]));
     if (ids.some((id) => related.has(id))) {
       throw new BadRequestException('Someone in the family tree cannot be deleted; remove their relations first');
     }
-    await this.removeAllPeople(ids);
+    try {
+      await this.removeAllPeople(ids, { notInTreeOf: familyId });
+    } catch (error) {
+      if (error instanceof PersonInFamilyTreeError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
   }
 
-  private async removeAllPeople(personGroupIds: string[], options?: { onlyUnneeded?: boolean }) {
+  private async removeAllPeople(personGroupIds: string[], options?: { onlyUnneeded?: boolean; notInTreeOf?: string }) {
     if (personGroupIds.length === 0) {
       return [];
     }

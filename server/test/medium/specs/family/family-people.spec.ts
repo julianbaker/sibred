@@ -285,6 +285,32 @@ describe(FamilyPeopleService.name, () => {
     });
   });
 
+  describe('bulk update', () => {
+    it('sets a color for a member and refuses it for a viewer', async () => {
+      const setupResult = setup();
+      const { stockPeople, ctx } = setupResult;
+      const { memberAuth, viewerAuth, amyId } = await newFamily(setupResult);
+      const color = async () =>
+        (
+          await ctx.database
+            .selectFrom('family_person')
+            .select('color')
+            .where('personGroupId', '=', amyId)
+            .executeTakeFirstOrThrow()
+        ).color;
+
+      await expect(stockPeople.updateAll(viewerAuth, { people: [{ id: amyId, color: '#112233' }] })).resolves.toEqual([
+        expect.objectContaining({ id: amyId, success: false }),
+      ]);
+      expect(await color()).toBeNull();
+
+      await expect(stockPeople.updateAll(memberAuth, { people: [{ id: amyId, color: '#112233' }] })).resolves.toEqual([
+        { id: amyId, success: true },
+      ]);
+      expect(await color()).toBe('#112233');
+    });
+  });
+
   describe('this is me', () => {
     it('lets a member link themselves, but only an admin link someone else', async () => {
       const setupResult = setup();

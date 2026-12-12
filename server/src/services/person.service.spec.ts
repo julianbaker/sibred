@@ -1,7 +1,15 @@
 /* eslint-disable unicorn/consistent-function-scoping */
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { mapFaces, mapPerson } from 'src/dtos/person.dto.js';
-import { AssetFileType, AssetVisibility, CacheControl, JobName, JobStatus, SourceType, SystemMetadataKey } from 'src/enum.js';
+import {
+  AssetFileType,
+  AssetVisibility,
+  CacheControl,
+  JobName,
+  JobStatus,
+  SourceType,
+  SystemMetadataKey,
+} from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { PersonService } from 'src/services/person.service.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
@@ -341,7 +349,7 @@ describe(PersonService.name, () => {
 
       await sut.delete(auth, person.personGroupId);
 
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { notInTreeOf: expect.any(String) });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
     });
   });

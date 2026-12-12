@@ -48,6 +48,17 @@ from
 where
   "family_member"."userId" = $1
 
+-- FamilyRepository.isSharedPhoto
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+where
+  "asset"."id" = $1
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($2, $3)
+
 -- FamilyRepository.getFamilyUploaderIds
 select
   "uploader"."userId"
