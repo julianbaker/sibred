@@ -155,6 +155,7 @@ export class AssetService extends BaseService {
       // family fork: the copy sent to the member's open tabs carries their own favorite
       const updated = mapAsset(asset, { auth });
       await familyApplyFavorites({ family: this.familyRepository }, auth, updated);
+      await familyMaskMotionIds({ family: this.familyRepository }, auth, updated);
       this.websocketRepository.clientSend('on_asset_update', auth.user.id, updated);
     }
 
@@ -246,6 +247,7 @@ export class AssetService extends BaseService {
         // family fork: the copy sent to the member's open tabs carries their own favorite
         const updated = mapAsset(asset, { auth });
         await familyApplyFavorites({ family: this.familyRepository }, auth, updated);
+        await familyMaskMotionIds({ family: this.familyRepository }, auth, updated);
         this.websocketRepository.clientSend('on_asset_update', auth.user.id, updated);
       }
     }

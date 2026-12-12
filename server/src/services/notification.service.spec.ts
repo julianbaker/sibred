@@ -784,4 +784,24 @@ describe(NotificationService.name, () => {
       });
     });
   });
+  describe('onAssetMetadataExtracted', () => {
+    it('should not name a motion file its readers can not read in the update sent to the tabs', async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      try {
+        const asset = AssetFactory.create({ livePhotoVideoId: 'motion-1' });
+        mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        mocks.family.getUnreadableMotionFiles.mockResolvedValue(new Map([['motion-1', 'someone-else']]));
+
+        await sut.onAssetMetadataExtracted({ assetId: asset.id, userId: 'user-1', source: 'sidecar-write' });
+
+        expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
+          'on_asset_update',
+          'user-1',
+          expect.objectContaining({ id: asset.id, livePhotoVideoId: null }),
+        );
+      } finally {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      }
+    });
+  });
 });
