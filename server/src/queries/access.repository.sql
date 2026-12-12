@@ -282,6 +282,15 @@ where
   and "family_member"."role" = $2
   and "family_member"."removedAt" is null
 
+-- AccessRepository.family.isRemoved
+select
+  "family_member"."userId"
+from
+  "family_member"
+where
+  "family_member"."userId" = $1
+  and "family_member"."removedAt" is not null
+
 -- AccessRepository.family.checkAssetReadAccess
 select
   "asset"."id"

@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
 import { AssetVisibility } from 'src/enum.js';
 import { FamilyAssetHistoryService } from 'src/family/family-asset-history.service.js';

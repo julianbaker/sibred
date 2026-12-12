@@ -37,7 +37,7 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
-import { familyApplyFavorites, familySetFavorite } from 'src/family/family-favorites.js';
+import { familyApplyFavorites, familyMaskMotionIds, familySetFavorite } from 'src/family/family-favorites.js';
 import { requireNotLocked } from 'src/family/family-membership.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
@@ -88,7 +88,10 @@ export class AssetService extends BaseService {
       throw new BadRequestException('Asset not found');
     }
 
-    return mapAsset(asset, { withStack: true, auth });
+    const dto = mapAsset(asset, { withStack: true, auth });
+    // family fork: a motion file that can't be read is not named
+    await familyMaskMotionIds({ family: this.familyRepository }, auth, dto);
+    return dto;
   }
 
   async update(auth: AuthDto, id: string, dto: UpdateAssetDto): Promise<AssetResponseDto> {

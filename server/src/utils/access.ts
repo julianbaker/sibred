@@ -222,6 +222,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     // uses album id
     case Permission.ActivityCreate: {
       // family fork: every current member comments on and likes a published album (activity switched on)
+      // owner 2026-11-25 and 2026-12-04: Viewers comment and like like anyone; a removed member writes nothing
+      if (await access.family.isRemoved(auth.user.id)) {
+        return new Set<string>();
+      }
       return withFamilyAccess(await access.activity.checkCreateAccess(auth.user.id, ids), ids, (rest) =>
         access.family.checkPublishedAlbumAccess(auth.user.id, rest, { activityEnabled: true }),
       );
@@ -230,6 +234,13 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     // uses activity id
     case Permission.ActivityDelete: {
       const isOwner = await access.activity.checkOwnerAccess(auth.user.id, ids);
+      // a Viewer deletes only their own comments, a removed member none
+      if (await access.family.isRemoved(auth.user.id)) {
+        return new Set<string>();
+      }
+      if (await access.family.isViewer(auth.user.id)) {
+        return isOwner;
+      }
       const isAlbumOwner = await access.activity.checkAlbumOwnerAccess(auth.user.id, ids.difference(isOwner));
       return isOwner.union(isAlbumOwner);
     }

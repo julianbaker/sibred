@@ -118,3 +118,32 @@ export const familyApplyFavorites = async (
     asset.isFavorite = favorites.has(asset.id);
   }
 };
+
+/**
+A still names its motion file (`livePhotoVideoId`) only while readers can read that file. Photo responses are built
+in many places (search, stacks, memories, explore, random, a photo's details), so this runs once on the way out like
+the favorites: a trashed or Locked motion file's id becomes null, except for the motion file's own uploader.
+*/
+export const familyMaskMotionIds = async (
+  deps: Pick<Deps, 'family'>,
+  auth: AuthDto | undefined,
+  body: unknown,
+): Promise<void> => {
+  if (!isFamilyEnabled() || !auth?.user) {
+    return;
+  }
+  const assets = collectAssetResponses(body) as (FavoriteCarrier & { livePhotoVideoId?: string | null })[];
+  const motionIds = [
+    ...new Set(assets.map(({ livePhotoVideoId }) => livePhotoVideoId).filter((id): id is string => !!id)),
+  ];
+  if (motionIds.length === 0) {
+    return;
+  }
+  const unreadable = await deps.family.getUnreadableMotionFiles(motionIds);
+  for (const asset of assets) {
+    const motionId = asset.livePhotoVideoId;
+    if (motionId && unreadable.has(motionId) && unreadable.get(motionId) !== auth.user.id) {
+      asset.livePhotoVideoId = null;
+    }
+  }
+};

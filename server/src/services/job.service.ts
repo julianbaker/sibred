@@ -190,13 +190,22 @@ export class JobService extends BaseService {
         }
 
         await this.jobRepository.queueAll(jobs);
-        // family fork: a photo trashed while its thumbnails were made is announced to no one
+        // family fork: every family member hears about a new upload, unless the photo was trashed or hidden while the
+        // jobs were queued and the recipients looked up: read again right before sending
+        const recipients = await getUploadRecipients(this.familyRepository, asset.ownerId);
+        const [current] = await this.assetRepository.getByIds([asset.id]);
         if (
-          !asset.deletedAt &&
-          (asset.visibility === AssetVisibility.Timeline || asset.visibility === AssetVisibility.Archive)
+          current &&
+          !current.deletedAt &&
+          (current.visibility === AssetVisibility.Timeline || current.visibility === AssetVisibility.Archive)
         ) {
-          // family fork: every family member hears about a new upload
-          const recipients = await getUploadRecipients(this.familyRepository, asset.ownerId);
+          // a motion file that is gone or Locked is not named
+          if (current.livePhotoVideoId) {
+            const [motion] = await this.assetRepository.getByIds([current.livePhotoVideoId]);
+            if (!motion || motion.deletedAt || motion.visibility === AssetVisibility.Locked) {
+              asset.livePhotoVideoId = null;
+            }
+          }
           this.websocketRepository.clientSend('on_upload_success', recipients, mapAsset(asset));
           if (asset.exifInfo) {
             const exif = asset.exifInfo;
