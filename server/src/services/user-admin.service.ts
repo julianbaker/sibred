@@ -27,7 +27,8 @@ export class UserAdminService extends BaseService {
       id: dto.id,
       withDeleted: dto.withDeleted,
     });
-    return users.map((user) => mapUserAdmin(user));
+    // family fork: a closed account is only a name on the photos it uploaded, so it is not listed
+    return users.filter(({ status }) => status !== UserStatus.Closed).map((user) => mapUserAdmin(user));
   }
 
   async create(dto: UserAdminCreateDto): Promise<UserAdminResponseDto> {
@@ -103,15 +104,17 @@ export class UserAdminService extends BaseService {
       throw new ForbiddenException('Cannot delete your own account');
     }
 
-    // family fork: the last family admin cannot be deleted (the family would have no admin), and albums published to
-    // the family stay readable while the deletion waits (only the private ones are hidden)
-    if (await this.familyRepository.isLastFamilyAdmin(id)) {
+    // family fork: one transaction under the family lock refuses the last admin who can still act (the family would
+    // have no admin), keeps albums published to the family readable while the deletion waits, and records who
+    // started it (the published albums go to them when the account closes)
+    const started = await this.familyRepository.startAdministrationDelete(id, auth.user.id, !!force);
+    if (started === 'last-admin') {
       throw new BadRequestException('The family needs at least one admin');
     }
-    await this.familyRepository.softDeleteUnpublishedAlbums(id);
-
-    const status = force ? UserStatus.Removing : UserStatus.Deleted;
-    const user = await this.userRepository.update(id, { status, deletedAt: new Date() });
+    if (started === 'already-closed') {
+      throw new BadRequestException('This account was already deleted');
+    }
+    const user = await this.findOrFail(id, { withDeleted: true });
 
     await this.eventRepository.emit('UserTrash', user);
 
@@ -127,7 +130,12 @@ export class UserAdminService extends BaseService {
     // Sibred: an account the purge job has claimed (status Removing) is being deleted and cannot be restored
     const user = await this.userRepository.restoreUnlessRemoving(id);
     if (!user) {
-      throw new BadRequestException('This account is being deleted and cannot be restored');
+      const existing = await this.findOrFail(id, { withDeleted: true });
+      throw new BadRequestException(
+        existing.status === UserStatus.Closed
+          ? 'This account was deleted and cannot be restored'
+          : 'This account is being deleted and cannot be restored',
+      );
     }
     await this.albumRepository.restoreAll(id);
     await this.eventRepository.emit('UserRestore', user);

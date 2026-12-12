@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { describe } from 'vitest';
 import { mapUserAdmin } from 'src/dtos/user.dto.js';
-import { JobName, UserStatus } from 'src/enum.js';
+import { JobName } from 'src/enum.js';
 import { UserAdminService } from 'src/services/user-admin.service.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
 import { UserFactory } from 'test/factories/user.factory.js';
@@ -141,10 +141,21 @@ describe(UserAdminService.name, () => {
       mocks.user.update.mockResolvedValue(userStub.user1);
 
       await expect(sut.delete(authStub.admin, userStub.user1.id, {})).resolves.toEqual(mapUserAdmin(userStub.user1));
-      expect(mocks.user.update).toHaveBeenCalledWith(userStub.user1.id, {
-        status: UserStatus.Deleted,
-        deletedAt: expect.any(Date),
-      });
+      expect(mocks.family.startAdministrationDelete).toHaveBeenCalledWith(
+        userStub.user1.id,
+        authStub.admin.user.id,
+        false,
+      );
+    });
+
+    it('should refuse the last family admin', async () => {
+      mocks.user.get.mockResolvedValue(userStub.user1);
+      mocks.family.startAdministrationDelete.mockResolvedValue('last-admin');
+
+      await expect(sut.delete(authStub.admin, userStub.user1.id, {})).rejects.toThrow(
+        'The family needs at least one admin',
+      );
+      expect(mocks.event.emit).not.toHaveBeenCalled();
     });
 
     it('should force delete user', async () => {
@@ -155,10 +166,11 @@ describe(UserAdminService.name, () => {
         mapUserAdmin(userStub.user1),
       );
 
-      expect(mocks.user.update).toHaveBeenCalledWith(userStub.user1.id, {
-        status: UserStatus.Removing,
-        deletedAt: expect.any(Date),
-      });
+      expect(mocks.family.startAdministrationDelete).toHaveBeenCalledWith(
+        userStub.user1.id,
+        authStub.admin.user.id,
+        true,
+      );
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.UserDelete,
         data: { id: userStub.user1.id, force: true },

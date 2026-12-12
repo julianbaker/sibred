@@ -2,13 +2,16 @@
 import { hash } from 'bcrypt';
 import { Kysely } from 'kysely';
 import { StorageCore } from 'src/cores/storage.core.js';
-import { AlbumUserRole, JobName, Permission, UserMetadataKey, UserStatus } from 'src/enum.js';
+import { AssetResponseDto } from 'src/dtos/asset-response.dto.js';
+import { AlbumUserRole, AssetVisibility, JobName, Permission, UserMetadataKey, UserStatus } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { ApiKeyRepository } from 'src/repositories/api-key.repository.js';
+import { AssetEditRepository } from 'src/repositories/asset-edit.repository.js';
+import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
@@ -17,14 +20,18 @@ import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { OcrRepository } from 'src/repositories/ocr.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
 import { SessionRepository } from 'src/repositories/session.repository.js';
+import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.repository.js';
+import { StackRepository } from 'src/repositories/stack.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
+import { AssetService } from 'src/services/asset.service.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { UserAdminService } from 'src/services/user-admin.service.js';
 import { UserService } from 'src/services/user.service.js';
@@ -122,7 +129,24 @@ const setup = () => {
     mock: [LoggingRepository, StorageRepository, EventRepository, TelemetryRepository],
   });
 
+  const assets = newMediumService(AssetService, {
+    database: defaultDatabase,
+    real: [
+      AssetRepository,
+      AssetEditRepository,
+      AssetJobRepository,
+      AlbumRepository,
+      AccessRepository,
+      FamilyRepository,
+      SharedLinkAssetRepository,
+      StackRepository,
+      UserRepository,
+    ],
+    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository, OcrRepository, WebsocketRepository],
+  });
+
   return {
+    assets: assets.sut,
     family: family.sut,
     ctx: family.ctx,
     users: users.sut,
@@ -530,5 +554,243 @@ describe('an account that belongs to no family', () => {
 
     expect(await defaultDatabase.selectFrom('user').select('id').where('id', '=', loner.id).execute()).toEqual([]);
     expect(s.storage.unlinkDir).toHaveBeenCalledTimes(5);
+  });
+});
+
+const stranger = async (s: Setup) => {
+  const { user } = await s.ctx.newUser({ isAdmin: true });
+  return factory.auth({ user: { ...user, isAdmin: true } });
+};
+
+describe('the last family admin who can still act', () => {
+  it('cannot be left without one by deleting both admins in turn through Administration', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const serverAdmin = await stranger(s);
+
+    // the first delete is fine: the other admin stays
+    await s.userAdmin.delete(serverAdmin, f.admin2.id, {});
+    expect((await account(f.admin2.id)).status).toBe(UserStatus.Deleted);
+    // the second would leave nobody: the admin whose deletion is pending no longer counts
+    await expect(s.userAdmin.delete(serverAdmin, f.admin.id, {})).rejects.toThrow('at least one admin');
+    expect((await account(f.admin.id)).status).toBe(UserStatus.Active);
+    await expect(s.userAdmin.delete(serverAdmin, f.admin.id, { force: true })).rejects.toThrow('at least one admin');
+  });
+
+  it('cannot be removed or demoted while the other admin is pending deletion', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const serverAdmin = await stranger(s);
+    await s.userAdmin.delete(serverAdmin, f.admin2.id, {});
+
+    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin.id, f.admin2.id)).resolves.toEqual({
+      result: 'last-admin',
+    });
+    await expect(
+      s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin2.id),
+    ).resolves.toEqual({ result: 'last-admin' });
+    expect(await s.familyRepository.isLastFamilyAdmin(f.admin.id)).toBe(true);
+    // the pending admin can still be removed (the family keeps its one admin), and Restore brings the count back
+    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin2.id, f.admin.id)).resolves.toMatchObject({
+      result: 'removed',
+    });
+  });
+
+  it('may be deleted again once the pending admin is restored', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const serverAdmin = await stranger(s);
+    await s.userAdmin.delete(serverAdmin, f.admin2.id, {});
+    await s.userAdmin.restore(serverAdmin, f.admin2.id);
+
+    await expect(s.userAdmin.delete(serverAdmin, f.admin.id, {})).resolves.toBeDefined();
+  });
+});
+
+describe('what a closed account leaves behind', () => {
+  it('hands a private album somebody edits to its longest-standing editor, and deletes the ones nobody edits', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album: shared } = await s.ctx.newAlbum({ ownerId: f.leaver.id }, [f.asset.id]);
+    await s.ctx.newAlbumUser({ albumId: shared.id, userId: f.admin2.id, role: AlbumUserRole.Editor });
+    await s.ctx.newAlbumUser({ albumId: shared.id, userId: f.other.id, role: AlbumUserRole.Editor });
+    // other has been on it the longest
+    await defaultDatabase
+      .updateTable('album_user')
+      .set({ createdAt: new Date(Date.now() - 5 * DAY) })
+      .where('albumId', '=', shared.id)
+      .where('userId', '=', f.other.id)
+      .execute();
+    await defaultDatabase
+      .insertInto('family_comment')
+      .values({ familyId: f.familyId, assetId: f.asset.id, userId: f.other.id, text: 'On the album' })
+      .execute();
+    await s.family.removeMember(f.adminAuth, f.leaver.id);
+    await s.family.deleteMemberAccount(f.adminAuth, f.leaver.id);
+
+    // while the deletion waits, the album somebody edits stays visible; the one nobody edits is hidden
+    const during = await defaultDatabase
+      .selectFrom('album')
+      .select(['id', 'deletedAt'])
+      .where('id', 'in', [shared.id, f.privateAlbum.id])
+      .execute();
+    expect(during.find(({ id }) => id === shared.id)!.deletedAt).toBeNull();
+    expect(during.find(({ id }) => id === f.privateAlbum.id)!.deletedAt).toBeInstanceOf(Date);
+
+    await ageDeletion(f.leaver.id);
+    await s.users.handleUserDelete({ id: f.leaver.id });
+
+    expect(
+      await defaultDatabase.selectFrom('album').select('id').where('id', '=', f.privateAlbum.id).execute(),
+    ).toEqual([]);
+    const kept = await defaultDatabase
+      .selectFrom('album')
+      .select('deletedAt')
+      .where('id', '=', shared.id)
+      .executeTakeFirstOrThrow();
+    expect(kept.deletedAt).toBeNull();
+    expect(
+      await defaultDatabase
+        .selectFrom('album_user')
+        .select(['userId', 'role'])
+        .where('albumId', '=', shared.id)
+        .execute(),
+    ).toEqual(
+      expect.arrayContaining([
+        { userId: f.admin2.id, role: AlbumUserRole.Editor },
+        { userId: f.other.id, role: AlbumUserRole.Owner },
+      ]),
+    );
+    expect(
+      await defaultDatabase.selectFrom('album_asset').select('assetId').where('albumId', '=', shared.id).execute(),
+    ).toEqual([{ assetId: f.asset.id }]);
+    expect(
+      await defaultDatabase.selectFrom('family_comment').select('text').where('userId', '=', f.other.id).execute(),
+    ).toEqual([{ text: 'On the album' }]);
+  });
+
+  it('deletes Locked photos with their video halves, and keeps everything else', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: locked } = await s.ctx.newAsset({ ownerId: f.leaver.id, visibility: AssetVisibility.Locked });
+    const jobs = s.usersCtx.getMock(JobRepository);
+    jobs.queueAll.mockResolvedValue();
+
+    await deleteAccountAndWait(s, f);
+
+    expect(jobs.queueAll).toHaveBeenCalledWith([
+      { name: JobName.AssetDelete, data: { id: locked.id, deleteOnDisk: true } },
+    ]);
+    // the family's photo is not touched
+    expect(await canRead(s, f.otherAuth, f.asset.id)).toBe(true);
+    // a second run (the account is closed already) finds the Locked photo again if it was not deleted yet
+    jobs.queueAll.mockClear();
+    await s.users.handleUserDelete({ id: f.leaver.id, force: true });
+    expect(jobs.queueAll).toHaveBeenCalledWith([
+      { name: JobName.AssetDelete, data: { id: locked.id, deleteOnDisk: true } },
+    ]);
+  });
+
+  it('keeps its tags and what is tagged: tags are the family’s', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { tag } = await s.ctx.newTag({ userId: f.leaver.id, value: 'holiday' });
+    await s.ctx.newTagAsset({ tagIds: [tag.id], assetIds: [f.asset.id] });
+
+    await deleteAccountAndWait(s, f);
+
+    expect(await defaultDatabase.selectFrom('tag').select(['id', 'userId']).where('id', '=', tag.id).execute()).toEqual(
+      [{ id: tag.id, userId: f.leaver.id }],
+    );
+    expect(
+      await defaultDatabase.selectFrom('tag_asset').select('assetId').where('tagId', '=', tag.id).execute(),
+    ).toEqual([{ assetId: f.asset.id }]);
+  });
+
+  it('is never claimed by the purge job again', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    await deleteAccountAndWait(s, f);
+
+    await expect(s.usersCtx.get(UserRepository).claimForDeletion(f.leaver.id)).resolves.toBeUndefined();
+    expect((await account(f.leaver.id)).status).toBe(UserStatus.Closed);
+  });
+
+  it('is named "Former member" in a photo’s response, with no email and a neutral avatar color', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    await deleteAccountAndWait(s, f);
+
+    const response = (await s.assets.get(f.otherAuth, f.asset.id)) as AssetResponseDto;
+
+    expect(response.owner).toMatchObject({
+      id: f.leaver.id,
+      name: 'Former member',
+      email: '',
+      avatarColor: 'primary',
+    });
+    expect(JSON.stringify(response)).not.toContain('closed.invalid');
+  });
+
+  it('is not in the Administration user list, and Restore says it was deleted', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const serverAdmin = factory.auth({ user: { ...f.admin, isAdmin: true } });
+    await deleteAccountAndWait(s, f);
+
+    const listed = await s.userAdmin.search(serverAdmin, { withDeleted: true });
+
+    expect(listed.map(({ id }) => id)).not.toContain(f.leaver.id);
+    expect(listed.map(({ id }) => id)).toContain(f.other.id);
+    await expect(s.userAdmin.restore(serverAdmin, f.leaver.id)).rejects.toThrow(
+      'This account was deleted and cannot be restored',
+    );
+  });
+});
+
+describe('who started an Administration delete', () => {
+  it('gets the published albums, when they are a family admin who can still act', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    // the second admin (younger than the first) deletes the account as a server admin
+    const starter = factory.auth({ user: { ...f.admin2, isAdmin: true } });
+
+    await s.userAdmin.delete(starter, f.leaver.id, {});
+    await ageDeletion(f.leaver.id);
+    await s.users.handleUserDelete({ id: f.leaver.id });
+
+    expect(
+      await defaultDatabase
+        .selectFrom('album_user')
+        .select(['userId', 'role'])
+        .where('albumId', '=', f.publishedAlbum.id)
+        .execute(),
+    ).toEqual([{ userId: f.admin2.id, role: AlbumUserRole.Owner }]);
+    expect(await s.family.getHistory(f.adminAuth, { take: 10, skip: 0 })).toContainEqual(
+      expect.objectContaining({ action: 'member.delete-account', userId: f.admin2.id, entityId: f.leaver.id }),
+    );
+  });
+
+  it('is skipped when their own account is pending deletion too: the oldest admin who can act gets them', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const starter = factory.auth({ user: { ...f.admin2, isAdmin: true } });
+    const { user: other } = await s.ctx.newUser({ isAdmin: true });
+    const third = factory.auth({ user: { ...other, isAdmin: true } });
+
+    await s.userAdmin.delete(starter, f.leaver.id, {});
+    // the starter themselves is deleted before the account closes
+    await s.userAdmin.delete(third, f.admin2.id, {});
+    await ageDeletion(f.leaver.id);
+    await s.users.handleUserDelete({ id: f.leaver.id });
+
+    expect(
+      await defaultDatabase
+        .selectFrom('album_user')
+        .select(['userId', 'role'])
+        .where('albumId', '=', f.publishedAlbum.id)
+        .where('role', '=', AlbumUserRole.Owner)
+        .execute(),
+    ).toEqual([{ userId: f.admin.id, role: AlbumUserRole.Owner }]);
   });
 });

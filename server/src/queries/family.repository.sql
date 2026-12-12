@@ -101,6 +101,46 @@ order by
   "asset"."createdAt" asc,
   "asset"."id" asc
 
+-- FamilyRepository.isFamilyMotionVideo
+select
+  "asset"."id"
+from
+  "asset"
+where
+  "asset"."id" = $1
+  and "asset"."type" = $2
+  and "asset"."visibility" = $3
+  and "asset"."libraryId" is null
+  and "asset"."deletedAt" is null
+  and "asset"."ownerId" != $4
+  and (
+    "asset"."visibility" in ($5, $6)
+    or (
+      "asset"."visibility" = $7
+      and exists (
+        select
+          1 as "one"
+        from
+          "asset" as "still"
+        where
+          "still"."livePhotoVideoId" = "asset"."id"
+          and "still"."deletedAt" is null
+          and "still"."visibility" in ($8, $9)
+      )
+    )
+  )
+  and exists (
+    select
+      1 as "one"
+    from
+      "family_member" as "uploader"
+      inner join "family_member" as "me" on "me"."familyId" = "uploader"."familyId"
+    where
+      "uploader"."userId" = "asset"."ownerId"
+      and "me"."userId" = $10
+      and "me"."removedAt" is null
+  )
+
 -- FamilyRepository.isSignInLocked
 select
   "family_member"."userId"
@@ -238,16 +278,13 @@ where
 
 -- FamilyRepository.isLastFamilyAdmin
 select
-  "admin"."userId"
+  "familyId"
 from
-  "family_member" as "me"
-  inner join "family_member" as "admin" on "admin"."familyId" = "me"."familyId"
+  "family_member"
 where
-  "me"."userId" = $1
-  and "me"."role" = $2
-  and "me"."removedAt" is null
-  and "admin"."role" = $3
-  and "admin"."removedAt" is null
+  "userId" = $1
+  and "role" = $2
+  and "removedAt" is null
 
 -- FamilyRepository.isSameFamily
 select

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { StorageCore } from 'src/cores/storage.core.js';
-import { StorageFolder } from 'src/enum.js';
+import { JobName, StorageFolder } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 
 /**
@@ -28,6 +28,13 @@ export class FamilyAccountService extends BaseService {
       this.websocketRepository.disconnectUser(user.id);
     } catch (error) {
       this.logger.warn(`Could not sign out the open pages of closed account ${user.id}: ${error}`);
+    }
+
+    // Locked photos (only from before the family existed) are not the family's: delete them with their files
+    if (closed.lockedAssetIds.length > 0) {
+      await this.jobRepository.queueAll(
+        closed.lockedAssetIds.map((id) => ({ name: JobName.AssetDelete, data: { id, deleteOnDisk: true } })),
+      );
     }
 
     // only their profile picture is theirs to take away; their library, upload, thumbnail and encoded-video

@@ -405,6 +405,8 @@ export const getMocks = () => {
   mocks.family.getRemovedUserIds.mockResolvedValue(new Set());
   mocks.family.getMemberIds.mockResolvedValue([]);
   mocks.family.getFamilyUploadDuplicates.mockResolvedValue([]);
+  mocks.family.isFamilyMotionVideo.mockResolvedValue(false);
+  mocks.family.startAdministrationDelete.mockResolvedValue('started');
 
   return mocks;
 };

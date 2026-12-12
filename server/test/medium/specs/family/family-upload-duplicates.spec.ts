@@ -2,11 +2,12 @@
 import { Kysely } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
-import { AssetVisibility, JobName } from 'src/enum.js';
+import { AssetType, AssetVisibility, JobName, Permission } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -19,7 +20,9 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
+import { AlbumService } from 'src/services/album.service.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { checkAccess } from 'src/utils/access.js';
 import { mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -64,7 +67,22 @@ const setup = () => {
   media.ctx.getMock(StorageRepository).utimes.mockResolvedValue();
   media.ctx.getMock(EventRepository).emit.mockResolvedValue();
   media.ctx.getMock(JobRepository).queue.mockResolvedValue();
-  return { family: family.sut, familyCtx: family.ctx, sut: media.sut, ctx: media.ctx };
+  const albums = newMediumService(AlbumService, {
+    database: defaultDatabase,
+    real: [
+      AccessRepository,
+      AlbumRepository,
+      AlbumUserRepository,
+      AssetRepository,
+      ClusterGroupRepository,
+      FamilyRepository,
+      PersonRepository,
+      UserRepository,
+    ],
+    mock: [LoggingRepository, EventRepository],
+  });
+  albums.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  return { family: family.sut, familyCtx: family.ctx, sut: media.sut, ctx: media.ctx, albums: albums.sut };
 };
 
 type Setup = ReturnType<typeof setup>;
@@ -343,5 +361,171 @@ describe('a file uploaded by two members', () => {
       expect(Number(await usage(first.id))).toBe(12_345);
       expect(Number(await usage(second.id))).toBe(0);
     });
+  });
+});
+
+describe('the uploader’s own copy comes first everywhere', () => {
+  it('upload, pre-upload check and bulk check name the same photo when both members have the file', async () => {
+    const s = setup();
+    const { secondAuth, first, second } = await newFamily(s);
+    const checksum = randomBytes(20);
+    // the other member's copy is older, so it would win a plain "oldest first" match
+    await s.ctx.newAsset({ ownerId: first.id, checksum, createdAt: new Date(Date.now() - 100_000) });
+    const { asset: own } = await s.ctx.newAsset({ ownerId: second.id, checksum });
+
+    await expect(upload(s, secondAuth, checksum, 12_345)).resolves.toEqual({
+      id: own.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    await expect(s.sut.getUploadAssetIdByChecksum(secondAuth, checksum.toString('hex'))).resolves.toEqual({
+      id: own.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    expect((await bulkCheck(s, secondAuth, [checksum])).results[0]).toMatchObject({ assetId: own.id });
+  });
+
+  it('keeps stock own-trash handling when another member also has the file', async () => {
+    const s = setup();
+    const { secondAuth, first, second } = await newFamily(s);
+    const checksum = randomBytes(20);
+    await s.ctx.newAsset({ ownerId: first.id, checksum });
+    const { asset: ownTrashed } = await s.ctx.newAsset({ ownerId: second.id, checksum, deletedAt: new Date() });
+
+    await expect(upload(s, secondAuth, checksum, 12_345)).resolves.toEqual({
+      id: ownTrashed.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    const [result] = (await bulkCheck(s, secondAuth, [checksum])).results;
+    expect(result).toMatchObject({ assetId: ownTrashed.id, isTrashed: true });
+    expect(await countWithChecksum(checksum)).toBe(2);
+  });
+});
+
+describe('a Live Photo that reached the family twice', () => {
+  it('links a still to the other member’s video half without changing it, and everyone can still read the pair', async () => {
+    const s = setup();
+    const { firstAuth, secondAuth, adminAuth, first, second } = await newFamily(s);
+    const videoChecksum = randomBytes(20);
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      checksum: videoChecksum,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    const { asset: firstStill } = await s.ctx.newAsset({ ownerId: first.id, livePhotoVideoId: video.id });
+
+    // the video half is the same file: a duplicate of the other member's video
+    await expect(upload(s, secondAuth, videoChecksum, 12_345)).resolves.toEqual({
+      id: video.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    // the second member's still is a different file (their own edit), linked to that video
+    const answer = await s.sut.uploadAsset(
+      secondAuth,
+      {
+        fileModifiedAt: new Date(),
+        fileCreatedAt: new Date(),
+        assetData: Buffer.from('some data'),
+        livePhotoVideoId: video.id,
+      },
+      mediumFactory.uploadFile({ checksum: randomBytes(20), size: 12_345 }),
+    );
+
+    expect(answer.status).toBe(AssetMediaStatus.CREATED);
+    const rows = await defaultDatabase
+      .selectFrom('asset')
+      .select(['id', 'ownerId', 'visibility', 'livePhotoVideoId'])
+      .where('id', 'in', [answer.id, video.id])
+      .execute();
+    expect(rows.find(({ id }) => id === answer.id)).toMatchObject({ ownerId: second.id, livePhotoVideoId: video.id });
+    // the other member's video is untouched
+    expect(rows.find(({ id }) => id === video.id)).toMatchObject({
+      ownerId: first.id,
+      visibility: AssetVisibility.Hidden,
+    });
+    for (const auth of [firstAuth, secondAuth, adminAuth]) {
+      const readable = await checkAccess(s.ctx.get(AccessRepository), {
+        auth,
+        permission: Permission.AssetRead,
+        ids: [video.id, answer.id, firstStill.id],
+      });
+      expect([...readable].toSorted()).toEqual([video.id, answer.id, firstStill.id].toSorted());
+    }
+  });
+
+  it('still refuses a video of someone outside the family, and one that is not a hidden motion part', async () => {
+    const s = setup();
+    const { secondAuth, first, outsider } = await newFamily(s);
+    const { asset: plainVideo } = await s.ctx.newAsset({ ownerId: first.id, type: AssetType.Video });
+    const { asset: foreignVideo } = await s.ctx.newAsset({
+      ownerId: outsider.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    await s.ctx.newAsset({ ownerId: outsider.id, livePhotoVideoId: foreignVideo.id });
+
+    for (const livePhotoVideoId of [plainVideo.id, foreignVideo.id]) {
+      await expect(
+        s.sut.uploadAsset(
+          secondAuth,
+          {
+            fileModifiedAt: new Date(),
+            fileCreatedAt: new Date(),
+            assetData: Buffer.from('some data'),
+            livePhotoVideoId,
+          },
+          mediumFactory.uploadFile({ checksum: randomBytes(20), size: 12_345 }),
+        ),
+      ).rejects.toThrow('asset.update access');
+    }
+  });
+});
+
+describe('the id a duplicate answer returns', () => {
+  it('goes into the uploader’s album, as the stock upload-into-album flow does', async () => {
+    const s = setup();
+    const { firstAuth, secondAuth, second } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const created = await upload(s, firstAuth, checksum, 12_345);
+    const answer = await upload(s, secondAuth, checksum, 12_345);
+    expect(answer.status).toBe(AssetMediaStatus.DUPLICATE);
+    const { album } = await s.ctx.newAlbum({ ownerId: second.id });
+
+    const result = await s.albums.addAssets(secondAuth, album.id, { ids: [answer.id] });
+
+    expect(result).toEqual([{ id: created.id, success: true }]);
+    expect(
+      await defaultDatabase.selectFrom('album_asset').select('assetId').where('albumId', '=', album.id).execute(),
+    ).toEqual([{ assetId: created.id }]);
+  });
+});
+
+describe('two members uploading the same file at the same moment', () => {
+  // Accepted: the check and the insert are not one atomic step across two different owners (the unique key is per
+  // owner), so two uploads that overlap can both be stored. The family then has two copies; every later check names
+  // the oldest one, so nothing is ever uploaded a third time.
+  it('can leave two copies, and later checks and uploads name the oldest', async () => {
+    const s = setup();
+    const { adminAuth, firstAuth, secondAuth, first, second } = await newFamily(s);
+    const checksum = randomBytes(20);
+    const { asset: older } = await s.ctx.newAsset({
+      ownerId: first.id,
+      checksum,
+      createdAt: new Date(Date.now() - 100_000),
+    });
+    const { asset: newer } = await s.ctx.newAsset({ ownerId: second.id, checksum });
+    expect(await countWithChecksum(checksum)).toBe(2);
+    const { user: third } = await s.ctx.newUser();
+    await s.family.addMember(adminAuth, { userId: third.id, role: FamilyRole.Member });
+    const thirdAuth = factory.auth({ user: third });
+
+    await expect(upload(s, thirdAuth, checksum, 12_345)).resolves.toEqual({
+      id: older.id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    expect((await bulkCheck(s, thirdAuth, [checksum])).results[0]).toMatchObject({ assetId: older.id });
+    // each of the two still gets their own copy back
+    await expect(upload(s, firstAuth, checksum, 12_345)).resolves.toMatchObject({ id: older.id });
+    await expect(upload(s, secondAuth, checksum, 12_345)).resolves.toMatchObject({ id: newer.id });
   });
 });

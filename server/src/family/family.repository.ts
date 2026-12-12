@@ -3,6 +3,7 @@ import { ExpressionBuilder, Insertable, Kysely, RawBuilder, Updateable, sql } fr
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
+import { CLOSED_ACCOUNT_EMAIL_DOMAIN } from 'src/dtos/user.dto.js';
 import {
   AlbumUserRole,
   AssetFileType,
@@ -35,6 +36,16 @@ const publishedAlbum = (eb: ExpressionBuilder<DB, 'album'>) =>
   );
 
 const unpublishedAlbum = (eb: ExpressionBuilder<DB, 'album'>) => eb.not(publishedAlbum(eb));
+
+/** Albums somebody else edits: when the owner's account closes the longest-standing editor keeps them. */
+const albumWithEditors = (eb: ExpressionBuilder<DB, 'album'>) =>
+  eb.exists(
+    eb
+      .selectFrom('album_user')
+      .select(sql.lit(1).as('one'))
+      .whereRef('album_user.albumId', '=', 'album.id')
+      .where('album_user.role', '=', AlbumUserRole.Editor),
+  );
 
 /** What a closed account is called wherever the family shows who uploaded something. */
 export const FORMER_MEMBER_NAME = 'Former member';
@@ -221,6 +232,38 @@ export class FamilyRepository {
       .orderBy('asset.createdAt', 'asc')
       .orderBy('asset.id', 'asc')
       .execute();
+  }
+
+  /**
+  True when the asset is the video half of another family member's Live Photo that the user can read: a live, Hidden
+  video of a member of the user's family that a readable still points at. A still the user uploads may point at it
+  as its own motion part (the same Live Photo reached the family twice) without changing the other member's video.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async isFamilyMotionVideo(userId: string, videoId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.id', '=', videoId)
+      .where('asset.type', '=', AssetType.Video)
+      .where('asset.visibility', '=', AssetVisibility.Hidden)
+      .where('asset.libraryId', 'is', null)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.ownerId', '!=', userId)
+      .where(readableVisibility)
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom('family_member as uploader')
+            .innerJoin('family_member as me', 'me.familyId', 'uploader.familyId')
+            .select(sql.lit(1).as('one'))
+            .whereRef('uploader.userId', '=', 'asset.ownerId')
+            .where('me.userId', '=', userId)
+            .where('me.removedAt', 'is', null),
+        ),
+      )
+      .executeTakeFirst();
+    return !!row;
   }
 
   /**
@@ -526,7 +569,7 @@ export class FamilyRepository {
       if (member.role === role) {
         return { result: 'unchanged' as const };
       }
-      if (member.role === FamilyRole.Admin && members.filter((item) => item.role === FamilyRole.Admin).length === 1) {
+      if (member.role === FamilyRole.Admin && (await this.isOnlyLiveAdmin(trx, familyId, userId))) {
         return { result: 'last-admin' as const };
       }
       await trx.updateTable('family_member').set({ role }).where('userId', '=', userId).execute();
@@ -662,7 +705,7 @@ export class FamilyRepository {
       if (!member) {
         return { result: 'not-a-member' as const };
       }
-      if (member.role === FamilyRole.Admin && members.filter((item) => item.role === FamilyRole.Admin).length === 1) {
+      if (member.role === FamilyRole.Admin && (await this.isOnlyLiveAdmin(trx, familyId, userId))) {
         return { result: 'last-admin' as const };
       }
       // a server admin cannot be removed; checked on the locked user row, so a promotion in flight cannot slip past
@@ -868,7 +911,8 @@ export class FamilyRepository {
 
   /**
   Hides the albums of a user whose account is being deleted, as Administration does, except the ones published to
-  the family: those stay readable the whole time and are kept for good when the account is closed. Used by
+  the family and the private ones somebody else edits: those stay readable the whole time and are kept for good
+  when the account is closed (see closeAccount). Used by
   Delete Account and by Administration's user delete.
   */
   async softDeleteUnpublishedAlbums(userId: string, db: Kysely<DB> = this.db): Promise<void> {
@@ -877,23 +921,108 @@ export class FamilyRepository {
       .set({ deletedAt: new Date() })
       .where(this.isAlbumOwnedBy(userId))
       .where(unpublishedAlbum)
+      .where((eb) => eb.not(albumWithEditors(eb)))
       .execute();
   }
 
-  /** True when the user is a current family admin and no other current admin is left. */
+  /**
+  The family's admins who can still act: current members whose account is not being deleted (an account whose
+  deletion Administration or Delete Account started, or that is closed, no longer counts as an admin).
+  */
+  private async liveAdminIds(db: Kysely<DB>, familyId: string): Promise<string[]> {
+    const admins = await db
+      .selectFrom('family_member')
+      .innerJoin('user', 'user.id', 'family_member.userId')
+      .select('family_member.userId')
+      .where('family_member.familyId', '=', familyId)
+      .where('family_member.role', '=', FamilyRole.Admin)
+      .where('family_member.removedAt', 'is', null)
+      .where('user.deletedAt', 'is', null)
+      .execute();
+    return admins.map(({ userId }) => userId);
+  }
+
+  /** The user is the family's only admin who can still act (an admin whose deletion is pending does not count). */
+  private async isOnlyLiveAdmin(db: Kysely<DB>, familyId: string, userId: string) {
+    const admins = await this.liveAdminIds(db, familyId);
+    return admins.length === 1 && admins[0] === userId;
+  }
+
+  /** True when the user is a current family admin and no other admin who can still act is left. */
   @GenerateSql({ params: [DummyValue.UUID] })
   async isLastFamilyAdmin(userId: string): Promise<boolean> {
-    const admins = await this.db
-      .selectFrom('family_member as me')
-      .innerJoin('family_member as admin', 'admin.familyId', 'me.familyId')
-      .select('admin.userId')
-      .where('me.userId', '=', userId)
-      .where('me.role', '=', FamilyRole.Admin)
-      .where('me.removedAt', 'is', null)
-      .where('admin.role', '=', FamilyRole.Admin)
-      .where('admin.removedAt', 'is', null)
-      .execute();
-    return admins.length === 1 && admins[0].userId === userId;
+    const member = await this.db
+      .selectFrom('family_member')
+      .select('familyId')
+      .where('userId', '=', userId)
+      .where('role', '=', FamilyRole.Admin)
+      .where('removedAt', 'is', null)
+      .executeTakeFirst();
+    if (!member) {
+      return false;
+    }
+    const admins = await this.liveAdminIds(this.db, member.familyId);
+    return admins.length === 1 && admins[0] === userId;
+  }
+
+  /**
+  Administration's user delete, in one transaction under the family lock so two deletes (or a delete and a removal)
+  cannot each leave the other admin standing: refuses the last admin who can still act, hides the albums nobody
+  keeps, starts the deletion (soft-deleted, or claimed for the purge job when forced) and records who started it,
+  so the published albums go to that admin when the account closes. Someone in no family has no family rules.
+  */
+  async startAdministrationDelete(
+    userId: string,
+    actorId: string,
+    force: boolean,
+  ): Promise<'started' | 'last-admin' | 'already-closed'> {
+    return this.db.transaction().execute(async (trx) => {
+      const member = await trx
+        .selectFrom('family_member')
+        .select(['familyId', 'role', 'removedAt'])
+        .where('userId', '=', userId)
+        .executeTakeFirst();
+      if (member) {
+        await this.lockFamily(trx, member.familyId);
+      }
+      const account = await trx
+        .selectFrom('user')
+        .select(['status', 'deletedAt'])
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (account?.status === UserStatus.Closed) {
+        return 'already-closed' as const;
+      }
+      if (member && member.role === FamilyRole.Admin && !member.removedAt && !account?.deletedAt) {
+        const admins = await this.liveAdminIds(trx, member.familyId);
+        if (admins.length === 1 && admins[0] === userId) {
+          return 'last-admin' as const;
+        }
+      }
+
+      await this.softDeleteUnpublishedAlbums(userId, trx);
+      await trx
+        .updateTable('user')
+        .set({ status: force ? UserStatus.Removing : UserStatus.Deleted, deletedAt: new Date() })
+        .where('id', '=', userId)
+        .execute();
+      if (member) {
+        await trx
+          .insertInto('family_history')
+          .values({
+            familyId: member.familyId,
+            userId: actorId,
+            action: FamilyHistoryAction.MemberDeleteAccount,
+            entityType: 'user',
+            entityId: userId,
+            before: { role: member.role },
+            after: null,
+          })
+          .execute();
+      }
+      return 'started' as const;
+    });
   }
 
   /**
@@ -904,8 +1033,12 @@ export class FamilyRepository {
   In one transaction, under the family lock and a lock on the user row, and safe to run again:
   - the member is marked removed (if they were not yet) and the invites and requests they made end;
   - their sessions, API keys, passkeys, preferences, bookmarks and person stars, memories, tags, shared links,
-    workflows and notifications are deleted; likes and comments stay as the family's history;
-  - their private albums are deleted; albums published to the family stay published and move to the family admin
+    workflows and notifications are deleted; likes and comments stay as the family's history; their tags stay
+    where they are (tags are the family's, and the schema still keys them to the account that made them);
+  - a private album somebody edits goes to its longest-standing editor (they keep it, its photos, likes and
+    comments); private albums nobody edits are deleted; Locked photos (only from before the family existed) are
+    handed back for deletion, with their files;
+  - albums published to the family stay published and move to the family admin
     who started the deletion (else the oldest current admin; with no other admin they stay with the closed
     account, which keeps them alive), and their place on other people's albums is dropped;
   - the account row stays, because `asset.ownerId` ("uploaded by") points at it: it gets status Closed, no
@@ -913,9 +1046,13 @@ export class FamilyRepository {
     for a new account.
   Returns null for someone in no family (stock deletion applies), else who to sign out and who got the albums.
   */
-  async closeAccount(
-    userId: string,
-  ): Promise<null | { familyId: string; sessionIds: string[]; successorId: string | null }> {
+  async closeAccount(userId: string): Promise<null | {
+    familyId: string;
+    sessionIds: string[];
+    successorId: string | null;
+    /** Locked photos of the account (only from before the family existed): the caller queues their deletion. */
+    lockedAssetIds: string[];
+  }> {
     return this.db.transaction().execute(async (trx) => {
       const member = await trx
         .selectFrom('family_member')
@@ -937,14 +1074,22 @@ export class FamilyRepository {
         return null;
       }
       if (account.status === UserStatus.Closed) {
-        return { familyId, sessionIds: [], successorId: null };
+        // a run that stopped before the Locked photos were queued for deletion finds them again
+        return {
+          familyId,
+          sessionIds: [],
+          successorId: null,
+          lockedAssetIds: await this.getLockedAssetIds(trx, userId),
+        };
       }
 
       // who the published albums go to: the admin who started the deletion if they still are one, else the oldest
       const starter = await trx
         .selectFrom('family_history')
         .innerJoin('family_member', 'family_member.userId', 'family_history.userId')
+        .innerJoin('user', 'user.id', 'family_history.userId')
         .select('family_history.userId')
+        .where('user.deletedAt', 'is', null)
         .where('family_history.familyId', '=', familyId)
         .where('family_history.entityId', '=', userId)
         .where('family_history.action', '=', FamilyHistoryAction.MemberDeleteAccount)
@@ -991,7 +1136,6 @@ export class FamilyRepository {
       await trx.deleteFrom('family_person_favorite').where('userId', '=', userId).execute();
       await trx.deleteFrom('family_app_login_code').where('userId', '=', userId).execute();
       await trx.deleteFrom('memory').where('ownerId', '=', userId).execute();
-      await trx.deleteFrom('tag').where('userId', '=', userId).execute();
       await trx.deleteFrom('shared_link').where('userId', '=', userId).execute();
       await trx.deleteFrom('workflow').where('ownerId', '=', userId).execute();
       await trx.deleteFrom('notification').where('userId', '=', userId).execute();
@@ -1000,8 +1144,46 @@ export class FamilyRepository {
         .where((eb) => eb.or([eb('sharedById', '=', userId), eb('sharedWithId', '=', userId)]))
         .execute();
 
-      // albums: private ones go, published ones stay (and move to the successor)
-      await trx.deleteFrom('album').where(this.isAlbumOwnedBy(userId)).where(unpublishedAlbum).execute();
+      // albums: a private album somebody edits goes to its longest-standing editor, who keeps it with its photos,
+      // likes and comments; private albums nobody edits are deleted; published ones stay (and move to the successor)
+      const privateAlbums = await trx
+        .selectFrom('album')
+        .select('album.id')
+        .where(this.isAlbumOwnedBy(userId))
+        .where(unpublishedAlbum)
+        .execute();
+      const deleteIds: string[] = [];
+      for (const { id: albumId } of privateAlbums) {
+        const editor = await trx
+          .selectFrom('album_user')
+          .innerJoin('family_member', 'family_member.userId', 'album_user.userId')
+          .innerJoin('user', 'user.id', 'album_user.userId')
+          .select('album_user.userId')
+          .where('album_user.albumId', '=', albumId)
+          .where('album_user.role', '=', AlbumUserRole.Editor)
+          .where('family_member.familyId', '=', familyId)
+          .where('family_member.removedAt', 'is', null)
+          .where('user.deletedAt', 'is', null)
+          .orderBy('album_user.createdAt', 'asc')
+          .orderBy('album_user.userId', 'asc')
+          .executeTakeFirst();
+        if (!editor) {
+          deleteIds.push(albumId);
+          continue;
+        }
+        await trx.deleteFrom('album_user').where('albumId', '=', albumId).where('userId', '=', editor.userId).execute();
+        await trx
+          .updateTable('album_user')
+          .set({ userId: editor.userId })
+          .where('albumId', '=', albumId)
+          .where('userId', '=', userId)
+          .where('role', '=', AlbumUserRole.Owner)
+          .execute();
+        await trx.updateTable('album').set({ deletedAt: null }).where('id', '=', albumId).execute();
+      }
+      if (deleteIds.length > 0) {
+        await trx.deleteFrom('album').where('id', '=', anyUuid(deleteIds)).execute();
+      }
       const published = await trx
         .selectFrom('album')
         .select('album.id')
@@ -1042,7 +1224,7 @@ export class FamilyRepository {
           status: UserStatus.Closed,
           deletedAt: account.deletedAt ?? new Date(),
           name: FORMER_MEMBER_NAME,
-          email: `closed-${userId}@closed.invalid`,
+          email: `closed-${userId}@${CLOSED_ACCOUNT_EMAIL_DOMAIN}`,
           password: null,
           pinCode: null,
           oauthId: null,
@@ -1071,8 +1253,24 @@ export class FamilyRepository {
         ])
         .execute();
 
-      return { familyId, sessionIds: sessions.map(({ id }) => id), successorId };
+      return {
+        familyId,
+        sessionIds: sessions.map(({ id }) => id),
+        successorId,
+        lockedAssetIds: await this.getLockedAssetIds(trx, userId),
+      };
     });
+  }
+
+  private async getLockedAssetIds(db: Kysely<DB>, userId: string): Promise<string[]> {
+    const rows = await db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.ownerId', '=', userId)
+      .where('asset.libraryId', 'is', null)
+      .where('asset.visibility', '=', AssetVisibility.Locked)
+      .execute();
+    return rows.map(({ id }) => id);
   }
 
   /** Albums the user owns (the album's Owner row is theirs). */

@@ -171,14 +171,18 @@ export class UserRepository {
   not deleted (or not yet old enough, when `deletedBefore` is given).
   */
   claimForDeletion(id: string, { deletedBefore }: { deletedBefore?: Date } = {}) {
-    return this.db
-      .updateTable('user')
-      .set({ status: UserStatus.Removing })
-      .where('user.id', '=', asUuid(id))
-      .where('user.deletedAt', 'is not', null)
-      .$if(!!deletedBefore, (qb) => qb.where('user.deletedAt', '<', deletedBefore!))
-      .returning('user.id')
-      .executeTakeFirst();
+    return (
+      this.db
+        .updateTable('user')
+        .set({ status: UserStatus.Removing })
+        .where('user.id', '=', asUuid(id))
+        .where('user.deletedAt', 'is not', null)
+        // family fork: a closed account is finished, nothing is left to purge
+        .where('user.status', '!=', UserStatus.Closed)
+        .$if(!!deletedBefore, (qb) => qb.where('user.deletedAt', '<', deletedBefore!))
+        .returning('user.id')
+        .executeTakeFirst()
+    );
   }
 
   /** Sibred: like `restore`, but nothing happens to an account the purge job has claimed (status Removing) or closed. */

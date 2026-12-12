@@ -161,19 +161,21 @@ export class AssetMediaService extends BaseService {
       // family fork: a member removed while this upload was in flight adds nothing to the family
       await requireNotRemoved(this.familyRepository, auth.user.id);
 
-      // family fork: a file another member already uploaded is that photo, not a second one: nothing is stored and
-      // the upload costs no quota (the first uploader's quota counts the one copy)
-      const [familyDuplicate] = await this.familyRepository.getFamilyUploadDuplicates(auth.user.id, [file.checksum]);
-      if (familyDuplicate) {
+      // family fork: a file the uploader already has (a copy in their own trash counts, as in stock Immich), or
+      // another member already uploaded, is that photo, not a second one: nothing is stored and the upload costs
+      // no quota. The uploader's own copy comes first everywhere (the pre-upload check and the bulk check answer
+      // the same id); the first uploader's quota counts the one copy
+      const existingId = await this.findUploadDuplicate(auth.user.id, file.checksum);
+      if (existingId) {
         await this.jobRepository.queue({
           name: JobName.FileDelete,
           data: { files: [file.originalPath, sidecarFile?.originalPath] },
         });
         if (auth.sharedLink) {
-          await this.addToSharedLink(auth.sharedLink, familyDuplicate.id);
+          await this.addToSharedLink(auth.sharedLink, existingId);
         }
-        this.logger.debug(`Duplicate asset upload rejected: existing family asset ${familyDuplicate.id}`);
-        return { status: AssetMediaStatus.DUPLICATE, id: familyDuplicate.id };
+        this.logger.debug(`Duplicate asset upload rejected: existing asset ${existingId}`);
+        return { status: AssetMediaStatus.DUPLICATE, id: existingId };
       }
 
       this.requireQuota(auth, file.size);
@@ -190,9 +192,12 @@ export class AssetMediaService extends BaseService {
           if (!assetIds1.intersection(assetIds2).has(dto.livePhotoVideoId)) {
             throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
           }
-        } else {
+        } else if (!(await this.familyRepository.isFamilyMotionVideo(auth.user.id, dto.livePhotoVideoId))) {
           await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [dto.livePhotoVideoId] });
         }
+        // family fork: the video half of the same Live Photo that another member already uploaded is linked as it
+        // is (Hidden already, so onBeforeLink changes nothing of theirs), and stays readable while either still
+        // points at it; deleting one still keeps the video for the other (stock getLivePhotoCount)
         await onBeforeLink(
           { asset: this.assetRepository, event: this.eventRepository },
           { userId: auth.user.id, livePhotoVideoId: dto.livePhotoVideoId },
@@ -363,9 +368,8 @@ export class AssetMediaService extends BaseService {
 
     // family fork: a file another member of the family already uploaded counts as uploaded (the uploader's own
     // copy, trashed or not, is reported first); the oldest family photo is the one named
-    for (const { id, checksum } of (
-      await this.familyRepository.getFamilyUploadDuplicates(auth.user.id, checksums)
-    ).toReversed()) {
+    const familyDuplicates = await this.familyRepository.getFamilyUploadDuplicates(auth.user.id, checksums);
+    for (const { id, checksum } of familyDuplicates.toReversed()) {
       checksumMap[checksum.toString('hex')] = { id, isTrashed: false };
     }
     for (const { id, deletedAt, checksum } of results) {
