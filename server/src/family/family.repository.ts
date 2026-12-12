@@ -16,6 +16,7 @@ import {
 import { FAMILY_VISIBILITIES, readableVisibility } from 'src/family/family-access.js';
 import { FEED_ITEM_ASSET_CAP } from 'src/family/family-feed.dto.js';
 import { FamilyHistoryAction, FamilyInviteRequestStatus, FamilyRole } from 'src/family/family.enum.js';
+import { lockFamilyGraph } from 'src/family/graph-lock.js';
 import { FamilyCommentTable } from 'src/family/schema/family-comment.table.js';
 import { FamilyHistoryTable } from 'src/family/schema/family-history.table.js';
 import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-request.table.js';
@@ -24,7 +25,7 @@ import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
 import { isPetGroup, shareableFace } from 'src/family/shareable-face.js';
 import { DB } from 'src/schema/index.js';
-import { anyUuid } from 'src/utils/database.js';
+import { anyUuid, motionFileReadable } from 'src/utils/database.js';
 
 /** Albums published to the whole family (private ones have no row, or one without a publish time). */
 const publishedAlbum = (eb: ExpressionBuilder<DB, 'album'>) =>
@@ -181,6 +182,20 @@ export class FamilyRepository {
       .where('family_member.userId', '=', userId)
       .executeTakeFirst();
     return row?.familyId;
+  }
+
+  /** Whether the photo is one the family shares: live, in the Timeline or Archive, and uploaded by a family member. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isSharedPhoto(assetId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('asset')
+      .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
+      .select('asset.id')
+      .where('asset.id', '=', assetId)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
+      .executeTakeFirst();
+    return !!row;
   }
 
   /**
@@ -1874,7 +1889,10 @@ export class FamilyRepository {
     return new Set(rows.map(({ userId }) => userId));
   }
 
-  /** Motion files that readers can't read (trashed, or Locked), with their uploader: their ids stay with the uploader. */
+  /**
+  Motion files that readers can't read (see `motionFileReadable`: trashed, Locked, or a Hidden video with no readable
+  still), with their uploader: their ids stay with the uploader.
+  */
   @GenerateSql({ params: [[DummyValue.UUID]] })
   async getUnreadableMotionFiles(assetIds: string[]): Promise<Map<string, string>> {
     if (assetIds.length === 0) {
@@ -1885,9 +1903,7 @@ export class FamilyRepository {
       .selectFrom('asset')
       .select(['asset.id', 'asset.ownerId'])
       .where('asset.id', '=', anyUuid(assetIds))
-      .where((eb) =>
-        eb.or([eb('asset.deletedAt', 'is not', null), eb('asset.visibility', '=', AssetVisibility.Locked)]),
-      )
+      .where(sql<boolean>`not ${motionFileReadable('asset')}`)
       .execute();
     return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
   }
@@ -2581,7 +2597,7 @@ export class FamilyRepository {
       return { mergedIds: [], files: [] };
     }
     return this.db.transaction().execute(async (trx) => {
-      await this.lockGraph(trx, familyId);
+      await lockFamilyGraph(trx, familyId);
       // every row the merge touches is locked, in id order (as a cover repair and a delete lock theirs), before any
       // path is read: a picture job that replaces a path meanwhile either finished (we read the new one) or waits
       const locked = await trx
@@ -2592,6 +2608,29 @@ export class FamilyRepository {
         .orderBy('personGroupId')
         .forUpdate()
         .execute();
+      // the sources' faces first, in id order: moving a face locks the face and then needs its new person's
+      // person_group row, so a merge that held the person_group rows and then waited on a face would deadlock with it
+      const sourceGroups = locked.map((row) => row.personGroupId).filter((id) => id !== targetId);
+      if (sourceGroups.length > 0) {
+        await trx
+          .selectFrom('asset_face')
+          .select('asset_face.id')
+          .where('asset_face.personGroupId', '=', anyUuid(sourceGroups))
+          .orderBy('asset_face.id')
+          .forUpdate()
+          .execute();
+      }
+      // then their person_group rows, in id order (the order a cleanup uses): a star or a face being assigned takes a
+      // share lock on the person_group row, so once these are ours nothing new lands on a person being merged
+      if (locked.length > 0) {
+        await trx
+          .selectFrom('person_group')
+          .select('person_group.id')
+          .where('person_group.id', '=', anyUuid(locked.map((row) => row.personGroupId)))
+          .orderBy('person_group.id')
+          .forUpdate()
+          .execute();
+      }
       // in the order the caller asked for
       const sources = [...new Set(sourceIds)]
         .filter((id) => id !== targetId)
@@ -2700,15 +2739,6 @@ export class FamilyRepository {
   }
 
   /**
-  Takes the family's graph lock for the rest of the transaction. Everything that changes who is related
-  to whom (new relations, merges, a person becoming a pet) validates and writes under this lock, so two
-  requests cannot each check a graph the other is about to change (a third parent, a cycle).
-  */
-  private async lockGraph(trx: Kysely<DB>, familyId: string) {
-    await sql`select pg_advisory_xact_lock(hashtextextended(${`family-graph:${familyId}`}, 0))`.execute(trx);
-  }
-
-  /**
   Writes relations (and the new person they belong to, if any) in one transaction, after `plan` has
   checked them against the family's people and relations as read under the graph lock. `plan` throws to
   refuse; it returns what to write.
@@ -2726,7 +2756,7 @@ export class FamilyRepository {
     },
   ) {
     return this.db.transaction().execute(async (trx) => {
-      await this.lockGraph(trx, family.id);
+      await lockFamilyGraph(trx, family.id);
       const [people, existing] = await Promise.all([
         this.getFamilyPeople(family.id, trx),
         this.getRelations(family.id, trx),
@@ -2750,7 +2780,7 @@ export class FamilyRepository {
     ) => void,
   ) {
     return this.db.transaction().execute(async (trx) => {
-      await this.lockGraph(trx, familyId);
+      await lockFamilyGraph(trx, familyId);
       const [people, relations] = await Promise.all([
         this.getFamilyPeople(familyId, trx),
         this.getRelations(familyId, trx),

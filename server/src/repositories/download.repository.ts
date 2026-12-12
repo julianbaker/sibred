@@ -4,7 +4,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { AssetVisibility } from 'src/enum.js';
 import { familyReadablePhoto } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
-import { anyUuid, readableMotionId } from 'src/utils/database.js';
+import { anyUuid, motionFileReadable, readableMotionId } from 'src/utils/database.js';
 
 // family fork: a still names its motion file (and so its size) only while the downloader may read it
 const builder = (db: Kysely<DB>, viewerId: string) =>
@@ -24,7 +24,12 @@ export class DownloadRepository {
   }
 
   downloadMotionAssetIds(ids: string[], viewerId: string) {
-    return builder(this.db, viewerId).select(['asset.originalPath']).where('asset.id', '=', anyUuid(ids)).stream();
+    // the motion row is checked again here: its size and path go out only while the downloader may read the file
+    return builder(this.db, viewerId)
+      .select(['asset.originalPath'])
+      .where('asset.id', '=', anyUuid(ids))
+      .where(motionFileReadable('asset', viewerId))
+      .stream();
   }
 
   downloadAlbumId(albumId: string, viewerId: string) {

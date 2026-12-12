@@ -344,7 +344,7 @@ describe(PersonService.name, () => {
 
       await sut.delete(auth, person.personGroupId);
 
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { notInTreeOf: expect.any(String) });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
     });
   });

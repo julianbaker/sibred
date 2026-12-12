@@ -8,7 +8,7 @@ import {
   VideoStreamSessionTable,
   VideoStreamVariantTable,
 } from 'src/schema/tables/video-stream.table.js';
-import { withAudioStream, withVideoFormat, withVideoPackets, withVideoStream } from 'src/utils/database.js';
+import { anyUuid, withAudioStream, withVideoFormat, withVideoPackets, withVideoStream } from 'src/utils/database.js';
 
 @Injectable()
 export class VideoStreamRepository {
@@ -59,6 +59,16 @@ export class VideoStreamRepository {
       .select(['video_stream_session.id', 'asset.ownerId'])
       .where('video_stream_session.expiresAt', '<=', new Date())
       .execute();
+  }
+
+  /** Which of these ids still have a session row (expired or not). */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async getExistingSessionIds(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+    const rows = await this.db.selectFrom('video_stream_session').select('id').where('id', '=', anyUuid(ids)).execute();
+    return new Set(rows.map(({ id }) => id));
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.DATE] })

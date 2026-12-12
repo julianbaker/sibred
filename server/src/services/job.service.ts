@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { OnEvent } from 'src/decorators.js';
 import { mapAsset } from 'src/dtos/asset-response.dto.js';
 import { JobCreateDto } from 'src/dtos/job.dto.js';
-import { AssetType, AssetVisibility, IntegrityReport, JobName, JobStatus, ManualJobName } from 'src/enum.js';
+import { AssetType, IntegrityReport, JobName, JobStatus, ManualJobName } from 'src/enum.js';
 import { getUploadRecipients } from 'src/family/family-scope.js';
 import { ArgsOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -144,12 +144,11 @@ export class JobService extends BaseService {
         const edits = await this.assetEditRepository.getWithSyncInfo(item.data.id);
 
         if (asset) {
-          // family fork: the motion file's id only while it is live and not Locked, unless it is the owner's own
+          // family fork: the motion file's id only while the owner can read it (it is theirs, or live with a readable still)
           let livePhotoVideoId = asset.livePhotoVideoId;
           if (livePhotoVideoId) {
-            const [motion] = await this.assetRepository.getByIds([livePhotoVideoId]);
-            const readable = motion && !motion.deletedAt && motion.visibility !== AssetVisibility.Locked;
-            if (!readable && motion?.ownerId !== asset.ownerId) {
+            const unreadable = await this.familyRepository.getUnreadableMotionFiles([livePhotoVideoId]);
+            if (unreadable.has(livePhotoVideoId) && unreadable.get(livePhotoVideoId) !== asset.ownerId) {
               livePhotoVideoId = null;
             }
           }
@@ -213,17 +212,23 @@ export class JobService extends BaseService {
         const recipients = await getUploadRecipients(this.familyRepository, asset.ownerId);
         const final = await this.assetRepository.getForUploadEvent(asset.id);
         if (final) {
-          this.websocketRepository.clientSend('on_upload_success', recipients, mapAsset(final));
+          // family fork: favorites are personal. The uploader's own tabs get their own bookmark; everyone else gets
+          // false, never the uploader's choice (nor the flag stored on an older row)
+          const ownerFavorite = final.ownerBookmarked;
+          const peers = Array.isArray(recipients) ? recipients.filter((id) => id !== final.ownerId) : [];
+          const audiences: { to: string | string[]; isFavorite: boolean }[] = [
+            { to: final.ownerId, isFavorite: ownerFavorite },
+            ...(peers.length > 0 ? [{ to: peers, isFavorite: false }] : []),
+          ];
+          const mapped = mapAsset(final);
+          for (const audience of audiences) {
+            this.websocketRepository.clientSend('on_upload_success', audience.to, {
+              ...mapped,
+              isFavorite: audience.isFavorite,
+            });
+          }
           if (final.exifInfo) {
             const exif = final.exifInfo;
-            // family fork: favorites are personal. The uploader's own tabs get their own bookmark; everyone else
-            // gets false, never the uploader's choice
-            const ownerFavorite = await this.isBookmarked(final.ownerId, final.id);
-            const peers = Array.isArray(recipients) ? recipients.filter((id) => id !== final.ownerId) : [];
-            const audiences: { to: string | string[]; isFavorite: boolean }[] = [
-              { to: final.ownerId, isFavorite: ownerFavorite },
-              ...(peers.length > 0 ? [{ to: peers, isFavorite: false }] : []),
-            ];
             for (const audience of audiences) {
               this.websocketRepository.clientSend('AssetUploadReadyV2', audience.to, {
                 // TODO remove `on_upload_success` and then modify the query to select only the required fields)

@@ -43,7 +43,6 @@ refuses to start on this version, with a message that says to do the above.
    image).
 4. **Edit `.env`:**
    ```
-   # the family features are always on; IMMICH_FAMILY_ENABLED is ignored (a startup warning says so if set to false)
    # optional
    IMMICH_FAMILY_IOS_APP_ID=<team id>.<bundle id>
    IMMICH_FAMILY_APP_URL=<TestFlight public link>
@@ -72,10 +71,15 @@ If anything is wrong **before relatives start using it**:
 
 1. `docker compose down`
 2. Restore the database from the step-1 dump (Administration → Backups restore on a fresh stock
-   server, or `psql --single-transaction` into an emptied database). The fork's tables are additive, but
-   restoring the dump is the clean way back.
+   server, or `psql --single-transaction` into an emptied database). The people upgrade is not additive: it
+   folds each member's people into the family's, replaces their pictures with new versioned files and deletes
+   the old per-member picture files, and it cannot be undone from the fork (its `down` refuses). The backup is
+   the only way back.
 3. Set the `immich-server` image back to `ghcr.io/immich-app/immich-server:v3.4.2`, remove the
    `IMMICH_FAMILY_*` lines from `.env`, and `docker compose up -d`.
+4. **Cut the people pictures again.** The upgrade may have deleted the old picture files, so after the restore
+   open Administration → Jobs and run **Generate Thumbnails** with **All** (the force option) so every person's
+   picture is made again. Then let the nightly clean-up run.
 
 Photos and videos are files on disk and are never changed by the switch. Anything uploaded after the
 switch is in the upload folder but not in the restored database; re-upload those after a rollback.

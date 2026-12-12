@@ -48,6 +48,17 @@ from
 where
   "family_member"."userId" = $1
 
+-- FamilyRepository.isSharedPhoto
+select
+  "asset"."id"
+from
+  "asset"
+  inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
+where
+  "asset"."id" = $1
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($2, $3)
+
 -- FamilyRepository.getFamilyUploaderIds
 select
   "uploader"."userId"
@@ -449,9 +460,24 @@ from
   "asset"
 where
   "asset"."id" = any ($1::uuid[])
-  and (
-    "asset"."deletedAt" is not null
-    or "asset"."visibility" = $2
+  and not (
+    "asset"."deletedAt" is null
+    and (
+      "asset".visibility in ('timeline', 'archive')
+      or (
+        "asset".visibility = 'hidden'
+        and exists (
+          select
+            1
+          from
+            asset as still
+          where
+            still."livePhotoVideoId" = "asset".id
+            and still."deletedAt" is null
+            and still.visibility in ('timeline', 'archive')
+        )
+      )
+    )
   )
 
 -- FamilyRepository.getUnreadableStackPrimaries
