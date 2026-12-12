@@ -1327,24 +1327,30 @@ export class FamilyRepository {
 
   /**
   The family-wide feed. Entries about a photo the family no longer shares (trashed, Locked, hidden, or its
-  owner left) are left out: they carry its description, date and place.
+  owner left) are left out: they carry its description, date and place. So are entries that only name one: a
+  deleted comment keeps its text and photo id, a new cover keeps its photo id.
   */
   @GenerateSql({ params: [DummyValue.UUID, { take: 50, skip: 0 }] })
   getHistory(familyId: string, { take, skip }: { take: number; skip: number }) {
+    // the photo an entry is about or names: the entity itself, a comment's photo, a cover's photo
+    const photo = sql<string | null>`coalesce(
+      case when "family_history"."entityType" = 'asset' then "family_history"."entityId" end,
+      ("family_history"."before"->>'assetId')::uuid,
+      ("family_history"."after"->>'cover')::uuid
+    )`;
     return this.db
       .selectFrom('family_history')
       .selectAll()
       .where('familyId', '=', familyId)
       .where((eb) =>
         eb.or([
-          eb('entityType', '!=', 'asset'),
-          eb('entityId', 'is', null),
+          eb(photo, 'is', null),
           eb.exists(
             eb
               .selectFrom('asset')
               .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
               .select(sql`1`.as('one'))
-              .whereRef('asset.id', '=', 'family_history.entityId')
+              .where(sql`"asset"."id"`, '=', photo)
               .where('family_member.familyId', '=', familyId)
               .where('asset.deletedAt', 'is', null)
               .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)]),

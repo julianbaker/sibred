@@ -34,11 +34,41 @@ Shared helpers: `familyReadablePhoto`, `albumReadable` (family-access.ts), `read
 | Sync: memories, memory-to-asset (upserts V1/V2, deletes) | `MemorySync`, `MemoryToAssetSync` | Live Timeline photos only (upserts and deletes). |
 | Sync: stacks | `StackSync` | Own stacks. |
 | Sync: people, person groups | `PersonSync` | Own people. `faceAssetId` is a face id, not an asset id. |
-| Websocket: `on_upload_success`, `AssetUploadReadyV2` | `job.service` | Round 9: one final read (`getForUploadEvent`): live and listed only, metadata as it is now, motion id readable only. The motion file's uploader is a recipient too and gets the same payload. |
-| Websocket: `AssetEditReadyV2` | `job.service` | Sent to the photo's uploader; motion id masked unless the same uploader's. |
+| Websocket: `on_upload_success`, `AssetUploadReadyV2` | `job.service` | Round 9: one final read (`getForUploadEvent`): live and listed only, metadata as it is now, motion id readable only. The motion file's uploader is a recipient too and gets the same payload. Round 10: `isFavorite` is the uploader's own bookmark in the family, `false` for everyone else (and always `false` in `on_upload_success`). |
+| Websocket: `AssetEditReadyV2` | `job.service` | Sent to the photo's uploader; motion id masked unless the same uploader's. Round 10: `isFavorite` is the uploader's bookmark. |
 | Websocket: `on_asset_update` | `asset.service`, `notification.service` | Favorites overlay and motion mask. |
 | Websocket: trash, delete, restore, hidden, stack, album update | `notification.service` | Ids go to the acting owner or to album audiences; no metadata. |
 | Notifications / emails | `notification.service` | Authorization and the cover are resolved at send time; versioned album mail, older queued album mail discarded; removed members dropped. |
+
+## Family endpoints
+
+Every route and service under `server/src/family` that returns asset ids or data derived from a photo. "Readable" is the family rule: a live Timeline or Archive photo uploaded by a family member (removed members' photos stay). Line numbers are in `family.repository.ts` unless a file is named. Routes that return nothing derived from a photo (invites, members, roles, well-known, relations, people records without counts, pets scan, setup) are listed at the end.
+
+| Route or service | Where | Rule applied |
+| --- | --- | --- |
+| `GET /family/feed`: photo groups | `getFeedPhotoGroups` 2165, filter 2181 | Live, `FAMILY_VISIBILITIES`, uploader is a family member. Asset ids, durations and counts come only from rows that pass. |
+| `GET /family/feed/photos` (a group's photos) | `getFeedGroupPhotos` 2225, filter 2238 | Same filter; role check `family-feed.service.ts:65`. |
+| Feed: comments | `getFeedComments` 2257, filter 2273 | Only comments on readable photos; text, commenters and the photo id come from the filtered CTE. |
+| Feed: albums | `getFeedAlbums` 2309, filter 2331 | Published, undeleted albums; count and cover come only from readable photos (an album with none is left out). |
+| `GET /family/library/places` | `family.service.ts:37`, `getLibraryPlaces` 116 | Uploaders of the viewer's family (`family-scope.ts:12`); live Timeline only (stricter than the rule). A removed viewer gets only their own. |
+| `GET /family/history` (admin) | `getHistory` 1334 | Round 10 gap fixed: entries about or naming a photo (an asset edit, a deleted comment with its text and photo id, a new person cover's photo id) appear only while the photo is readable. Test: `family-asset-history.spec.ts`. |
+| `GET /assets/:id/history` and revert | `family-asset-history.service.ts:91`, `getSharedAssetOwner` 1368 | Photo must be readable (live Timeline or Archive, family uploader); then admin or the photo's owner only. Entries are scoped to that photo (1382, 1406). Revert: Viewers refused (line 52). |
+| `GET /assets/:id/people` | `family-people.service.ts:791`, `requireFamilyAsset` 1004, `getFamilyAssetIds` 1272 | Photo must be readable. |
+| `GET/POST /assets/:id/comments` | `family-people.service.ts:809`, `:825` | Photo must be readable (`requireFamilyAsset`); current members only (`requireFamilyRole`, removed members fail). Viewers may write (owner decisions 2026-11-25). |
+| `DELETE /comments/:id` | `family-people.service.ts:874` | Author or admin, current members only. Nothing about the photo is returned; the history entry it writes is filtered by `getHistory`. |
+| `GET/PUT/DELETE /assets/:id/like(s)` | `family-people.service.ts:849`, `:855`, `:862` | Photo must be readable. A count and "liked by me", never who. |
+| People list, person detail | `getFamilyPeople` 1779 | Face counts only from faces on readable photos (join on live Timeline/Archive photos of members). No asset ids. |
+| Person crop (`canServeOwnThumbnail`) | `family-people.service.ts:394`, `getCoverSource` 1166 | The viewer's own crop is served only if its source photo is the viewer's or passes `AssetRead`. |
+| Person crop fallback (`getThumbnailFallback`, `getFamilyThumbnailPath`) | `family-people.service.ts:407`, 2029 | Crop only while its face is on a shareable photo (`shareableFace` 2429). |
+| Set a person's cover | `family-people.service.ts:482`, `getShareableFaceInAsset` 2530 | The chosen photo must hold a shareable face of that person. |
+| Cover repair and cleanup | `clearPrivateCovers` 2447, `getPeopleWithoutCover` 2474 | Crops and cover ids are dropped or replaced when their face leaves the readable set. |
+| `GET /family/albums`, `GET /family/albums/:id` | `family-album.service.ts:17`, `:36` | Album ids and flags only. `AlbumRead` required; `removableAssetIds` is filtered by `AssetRead` (round 10 gap fixed: a photo you added and its uploader later locked or trashed is no longer listed). Test: `family-albums.spec.ts`. |
+| Publish, make private, editors | `family-album.service.ts:42` to `:92` | Owner only, Contributor roles (Viewers refused); no photo data returned. |
+| `POST /family/trash/delete` | `family-trash.service.ts:16` | Writers only; acts on the caller's own trashed photos (`emptyTrashAssets` 97). Returns a count. |
+| Pet scan | `pets/family-pet.service.ts:231`, `getAssetForPetScan`, `getAssetsForPetScan`, `removePetFacesOnPrivatePhotos` | Background job; only live Timeline or Archive photos of members, and pet faces are removed from photos that leave that set. Returns nothing to a client. |
+| Edit history writes | `family-owner-fields.ts:73` | Records an edit only for photos that stay readable. |
+| Invites, members, roles, well-known, setup | `family-invite.*`, `family.service.ts`, `family-well-known.controller.ts` | No photo data. |
+| Relations, person records | `family-people.service.ts` | No photo data (a relation never carries an asset id). |
 
 ## Known limits
 

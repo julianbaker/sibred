@@ -203,6 +203,71 @@ describe(JobService.name, () => {
       });
     });
 
+    describe('upload notifications and favorites in a family', () => {
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      const upload = async (rawFlag: boolean, bookmarked: boolean) => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        const asset = AssetFactory.from({ isFavorite: rawFlag }).exif().build();
+        mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        mocks.asset.getForUploadEvent.mockResolvedValue({ ...asset, livePhotoVideoId: null } as never);
+        mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: 'member' } as never);
+        mocks.family.getMemberIds.mockResolvedValue([asset.ownerId, 'peer-id']);
+        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set(bookmarked ? [asset.id] : []));
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetGenerateThumbnails,
+          data: { id: asset.id, source: 'upload' },
+        });
+        const ready = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'AssetUploadReadyV2');
+        const upload = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'on_upload_success');
+        return { asset, ready, upload };
+      };
+
+      it('sends the uploader their own bookmark and everyone else false', async () => {
+        const { asset, ready } = await upload(false, true);
+        const toOwner = ready.find(([, to]) => to === asset.ownerId);
+        const toPeers = ready.find(([, to]) => Array.isArray(to));
+        expect((toOwner?.[2] as any).asset.isFavorite).toBe(true);
+        expect(toPeers?.[1]).toEqual(['peer-id']);
+        expect((toPeers?.[2] as any).asset.isFavorite).toBe(false);
+      });
+
+      it('never sends the flag on the photo itself', async () => {
+        const { ready, upload: legacy } = await upload(true, false);
+        expect(ready.map((call) => (call[2] as any).asset.isFavorite)).toEqual([false, false]);
+        expect(legacy.map((call) => (call[2] as any).isFavorite)).toEqual([false]);
+      });
+    });
+
+    describe('edit notifications favorites in a family', () => {
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      it('sends the owner their own bookmark, not the flag on the photo', async () => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        const asset = AssetFactory.from({ isFavorite: true }).build();
+        mocks.asset.getById.mockResolvedValue(asset as never);
+        mocks.asset.getByIds.mockResolvedValue([] as never);
+        mocks.assetEdit.getWithSyncInfo.mockResolvedValue([]);
+        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set());
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetEditThumbnailGeneration,
+          data: { id: asset.id },
+        });
+
+        const sentEdit = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'AssetEditReadyV2');
+        expect(sentEdit).toHaveLength(1);
+        expect((sentEdit[0][2] as any).asset.isFavorite).toBe(false);
+        expect(mocks.family.getFavoriteAssetIds).toHaveBeenCalledWith(asset.ownerId, [asset.id]);
+      });
+    });
+
     describe('edit notifications', () => {
       it('leaves out a motion file another uploader’s still can not read', async () => {
         const motion = AssetFactory.from({ deletedAt: new Date() }).build();

@@ -5,6 +5,7 @@ import { MapAsset, mapAsset } from 'src/dtos/asset-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { DuplicateResolveDto, DuplicateResolveGroupDto, DuplicateResponseDto } from 'src/dtos/duplicate.dto.js';
 import { AssetStatus, AssetVisibility, DatabaseLock, JobName, JobStatus, Permission, QueueName } from 'src/enum.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { AssetDuplicateResult } from 'src/repositories/search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobOf } from 'src/types.js';
@@ -211,7 +212,17 @@ export class DuplicateService extends BaseService {
         await this.jobRepository.queueAll(idsToKeep.map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
       }
 
-      await this.assetRepository.updateAll(idsToKeep, { duplicateId: null, ...assetUpdate });
+      // family fork: favorites are personal bookmarks; the keeper takes the caller's bookmark from any in the group
+      if (isFamilyEnabled()) {
+        const { isFavorite: _, ...others } = assetUpdate;
+        const marked = await this.familyRepository.getFavoriteAssetIds(auth.user.id, [...groupAssetIds]);
+        if (marked.size > 0) {
+          await this.familyRepository.setFavorites(auth.user.id, idsToKeep, true);
+        }
+        await this.assetRepository.updateAll(idsToKeep, { duplicateId: null, ...others });
+      } else {
+        await this.assetRepository.updateAll(idsToKeep, { duplicateId: null, ...assetUpdate });
+      }
     } else if (idsToKeep.length > 0) {
       await this.assetRepository.updateAll(idsToKeep, { duplicateId: null });
     }

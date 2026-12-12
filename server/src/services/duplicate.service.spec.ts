@@ -391,6 +391,50 @@ describe(DuplicateService.name, () => {
       expect(mocks.job.queueAll).toHaveBeenCalledWith([{ name: JobName.SidecarWrite, data: { id: asset1.id } }]);
     });
 
+    describe('favorites in a family', () => {
+      afterEach(() => {
+        delete process.env.IMMICH_FAMILY_ENABLED;
+      });
+
+      // eslint-disable-next-line unicorn/consistent-function-scoping
+      const resolveGroup = async (rawFlag: boolean, marked: boolean) => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        const keeper = AssetFactory.create({ isFavorite: false });
+        const trashed = AssetFactory.create({ isFavorite: rawFlag });
+        mocks.access.duplicate.checkOwnerAccess.mockResolvedValue(new Set(['group-1']));
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([trashed.id]));
+        mocks.duplicateRepository.get.mockResolvedValue({
+          duplicateId: 'group-1',
+          assets: [keeper as unknown as MapAsset, trashed as unknown as MapAsset],
+        });
+        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set(marked ? [trashed.id] : []));
+        const result = await sut.resolve(authStub.admin, {
+          groups: [{ duplicateId: 'group-1', keepAssetIds: [keeper.id], trashAssetIds: [trashed.id] }],
+        });
+        return { keeper, result };
+      };
+
+      it("gives the keeper the caller's bookmark, never the shared flag", async () => {
+        const { keeper, result } = await resolveGroup(false, true);
+
+        expect(result[0].success).toBe(true);
+        expect(mocks.family.setFavorites).toHaveBeenCalledWith(authStub.admin.user.id, [keeper.id], true);
+        for (const [, update] of mocks.asset.updateAll.mock.calls) {
+          expect(update).not.toHaveProperty('isFavorite');
+        }
+      });
+
+      it('ignores a stale flag on a trashed copy', async () => {
+        const { result } = await resolveGroup(true, false);
+
+        expect(result[0].success).toBe(true);
+        expect(mocks.family.setFavorites).not.toHaveBeenCalled();
+        for (const [, update] of mocks.asset.updateAll.mock.calls) {
+          expect(update).not.toHaveProperty('isFavorite');
+        }
+      });
+    });
+
     it('should not merge metadata when multiple assets are kept', async () => {
       const asset1 = AssetFactory.create({ isFavorite: true });
       const asset2 = AssetFactory.create();

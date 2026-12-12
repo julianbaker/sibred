@@ -117,6 +117,47 @@ afterAll(() => {
   delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
+// two people who are both already "this is me" for an account, one of them with details and relations
+const newLinkedPair = async (setupResult: Setup) => {
+  const { ctx, sut } = setupResult;
+  const base = await newFamily(setupResult);
+  const { admin, member, memberAuth, amyId } = base;
+  const twin = await sut.create(memberAuth, { name: 'Amy B', bio: 'Loved the sea.', deathDate: '2020-01-01' });
+  const kid = await sut.create(memberAuth, { name: 'Kid' });
+  await sut.createRelation(memberAuth, { personId: twin.id, relatedPersonId: kid.id, type: RelationType.Parent });
+  const { asset } = await ctx.newAsset({ ownerId: admin.id });
+  await ctx.newAssetFace({ assetId: asset.id, personGroupId: twin.id });
+  await ctx.database
+    .updateTable('family_person')
+    .set({ linkedUserId: admin.id })
+    .where('personGroupId', '=', amyId)
+    .execute();
+  await ctx.database
+    .updateTable('family_person')
+    .set({ linkedUserId: member.id })
+    .where('personGroupId', '=', twin.id)
+    .execute();
+  return { ...base, twin, kid };
+};
+
+const familyState = async (ctx: Setup['ctx']) => ({
+  people: await ctx.database
+    .selectFrom('family_person')
+    .select(['personGroupId', 'name', 'bio', 'deathDate', 'birthDate', 'linkedUserId', 'updatedById'])
+    .orderBy('personGroupId')
+    .execute(),
+  relations: await ctx.database
+    .selectFrom('family_relation')
+    .select(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
+    .orderBy('id')
+    .execute(),
+  history: await ctx.database
+    .selectFrom('family_history')
+    .select('action')
+    .where('action', '=', 'person.merge')
+    .execute(),
+});
+
 describe(FamilyPeopleService.name, () => {
   describe('shared names', () => {
     it('gives a new member the names the family already has', async () => {
@@ -618,47 +659,6 @@ describe(FamilyPeopleService.name, () => {
       expect(history).toEqual([expect.objectContaining({ entityId: amyId })]);
     });
 
-    // two people who are both already "this is me" for an account, one of them with details and relations
-    const newLinkedPair = async (setupResult: Setup) => {
-      const { ctx, sut } = setupResult;
-      const base = await newFamily(setupResult);
-      const { admin, member, memberAuth, amyId } = base;
-      const twin = await sut.create(memberAuth, { name: 'Amy B', bio: 'Loved the sea.', deathDate: '2020-01-01' });
-      const kid = await sut.create(memberAuth, { name: 'Kid' });
-      await sut.createRelation(memberAuth, { personId: twin.id, relatedPersonId: kid.id, type: RelationType.Parent });
-      const { asset } = await ctx.newAsset({ ownerId: admin.id });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: twin.id });
-      await ctx.database
-        .updateTable('family_person')
-        .set({ linkedUserId: admin.id })
-        .where('personGroupId', '=', amyId)
-        .execute();
-      await ctx.database
-        .updateTable('family_person')
-        .set({ linkedUserId: member.id })
-        .where('personGroupId', '=', twin.id)
-        .execute();
-      return { ...base, twin, kid };
-    };
-
-    const familyState = async (ctx: Setup['ctx']) => ({
-      people: await ctx.database
-        .selectFrom('family_person')
-        .select(['personGroupId', 'name', 'bio', 'deathDate', 'birthDate', 'linkedUserId', 'updatedById'])
-        .orderBy('personGroupId')
-        .execute(),
-      relations: await ctx.database
-        .selectFrom('family_relation')
-        .select(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
-        .orderBy('id')
-        .execute(),
-      history: await ctx.database
-        .selectFrom('family_history')
-        .select('action')
-        .where('action', '=', 'person.merge')
-        .execute(),
-    });
-
     it('leaves the family’s details, links, relations and history alone when the stock merge fails', async () => {
       const setupResult = setup();
       const { ctx, stockCtx, stockPeople } = setupResult;
@@ -693,7 +693,8 @@ describe(FamilyPeopleService.name, () => {
         expect.objectContaining({ personGroupId: amyId, relatedPersonGroupId: kid.id, type: RelationType.Parent }),
       ]);
       expect(state.history).toHaveLength(1);
-      expect((await sut.getAll(memberAuth)).map((person) => person.name).sort()).toEqual(['Amy', 'Kid']);
+      const remaining = await sut.getAll(memberAuth);
+      expect(remaining.map((person) => person.name).sort()).toEqual(['Amy', 'Kid']);
     });
 
     it('moves a merged person’s account link to a target that has none', async () => {

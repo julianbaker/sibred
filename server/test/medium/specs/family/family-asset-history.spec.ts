@@ -118,6 +118,11 @@ afterAll(() => {
 const currentExif = (s: Setup, assetId: string) =>
   s.ctx.database.selectFrom('asset_exif').selectAll().where('assetId', '=', assetId).executeTakeFirstOrThrow();
 
+const exifField = async (s: Setup, assetId: string, field: 'description' | 'lockedProperties' | 'dateTimeOriginal') => {
+  const row = await currentExif(s, assetId);
+  return row[field];
+};
+
 describe('who may read a photo’s edit history', () => {
   it('lets a family admin and the photo’s owner read it', async () => {
     const s = setup();
@@ -190,6 +195,37 @@ describe('who may read a photo’s edit history', () => {
     const assetEntries = feed.filter((entry) => entry.entityType === 'asset');
     expect(assetEntries.map((entry) => entry.entityId)).toEqual([second.id]);
   });
+
+  it('leaves out entries that only name a photo the family no longer shares: a deleted comment, a new cover', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: second } = await s.ctx.newAsset({ ownerId: f.owner.id });
+    const familyId = (await s.ctx.get(FamilyRepository).getMembership(f.admin.id))!.familyId;
+    const entry = (assetId: string, kind: 'comment' | 'cover') => ({
+      familyId,
+      userId: f.admin.id,
+      action: kind === 'comment' ? 'comment.delete' : 'person.update',
+      entityType: kind === 'comment' ? 'comment' : 'person',
+      entityId: null,
+      before: kind === 'comment' ? { text: 'secret words', assetId, userId: f.other.id } : null,
+      after: kind === 'cover' ? { cover: assetId } : null,
+    });
+    await s.ctx
+      .get(FamilyRepository)
+      .addHistoryMany([
+        entry(f.asset.id, 'comment'),
+        entry(f.asset.id, 'cover'),
+        entry(second.id, 'comment'),
+        entry(second.id, 'cover'),
+      ]);
+    await s.ctx.database.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', f.asset.id).execute();
+
+    const feed = await s.family.getHistory(f.adminAuth, { take: 100, skip: 0 });
+    const named = feed.filter((row) => row.entityType === 'comment' || row.after?.cover);
+    expect(named).toHaveLength(2);
+    expect(JSON.stringify(named)).not.toContain(f.asset.id);
+    expect(JSON.stringify(named)).toContain(second.id);
+  });
 });
 
 describe('listing', () => {
@@ -241,7 +277,7 @@ describe('changing an edit back', () => {
     const [edit] = await s.history.list(f.auth(f.owner), f.asset.id);
 
     await s.history.revert(f.auth(f.owner), f.asset.id, { id: edit.id, field: 'description' });
-    expect((await currentExif(s, f.asset.id)).description).toBe('');
+    expect(await exifField(s, f.asset.id, 'description')).toBe('');
 
     const afterRevert = await s.history.list(f.adminAuth, f.asset.id);
     expect(afterRevert).toHaveLength(2);
@@ -254,7 +290,7 @@ describe('changing an edit back', () => {
     expect(afterRevert[1].revertible).toBe(false);
 
     await s.history.revert(f.adminAuth, f.asset.id, { id: afterRevert[0].id, field: 'description' });
-    expect((await currentExif(s, f.asset.id)).description).toBe('Beach');
+    expect(await exifField(s, f.asset.id, 'description')).toBe('Beach');
   });
 
   it('puts the date, its time zone and the place back exactly', async () => {
@@ -274,7 +310,7 @@ describe('changing an edit back', () => {
       longitude: 20,
     });
     // it goes through the same lock and sidecar path as any edit, so a re-extraction keeps it
-    expect((await currentExif(s, f.asset.id)).lockedProperties).toEqual(
+    expect(await exifField(s, f.asset.id, 'lockedProperties')).toEqual(
       expect.arrayContaining(['dateTimeOriginal', 'timeZone', 'latitude', 'longitude']),
     );
     expect(s.historyCtx.getMock(JobRepository).queue).toHaveBeenCalledWith({
@@ -294,11 +330,11 @@ describe('changing an edit back', () => {
     await expect(
       s.history.revert(f.adminAuth, f.asset.id, { id: older.id, field: 'description' }),
     ).rejects.toMatchObject({ status: 409 });
-    expect((await currentExif(s, f.asset.id)).description).toBe('Beach day');
+    expect(await exifField(s, f.asset.id, 'description')).toBe('Beach day');
 
     await s.history.revert(f.adminAuth, f.asset.id, { id: newer.id, field: 'description' });
     await s.history.revert(f.adminAuth, f.asset.id, { id: older.id, field: 'description' });
-    expect((await currentExif(s, f.asset.id)).description).toBe('');
+    expect(await exifField(s, f.asset.id, 'description')).toBe('');
   });
 
   it('refuses a member who does not own the photo, and an unknown change', async () => {
@@ -344,6 +380,6 @@ describe('uploads and metadata never overwrite a corrected date', () => {
       exif: { assetId: f.asset.id, dateTimeOriginal: new Date('2001-01-01T00:00:00.000Z'), timeZone: null },
       lockedPropertiesBehavior: 'skip',
     });
-    expect((await currentExif(s, f.asset.id)).dateTimeOriginal).toEqual(new Date('2016-07-02T06:30:00.000Z'));
+    expect(await exifField(s, f.asset.id, 'dateTimeOriginal')).toEqual(new Date('2016-07-02T06:30:00.000Z'));
   });
 });

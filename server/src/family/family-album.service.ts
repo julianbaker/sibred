@@ -133,8 +133,11 @@ export class FamilyAlbumService extends BaseService {
     const published = !!state.publishedAt;
     const addable = await this.checkAccess({ auth, permission: Permission.AlbumAssetCreate, ids: [albumId] });
     const canAdd = addable.has(albumId);
-    const removableAssetIds =
+    // photos you added that their uploader has since trashed or locked are no longer yours to see, so not listed
+    const added =
       !isOwner && canAdd ? [...(await this.familyRepository.getAlbumAssetsAddedBy(albumId, auth.user.id))] : [];
+    const readable = await this.checkAccess({ auth, permission: Permission.AssetRead, ids: added });
+    const removableAssetIds = added.filter((id) => readable.has(id));
     return {
       albumId,
       ownerId: state.ownerId,

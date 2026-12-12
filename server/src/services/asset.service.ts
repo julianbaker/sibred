@@ -47,6 +47,7 @@ import { requireNotLocked } from 'src/family/family-membership.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { getFamilyUploaderIds, isPersonalList } from 'src/family/family-scope.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
@@ -296,7 +297,14 @@ export class AssetService extends BaseService {
     }
 
     if (favorite) {
-      await this.assetRepository.update({ id: targetId, isFavorite: sourceAsset.isFavorite });
+      if (isFamilyEnabled()) {
+        // family fork: the caller's own bookmark carries over, not a shared flag
+        const bookmarks = await this.familyRepository.getFavoriteAssetIds(auth.user.id, [sourceId]);
+        const marked = bookmarks.has(sourceId);
+        await this.familyRepository.setFavorites(auth.user.id, [targetId], marked);
+      } else {
+        await this.assetRepository.update({ id: targetId, isFavorite: sourceAsset.isFavorite });
+      }
     }
 
     if (sidecar) {

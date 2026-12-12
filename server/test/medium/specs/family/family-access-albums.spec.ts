@@ -973,9 +973,14 @@ describe('round nine', () => {
       comment: 'on photo',
     } as any);
     await s.activity.create(f.bobAuth, { albumId: album.id, type: 'comment', comment: 'on album' } as any);
-    const texts = async (auth: Auth) =>
-      (await s.activity.getAll(auth, { albumId: album.id })).map(({ comment }) => comment);
-    expect((await texts(f.annAuth)).toSorted()).toEqual(['on album', 'on photo']);
+    const texts = async (auth: Auth) => {
+      const rows = await s.activity.getAll(auth, { albumId: album.id });
+      return rows.map(({ comment }) => comment);
+    };
+    expect((await texts(f.annAuth)).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([
+      'on album',
+      'on photo',
+    ]);
 
     // the uploader hides it (a Hidden photo with no still stays theirs alone)
     await defaultDatabase
@@ -990,7 +995,10 @@ describe('round nine', () => {
       s.activity.create(f.carolAuth, { albumId: album.id, assetId: asset.id, type: 'comment', comment: 'x' } as any),
     ).rejects.toThrow();
     // the uploader still sees theirs
-    expect((await texts(f.annAuth)).toSorted()).toEqual(['on album', 'on photo']);
+    expect((await texts(f.annAuth)).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([
+      'on album',
+      'on photo',
+    ]);
   });
 
   it('sends no id of another member’s trashed photo in an album association removal', async () => {

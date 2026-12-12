@@ -4,6 +4,7 @@ import { mapAsset } from 'src/dtos/asset-response.dto.js';
 import { JobCreateDto } from 'src/dtos/job.dto.js';
 import { AssetType, AssetVisibility, IntegrityReport, JobName, JobStatus, ManualJobName } from 'src/enum.js';
 import { getUploadRecipients } from 'src/family/family-scope.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { ArgsOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem } from 'src/types.js';
@@ -100,6 +101,12 @@ export class JobService extends BaseService {
   }
 
   /** Queue follow up jobs */
+  /** The owner's own bookmark of a photo (favorites are personal in a family). */
+  private async isBookmarked(userId: string, assetId: string) {
+    const bookmarks = await this.familyRepository.getFavoriteAssetIds(userId, [assetId]);
+    return bookmarks.has(assetId);
+  }
+
   private async onDone(item: JobItem) {
     switch (item.name) {
       case JobName.SidecarCheck: {
@@ -142,6 +149,8 @@ export class JobService extends BaseService {
               livePhotoVideoId = null;
             }
           }
+          // family fork: the owner's own bookmark, not the shared flag
+          const isFavorite = isFamilyEnabled() ? await this.isBookmarked(asset.ownerId, asset.id) : asset.isFavorite;
           this.websocketRepository.clientSend('AssetEditReadyV2', asset.ownerId, {
             asset: {
               id: asset.id,
@@ -156,7 +165,7 @@ export class JobService extends BaseService {
               duration: asset.duration,
               type: asset.type,
               deletedAt: asset.deletedAt,
-              isFavorite: asset.isFavorite,
+              isFavorite,
               visibility: asset.visibility,
               livePhotoVideoId,
               stackId: asset.stackId,
@@ -203,58 +212,70 @@ export class JobService extends BaseService {
           this.websocketRepository.clientSend('on_upload_success', recipients, mapAsset(final));
           if (final.exifInfo) {
             const exif = final.exifInfo;
-            this.websocketRepository.clientSend('AssetUploadReadyV2', recipients, {
-              // TODO remove `on_upload_success` and then modify the query to select only the required fields)
-              asset: {
-                id: final.id,
-                ownerId: final.ownerId,
-                originalFileName: final.originalFileName,
-                thumbhash: final.thumbhash ? hexOrBufferToBase64(final.thumbhash) : null,
-                checksum: hexOrBufferToBase64(final.checksum),
-                fileCreatedAt: final.fileCreatedAt,
-                fileModifiedAt: final.fileModifiedAt,
-                createdAt: final.createdAt,
-                localDateTime: final.localDateTime,
-                duration: final.duration,
-                type: final.type,
-                deletedAt: final.deletedAt,
-                isFavorite: final.isFavorite,
-                visibility: final.visibility,
-                livePhotoVideoId: final.livePhotoVideoId,
-                stackId: final.stackId,
-                libraryId: final.libraryId,
-                width: final.width,
-                height: final.height,
-                isEdited: final.isEdited,
-              },
-              exif: {
-                assetId: exif.assetId,
-                description: exif.description,
-                exifImageWidth: exif.exifImageWidth,
-                exifImageHeight: exif.exifImageHeight,
-                fileSizeInByte: exif.fileSizeInByte,
-                orientation: exif.orientation,
-                dateTimeOriginal: exif.dateTimeOriginal ? new Date(exif.dateTimeOriginal) : null,
-                modifyDate: exif.modifyDate ? new Date(exif.modifyDate) : null,
-                timeZone: exif.timeZone,
-                latitude: exif.latitude,
-                longitude: exif.longitude,
-                projectionType: exif.projectionType,
-                city: exif.city,
-                state: exif.state,
-                country: exif.country,
-                make: exif.make,
-                model: exif.model,
-                lensModel: exif.lensModel,
-                fNumber: exif.fNumber,
-                focalLength: exif.focalLength,
-                iso: exif.iso,
-                exposureTime: exif.exposureTime,
-                profileDescription: exif.profileDescription,
-                rating: exif.rating,
-                fps: exif.fps,
-              },
-            });
+            // family fork: favorites are personal. The uploader's own tabs get their own bookmark; everyone else
+            // gets false, never the uploader's choice
+            const ownerFavorite = isFamilyEnabled()
+              ? await this.isBookmarked(final.ownerId, final.id)
+              : final.isFavorite;
+            const peers = Array.isArray(recipients) ? recipients.filter((id) => id !== final.ownerId) : [];
+            const audiences: { to: string | string[]; isFavorite: boolean }[] = [
+              { to: final.ownerId, isFavorite: ownerFavorite },
+              ...(peers.length > 0 ? [{ to: peers, isFavorite: false }] : []),
+            ];
+            for (const audience of audiences) {
+              this.websocketRepository.clientSend('AssetUploadReadyV2', audience.to, {
+                // TODO remove `on_upload_success` and then modify the query to select only the required fields)
+                asset: {
+                  id: final.id,
+                  ownerId: final.ownerId,
+                  originalFileName: final.originalFileName,
+                  thumbhash: final.thumbhash ? hexOrBufferToBase64(final.thumbhash) : null,
+                  checksum: hexOrBufferToBase64(final.checksum),
+                  fileCreatedAt: final.fileCreatedAt,
+                  fileModifiedAt: final.fileModifiedAt,
+                  createdAt: final.createdAt,
+                  localDateTime: final.localDateTime,
+                  duration: final.duration,
+                  type: final.type,
+                  deletedAt: final.deletedAt,
+                  isFavorite: audience.isFavorite,
+                  visibility: final.visibility,
+                  livePhotoVideoId: final.livePhotoVideoId,
+                  stackId: final.stackId,
+                  libraryId: final.libraryId,
+                  width: final.width,
+                  height: final.height,
+                  isEdited: final.isEdited,
+                },
+                exif: {
+                  assetId: exif.assetId,
+                  description: exif.description,
+                  exifImageWidth: exif.exifImageWidth,
+                  exifImageHeight: exif.exifImageHeight,
+                  fileSizeInByte: exif.fileSizeInByte,
+                  orientation: exif.orientation,
+                  dateTimeOriginal: exif.dateTimeOriginal ? new Date(exif.dateTimeOriginal) : null,
+                  modifyDate: exif.modifyDate ? new Date(exif.modifyDate) : null,
+                  timeZone: exif.timeZone,
+                  latitude: exif.latitude,
+                  longitude: exif.longitude,
+                  projectionType: exif.projectionType,
+                  city: exif.city,
+                  state: exif.state,
+                  country: exif.country,
+                  make: exif.make,
+                  model: exif.model,
+                  lensModel: exif.lensModel,
+                  fNumber: exif.fNumber,
+                  focalLength: exif.focalLength,
+                  iso: exif.iso,
+                  exposureTime: exif.exposureTime,
+                  profileDescription: exif.profileDescription,
+                  rating: exif.rating,
+                  fps: exif.fps,
+                },
+              });
+            }
           }
         }
 

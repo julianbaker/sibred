@@ -143,22 +143,22 @@ describe('family photo edits', () => {
     const setupResult = setup();
     const { admin, member, asset } = await newFamily(setupResult);
     setupResult.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
-    const favoritesOf = async (userId: string) =>
-      (
-        await setupResult.ctx.database
-          .selectFrom('family_asset_favorite')
-          .select('assetId')
-          .where('userId', '=', userId)
-          .execute()
-      ).map(({ assetId }) => assetId);
-    const storedFlag = async () =>
-      (
-        await setupResult.ctx.database
-          .selectFrom('asset')
-          .select('isFavorite')
-          .where('id', '=', asset.id)
-          .executeTakeFirstOrThrow()
-      ).isFavorite;
+    const favoritesOf = async (userId: string) => {
+      const rows = await setupResult.ctx.database
+        .selectFrom('family_asset_favorite')
+        .select('assetId')
+        .where('userId', '=', userId)
+        .execute();
+      return rows.map(({ assetId }) => assetId);
+    };
+    const storedFlag = async () => {
+      const row = await setupResult.ctx.database
+        .selectFrom('asset')
+        .select('isFavorite')
+        .where('id', '=', asset.id)
+        .executeTakeFirstOrThrow();
+      return row.isFavorite;
+    };
 
     // the member favorites the admin's photo: allowed, and only they see it
     await setupResult.sut.update(factory.auth({ user: member }), asset.id, { isFavorite: true });
