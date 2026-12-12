@@ -1,6 +1,6 @@
 import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
 import { Observable, mergeMap } from 'rxjs';
-import { familyApplyFavorites, familyMaskMotionIds } from 'src/family/family-favorites.js';
+import { familyApplyFavorites, familyMaskMotionIds, familyMaskStackSummaries } from 'src/family/family-favorites.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AuthenticatedRequest } from 'src/middleware/auth.guard.js';
@@ -20,6 +20,7 @@ export class FamilyFavoritesInterceptor implements NestInterceptor {
       mergeMap(async (body) => {
         await familyApplyFavorites({ family: this.family }, auth, body);
         await familyMaskMotionIds({ family: this.family }, auth, body);
+        await familyMaskStackSummaries({ family: this.family }, auth, body);
         return body;
       }),
     );

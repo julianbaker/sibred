@@ -1192,6 +1192,27 @@ export class FamilyRepository {
     return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
   }
 
+  /** Stack primaries readers can't read (trashed, Hidden or Locked), with their uploader. */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async getUnreadableStackPrimaries(assetIds: string[]): Promise<Map<string, string>> {
+    if (assetIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await this.db
+      .selectFrom('asset')
+      .select(['asset.id', 'asset.ownerId'])
+      .where('asset.id', '=', anyUuid(assetIds))
+      .where((eb) =>
+        eb.or([
+          eb('asset.deletedAt', 'is not', null),
+          eb('asset.visibility', 'in', [AssetVisibility.Locked, AssetVisibility.Hidden]),
+        ]),
+      )
+      .execute();
+    return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
+  }
+
   /** Personal favorites: which of these photos this user has marked. */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   async getFavoriteAssetIds(userId: string, assetIds: string[]): Promise<Set<string>> {

@@ -613,13 +613,64 @@ from
 where
   "album_asset_audit"."id" < $1
   and "album_asset_audit"."id" > $2
+  and (
+    not exists (
+      select
+        1 as "one"
+      from
+        "asset"
+      where
+        "asset"."id" = "album_asset_audit"."assetId"
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "asset"
+      where
+        "asset"."id" = "album_asset_audit"."assetId"
+        and (
+          (
+            "asset"."deletedAt" is null
+            or "asset"."ownerId" = $3
+          )
+          and (
+            "asset"."ownerId" = $4
+            or not exists (
+              select
+                1 as "one"
+              from
+                "family_member" as "uploader"
+              where
+                "uploader"."userId" = "asset"."ownerId"
+            )
+            or (
+              "asset"."visibility" in ($5, $6)
+              or (
+                "asset"."visibility" = $7
+                and exists (
+                  select
+                    1 as "one"
+                  from
+                    "asset" as "still"
+                  where
+                    "still"."livePhotoVideoId" = "asset"."id"
+                    and "still"."deletedAt" is null
+                    and "still"."visibility" in ($8, $9)
+                )
+              )
+            )
+          )
+        )
+    )
+  )
   and "albumId" in (
     select
       "album_user"."albumId" as "id"
     from
       "album_user"
     where
-      "album_user"."userId" = $3
+      "album_user"."userId" = $10
   )
 order by
   "album_asset_audit"."id" asc
@@ -760,12 +811,26 @@ select
   "asset"."deletedAt",
   "asset"."visibility",
   "asset"."duration",
-  "asset"."livePhotoVideoId",
   "asset"."stackId",
   "asset"."libraryId",
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
+  (
+    select
+      v.id
+    from
+      asset as v
+    where
+      v.id = asset."livePhotoVideoId"
+      and (
+        (
+          v."deletedAt" is null
+          and v.visibility != 'locked'
+        )
+        or v."ownerId" = $1
+      )
+  ) as "livePhotoVideoId",
   exists (
     select
       1 as "one"
@@ -773,15 +838,15 @@ select
       "family_asset_favorite"
     where
       "family_asset_favorite"."assetId" = "asset"."id"
-      and "family_asset_favorite"."userId" = $1
+      and "family_asset_favorite"."userId" = $2
   ) as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" > $3
-  and "ownerId" = $4
+  "asset"."updateId" < $3
+  and "asset"."updateId" > $4
+  and "ownerId" = $5
 order by
   "asset"."updateId" asc
 
@@ -952,6 +1017,39 @@ where
     where
       "user"."id" = $3
   )
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $4
+    )
+    and (
+      "asset"."ownerId" = $5
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($6, $7)
+        or (
+          "asset"."visibility" = $8
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($9, $10)
+          )
+        )
+      )
+    )
+  )
 order by
   "asset_face"."updateId" asc
 
@@ -1100,15 +1198,25 @@ from
 where
   "memory_asset_audit"."id" < $1
   and "memory_asset_audit"."id" > $2
-  and exists (
-    select
-      1 as "one"
-    from
-      "asset"
-    where
-      "asset"."id" = "memory_asset_audit"."assetId"
-      and "asset"."deletedAt" is null
-      and "asset"."visibility" in ($3, $4)
+  and (
+    not exists (
+      select
+        1 as "one"
+      from
+        "asset"
+      where
+        "asset"."id" = "memory_asset_audit"."assetId"
+    )
+    or exists (
+      select
+        1 as "one"
+      from
+        "asset"
+      where
+        "asset"."id" = "memory_asset_audit"."assetId"
+        and "asset"."deletedAt" is null
+        and "asset"."visibility" in ($3, $4)
+    )
   )
   and "memoryId" in (
     select

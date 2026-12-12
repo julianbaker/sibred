@@ -4,37 +4,39 @@ import { InjectKysely } from 'nestjs-kysely';
 import { AssetVisibility } from 'src/enum.js';
 import { familyReadablePhoto } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
-import { anyUuid } from 'src/utils/database.js';
+import { anyUuid, readableMotionId } from 'src/utils/database.js';
 
-const builder = (db: Kysely<DB>) =>
+// family fork: a still names its motion file (and so its size) only while the downloader may read it
+const builder = (db: Kysely<DB>, viewerId: string) =>
   db
     .selectFrom('asset')
     .innerJoin('asset_exif', 'assetId', 'id')
-    .select(['asset.id', 'asset.livePhotoVideoId', 'asset_exif.fileSizeInByte as size'])
+    .select(['asset.id', 'asset_exif.fileSizeInByte as size'])
+    .select(readableMotionId(viewerId))
     .where('asset.deletedAt', 'is', null);
 
 @Injectable()
 export class DownloadRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
-  downloadAssetIds(ids: string[]) {
-    return builder(this.db).where('asset.id', '=', anyUuid(ids)).stream();
+  downloadAssetIds(ids: string[], viewerId: string) {
+    return builder(this.db, viewerId).where('asset.id', '=', anyUuid(ids)).stream();
   }
 
-  downloadMotionAssetIds(ids: string[]) {
-    return builder(this.db).select(['asset.originalPath']).where('asset.id', '=', anyUuid(ids)).stream();
+  downloadMotionAssetIds(ids: string[], viewerId: string) {
+    return builder(this.db, viewerId).select(['asset.originalPath']).where('asset.id', '=', anyUuid(ids)).stream();
   }
 
-  downloadAlbumId(albumId: string, viewerId?: string) {
-    return builder(this.db)
+  downloadAlbumId(albumId: string, viewerId: string, family?: boolean) {
+    return builder(this.db, viewerId)
       .innerJoin('album_asset', 'asset.id', 'album_asset.assetId')
       .where('album_asset.albumId', '=', albumId)
-      .$if(!!viewerId, (qb) => qb.where(familyReadablePhoto(viewerId!)))
+      .$if(!!family, (qb) => qb.where(familyReadablePhoto(viewerId)))
       .stream();
   }
 
-  downloadUserId(userId: string) {
-    return builder(this.db)
+  downloadUserId(userId: string, viewerId: string) {
+    return builder(this.db, viewerId)
       .where('asset.ownerId', '=', userId)
       .where('asset.visibility', '!=', AssetVisibility.Hidden)
       .stream();

@@ -28,7 +28,7 @@ describe(ActivityService.name, () => {
 
       await expect(sut.getAll(AuthFactory.create({ id: userId }), { assetId, albumId })).resolves.toEqual([]);
 
-      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: undefined });
+      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: undefined, viewerId: userId });
     });
 
     it('should filter by type=like', async () => {
@@ -41,20 +41,20 @@ describe(ActivityService.name, () => {
         sut.getAll(AuthFactory.create({ id: userId }), { assetId, albumId, type: ReactionType.LIKE }),
       ).resolves.toEqual([]);
 
-      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: true });
+      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: true, viewerId: userId });
     });
 
     it('should filter by type=comment', async () => {
-      const [albumId, assetId] = newUuids();
+      const [albumId, assetId, userId] = newUuids();
 
       mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([albumId]));
       mocks.activity.search.mockResolvedValue([]);
 
-      await expect(sut.getAll(AuthFactory.create(), { assetId, albumId, type: ReactionType.COMMENT })).resolves.toEqual(
-        [],
-      );
+      await expect(
+        sut.getAll(AuthFactory.create({ id: userId }), { assetId, albumId, type: ReactionType.COMMENT }),
+      ).resolves.toEqual([]);
 
-      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: false });
+      expect(mocks.activity.search).toHaveBeenCalledWith({ assetId, albumId, isLiked: false, viewerId: userId });
     });
   });
 
@@ -73,6 +73,11 @@ describe(ActivityService.name, () => {
   });
 
   describe('addComment', () => {
+    beforeEach(() => {
+      // the photo itself is readable by the writer
+      mocks.access.asset.checkOwnerAccess.mockImplementation((_user, ids) => Promise.resolve(ids));
+    });
+
     it('should require access to the album', async () => {
       const [albumId, assetId] = newUuids();
 

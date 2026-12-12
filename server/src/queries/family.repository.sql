@@ -371,6 +371,19 @@ where
     or "asset"."visibility" = $2
   )
 
+-- FamilyRepository.getUnreadableStackPrimaries
+select
+  "asset"."id",
+  "asset"."ownerId"
+from
+  "asset"
+where
+  "asset"."id" = any ($1::uuid[])
+  and (
+    "asset"."deletedAt" is not null
+    or "asset"."visibility" in ($2, $3)
+  )
+
 -- FamilyRepository.getFavoriteAssetIds
 select
   "assetId"

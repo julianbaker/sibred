@@ -147,3 +147,31 @@ export const familyMaskMotionIds = async (
     }
   }
 };
+
+/**
+A photo's stack summary names the stack's primary photo. When readers can't read that primary (trashed, Hidden or
+Locked), the summary would hand out its id, so it is left off; the uploader of the primary keeps it.
+*/
+export const familyMaskStackSummaries = async (
+  deps: Pick<Deps, 'family'>,
+  auth: AuthDto | undefined,
+  body: unknown,
+): Promise<void> => {
+  if (!isFamilyEnabled() || !auth?.user) {
+    return;
+  }
+  const assets = collectAssetResponses(body) as (FavoriteCarrier & {
+    stack?: { primaryAssetId?: string } | null;
+  })[];
+  const primaryIds = [...new Set(assets.map(({ stack }) => stack?.primaryAssetId).filter((id): id is string => !!id))];
+  if (primaryIds.length === 0) {
+    return;
+  }
+  const unreadable = await deps.family.getUnreadableStackPrimaries(primaryIds);
+  for (const asset of assets) {
+    const primaryId = asset.stack?.primaryAssetId;
+    if (primaryId && unreadable.has(primaryId) && unreadable.get(primaryId) !== auth.user.id) {
+      asset.stack = null;
+    }
+  }
+};
