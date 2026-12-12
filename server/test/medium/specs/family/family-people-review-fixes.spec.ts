@@ -724,4 +724,39 @@ describe('a forced rebuild against a concurrent edit', () => {
     const stars = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
     expect(stars).toEqual([{ userId: admin.id, personGroupId: target }]);
   });
+  it('a merge and a face being moved to the target do not deadlock', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const target = await repo.createPerson(familyId, { name: 'Amy' });
+    const source = await repo.createPerson(familyId, { name: 'Amy B' });
+    const { faceId } = await addFace(ctx, { ownerId: admin.id, personGroupId: source });
+
+    // the move locks the face first and asks for the target's person_group only after the merge has started
+    let proceed!: () => void;
+    const go = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const faceLocked = new Promise<void>((resolve) => (locked = resolve));
+    const moving = db.transaction().execute(async (trx) => {
+      await trx.selectFrom('asset_face').select('id').where('id', '=', faceId).forUpdate().execute();
+      locked();
+      await go;
+      await trx.updateTable('asset_face').set({ personGroupId: target }).where('id', '=', faceId).execute();
+    });
+    await faceLocked;
+
+    const merging = family.mergeFamilyPeople(familyId, target, [source], () => ({ values: {}, relations: [] }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    proceed();
+    const results = await Promise.allSettled([moving, merging]);
+
+    expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    const face = await db
+      .selectFrom('asset_face')
+      .select('personGroupId')
+      .where('id', '=', faceId)
+      .executeTakeFirstOrThrow();
+    expect(face.personGroupId).toBe(target);
+  });
 });

@@ -1903,6 +1903,18 @@ export class FamilyRepository {
         .orderBy('personGroupId')
         .forUpdate()
         .execute();
+      // the sources' faces first, in id order: moving a face locks the face and then needs its new person's
+      // person_group row, so a merge that held the person_group rows and then waited on a face would deadlock with it
+      const sourceGroups = locked.map((row) => row.personGroupId).filter((id) => id !== targetId);
+      if (sourceGroups.length > 0) {
+        await trx
+          .selectFrom('asset_face')
+          .select('asset_face.id')
+          .where('asset_face.personGroupId', '=', anyUuid(sourceGroups))
+          .orderBy('asset_face.id')
+          .forUpdate()
+          .execute();
+      }
       // then their person_group rows, in id order (the order a cleanup uses): a star or a face being assigned takes a
       // share lock on the person_group row, so once these are ours nothing new lands on a person being merged
       if (locked.length > 0) {

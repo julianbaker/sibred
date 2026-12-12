@@ -332,6 +332,39 @@ describe('imported face regions on re-extraction', () => {
     expect(after.faceAssetId).toBe(face.id);
   });
 
+  it('keeps a cover a member picked while the photo was being read again', async () => {
+    const { sut, ctx } = setup(MetadataService);
+    const { admin } = await newFamily(ctx);
+    const { asset } = await ctx.newAsset({ ownerId: admin.id });
+    const { asset: other } = await ctx.newAsset({ ownerId: admin.id });
+    await run(sut, admin.id, asset.id, asset.originalPath);
+    const person = await db.selectFrom('family_person').select('personGroupId').executeTakeFirstOrThrow();
+    const picked = await addFace(ctx, { ownerId: admin.id, personGroupId: person.personGroupId });
+    expect(other.id).toBeDefined();
+    // the old face is the cover when the read starts; a member picks another face before the cover is written
+    const faces = await db
+      .selectFrom('asset_face')
+      .select(['id', 'sourceType', 'personGroupId'])
+      .where('assetId', '=', asset.id)
+      .execute();
+    await db.updateTable('family_person').set({ faceAssetId: faces[0].id }).execute();
+    const family = ctx.get(FamilyRepository);
+    const originalSet = family.setPersonCover.bind(family);
+    vi.spyOn(family, 'setPersonCover').mockImplementation(async (id, faceId, options) => {
+      // a member's choice lands just before the repair writes
+      await originalSet(id, picked.faceId);
+      return originalSet(id, faceId, options);
+    });
+
+    await (sut as any).applyTaggedFaces(
+      { id: asset.id, ownerId: admin.id, clusterGroupId: 'x', faces, originalPath: asset.originalPath },
+      tags,
+    );
+
+    const after = await db.selectFrom('family_person').select('faceAssetId').executeTakeFirstOrThrow();
+    expect(after.faceAssetId).toBe(picked.faceId);
+  });
+
   it('does not match a name to an existing person, or save a face, from a Locked photo', async () => {
     const { sut, ctx } = setup(MetadataService);
     const { familyId, admin } = await newFamily(ctx);

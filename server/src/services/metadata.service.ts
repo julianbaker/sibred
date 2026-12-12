@@ -1031,7 +1031,8 @@ export class MetadataService extends BaseService {
     for (const personGroupId of coverOwners) {
       const replacement = facesToAdd.find((face) => face.personGroupId === personGroupId);
       if (replacement) {
-        await familyPeople.changeCover(personGroupId, replacement.id!);
+        // deleting the old face emptied the cover, so "still empty" means nobody picked one meanwhile
+        await familyPeople.changeCover(personGroupId, replacement.id!, { onlyIfEmpty: true });
       }
     }
     const affected = new Set<string>([
