@@ -39,6 +39,7 @@ import { SystemMetadataRepository } from 'src/repositories/system-metadata.repos
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
+import { ActivityService } from 'src/services/activity.service.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { DownloadService } from 'src/services/download.service.js';
@@ -108,6 +109,7 @@ const setup = () => {
     access: ctx.get(AccessRepository),
     notifications: make(NotificationService),
     assets: make(AssetService).sut as AssetService,
+    activity: make(ActivityService).sut as ActivityService,
   };
 };
 
@@ -140,6 +142,7 @@ const newFamily = async (s: Setup) => {
     annAuth: factory.auth({ user: ann }),
     bobAuth: factory.auth({ user: bob }),
     viewerAuth: factory.auth({ user: viewer }),
+    carolAuth: factory.auth({ user: carol }),
   };
 };
 
@@ -597,7 +600,7 @@ describe('album covers and Hidden photos in albums', () => {
 
     const sent = jobs.queue.mock.calls.map(([job]) => job).find(({ name }) => name === JobName.SendMail);
     expect((sent?.data as any).imageAttachments).toBeUndefined();
-    expect((sent?.data as any).albumId).toBe(album.id);
+    expect((sent?.data as any).albumMail).toEqual({ kind: 'album-invite', version: 2, albumId: album.id });
 
     // the album goes private while the invite waits: nothing is stored or sent
     await s.familyAlbums.makePrivate(f.bobAuth, album.id);
@@ -901,5 +904,138 @@ describe('round six', () => {
     ids.push(asset.id);
 
     expect(await s.ctx.get(AlbumRepository).firstValidCover(ids)).toBe(asset.id);
+  });
+});
+
+describe('round nine', () => {
+  const syncFamily = async () => {
+    const sync = new SyncTestContext(defaultDatabase);
+    const family = newMediumService(FamilyService, { database: defaultDatabase, real, mock });
+    const { user: admin } = await sync.newUser({ isAdmin: true });
+    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+    await family.sut.create(adminAuth, {});
+    const { auth, user } = await sync.newSyncAuthUser();
+    await family.sut.addMember(adminAuth, { userId: user.id, role: FamilyRole.Member });
+    return { sync, admin, auth, user };
+  };
+
+  it('leaves a Locked motion file out of a download manifest, with its size', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Locked });
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.ann.id, livePhotoVideoId: video.id });
+    for (const { id } of [video, still]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon', fileSizeInByte: 100 });
+    }
+
+    const info = await s.downloads.getDownloadInfo(f.bobAuth, { assetIds: [still.id] });
+    expect(info.archives.flatMap(({ assetIds }) => assetIds)).toEqual([still.id]);
+    expect(info.totalSize).toBe(100);
+  });
+
+  it('syncs a personal still without the id of another uploader’s trashed motion file', async () => {
+    const { sync, admin, auth, user } = await syncFamily();
+    const { asset: video } = await sync.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Hidden });
+    const { asset: still } = await sync.newAsset({ ownerId: user.id, livePhotoVideoId: video.id });
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', video.id).execute();
+
+    const response = await sync.syncStream(auth, [SyncRequestType.AssetsV2]);
+    const row = response.find((item: any) => item.type === SyncEntityType.AssetV2) as any;
+    expect(row.data.id).toBe(still.id);
+    expect(row.data.livePhotoVideoId).toBeNull();
+  });
+
+  it('reads an upload event’s photo once, with its motion id only while readable', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const assets = s.ctx.get(AssetRepository);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Hidden });
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.ann.id, livePhotoVideoId: video.id });
+    await s.ctx.newExif({ assetId: still.id, make: 'Canon' });
+
+    expect((await assets.getForUploadEvent(still.id))?.livePhotoVideoId).toBe(video.id);
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', video.id).execute();
+    expect((await assets.getForUploadEvent(still.id))?.livePhotoVideoId).toBeNull();
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', still.id).execute();
+    expect(await assets.getForUploadEvent(still.id)).toBeUndefined();
+  });
+
+  it('keeps comments on a photo that became unreadable out of activity, and refuses new ones', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id }, [asset.id]);
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+    await s.activity.create(f.bobAuth, {
+      albumId: album.id,
+      assetId: asset.id,
+      type: 'comment',
+      comment: 'on photo',
+    } as any);
+    await s.activity.create(f.bobAuth, { albumId: album.id, type: 'comment', comment: 'on album' } as any);
+    const texts = async (auth: Auth) => {
+      const rows = await s.activity.getAll(auth, { albumId: album.id });
+      return rows.map(({ comment }) => comment);
+    };
+    expect((await texts(f.annAuth)).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([
+      'on album',
+      'on photo',
+    ]);
+
+    // the uploader hides it (a Hidden photo with no still stays theirs alone)
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Hidden })
+      .where('id', '=', asset.id)
+      .execute();
+
+    expect(await texts(f.carolAuth)).toEqual(['on album']);
+    expect((await s.activity.getStatistics(f.carolAuth, { albumId: album.id })).comments).toBe(1);
+    await expect(
+      s.activity.create(f.carolAuth, { albumId: album.id, assetId: asset.id, type: 'comment', comment: 'x' } as any),
+    ).rejects.toThrow();
+    // the uploader still sees theirs
+    expect((await texts(f.annAuth)).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([
+      'on album',
+      'on photo',
+    ]);
+  });
+
+  it('sends no id of another member’s trashed photo in an album association removal', async () => {
+    const { sync, admin, auth, user } = await syncFamily();
+    const { album } = await sync.newAlbum({ ownerId: user.id });
+    const { asset: live } = await sync.newAsset({ ownerId: admin.id });
+    const { asset: gone } = await sync.newAsset({ ownerId: admin.id });
+    for (const { id } of [live, gone]) {
+      await sync.newAlbumAsset({ albumId: album.id, assetId: id });
+    }
+    await sync.get(AlbumRepository).removeAssetIds(album.id, [live.id, gone.id]);
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', gone.id).execute();
+
+    const response = await sync.syncStream(auth, [SyncRequestType.AlbumToAssetsV1]);
+    const ids = response
+      .filter((item: any) => item.type === SyncEntityType.AlbumToAssetDeleteV1)
+      .map((item: any) => item.data.assetId);
+    expect(ids).toEqual([live.id]);
+  });
+
+  it('leaves the stack summary off a child whose primary is trashed or Hidden', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: primary } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: child } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    for (const { id } of [primary, child]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+    }
+    await s.ctx.newStack({ ownerId: f.ann.id }, [primary.id, child.id]);
+
+    expect(((await s.assets.get(f.bobAuth, child.id)) as any).stack?.primaryAssetId).toBe(primary.id);
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Hidden })
+      .where('id', '=', primary.id)
+      .execute();
+    expect(((await s.assets.get(f.bobAuth, child.id)) as any).stack).toBeNull();
+    expect(((await s.assets.get(f.annAuth, child.id)) as any).stack?.primaryAssetId).toBe(primary.id);
   });
 });

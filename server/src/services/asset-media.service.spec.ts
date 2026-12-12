@@ -337,6 +337,27 @@ describe(AssetMediaService.name, () => {
 
       expect(mocks.asset.create).not.toHaveBeenCalled();
     });
+
+    it("stores an upload's favorite as the uploader's own bookmark, not on the shared photo", async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: FamilyRole.Member });
+      mocks.asset.create.mockResolvedValue(assetEntity);
+
+      await sut.uploadAsset(authStub.user1, { ...createDto, isFavorite: true }, file);
+
+      expect(mocks.asset.create).toHaveBeenCalledWith(expect.objectContaining({ isFavorite: false }));
+      expect(mocks.family.setFavorites).toHaveBeenCalledWith(authStub.user1.user.id, [assetEntity.id], true);
+    });
+
+    it('writes no bookmark for an upload that is not a favorite', async () => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: FamilyRole.Member });
+      mocks.asset.create.mockResolvedValue(assetEntity);
+
+      await sut.uploadAsset(authStub.user1, { ...createDto, isFavorite: false }, file);
+
+      expect(mocks.family.setFavorites).not.toHaveBeenCalled();
+    });
   });
 
   describe('uploadAsset', () => {

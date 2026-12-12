@@ -128,6 +128,17 @@ export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string
     .$castTo<boolean>();
 }
 
+/**
+family fork: a still names its motion file only while that file is live and not Locked; its own uploader always
+sees it. For any query that selects asset rows (sync, downloads, timelines).
+*/
+export const readableMotionId = (viewerId: string) =>
+  sql<
+    string | null
+  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${viewerId}))`.as(
+    'livePhotoVideoId',
+  );
+
 export function withDefaultVisibility<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
   return qb.where('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]);
 }

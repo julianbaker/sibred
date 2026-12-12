@@ -682,6 +682,47 @@ describe(AssetService.name, () => {
     });
   });
 
+  describe('copy', () => {
+    afterEach(() => {
+      delete process.env.IMMICH_FAMILY_ENABLED;
+    });
+
+    // eslint-disable-next-line unicorn/consistent-function-scoping
+    const copyFavorite = async (rawFlag: boolean, marked: boolean) => {
+      process.env.IMMICH_FAMILY_ENABLED = 'true';
+      const source = AssetFactory.create({ isFavorite: rawFlag });
+      const target = AssetFactory.create();
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([source.id, target.id]));
+      mocks.asset.getForCopy.mockResolvedValueOnce({ id: source.id, stackId: null, files: [] } as never);
+      mocks.asset.getForCopy.mockResolvedValueOnce({ id: target.id, stackId: null, files: [] } as never);
+      mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set(marked ? [source.id] : []));
+      await sut.copy(authStub.admin, {
+        sourceId: source.id,
+        targetId: target.id,
+        albums: false,
+        sidecar: false,
+        sharedLinks: false,
+        stack: false,
+        favorite: true,
+      });
+      return { source, target };
+    };
+
+    it("copies the caller's bookmark to the target in a family, not the shared flag", async () => {
+      const { target } = await copyFavorite(false, true);
+
+      expect(mocks.family.setFavorites).toHaveBeenCalledWith(authStub.admin.user.id, [target.id], true);
+      expect(mocks.asset.update).not.toHaveBeenCalled();
+    });
+
+    it('does not copy a stale flag on the source in a family', async () => {
+      const { target } = await copyFavorite(true, false);
+
+      expect(mocks.family.setFavorites).toHaveBeenCalledWith(authStub.admin.user.id, [target.id], false);
+      expect(mocks.asset.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('deleteAll', () => {
     it('should require asset delete access for all ids', async () => {
       await expect(

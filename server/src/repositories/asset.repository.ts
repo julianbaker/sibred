@@ -40,6 +40,7 @@ import {
   hasPeople,
   inSharedAlbum,
   isFavoriteOf,
+  readableMotionId,
   removeUndefinedKeys,
   truncatedDate,
   unnest,
@@ -534,6 +535,34 @@ export class AssetRepository {
       .execute();
   }
 
+  /**
+  family fork: the photo as an upload event announces it, read once, right before sending: nothing if it is trashed
+  or no longer listed (Timeline, Archive), and its motion file's id only while that file is live and not Locked.
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async getForUploadEvent(id: string) {
+    const row = await this.db
+      .selectFrom('asset')
+      .selectAll('asset')
+      .select(withFacesAndPeople({}))
+      .select(withTags)
+      .$call(withExif)
+      .select(
+        sql<boolean>`exists (select 1 from asset as v where v.id = asset."livePhotoVideoId" and v."deletedAt" is null and v.visibility != 'locked')`.as(
+          'motionReadable',
+        ),
+      )
+      .where('asset.id', '=', asUuid(id))
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
+      .executeTakeFirst();
+    if (!row) {
+      return;
+    }
+    const { motionReadable, ...asset } = row;
+    return { ...asset, livePhotoVideoId: motionReadable ? asset.livePhotoVideoId : null };
+  }
+
   @GenerateSql({ params: [DummyValue.UUID] })
   async deleteAll(ownerId: string): Promise<void> {
     await this.db.deleteFrom('asset').where('ownerId', '=', ownerId).execute();
@@ -850,12 +879,8 @@ export class AssetRepository {
             'asset.deletedAt',
             // family fork: really in the trash; an offline external-library photo also has a deletedAt (the app's Trash)
             sql<boolean>`asset."status" = ${AssetStatus.Trashed}`.as('inTrash'),
-            // family fork: the motion file's id only while that file is live and not Locked, as readers see it (its owner always)
-            sql<
-              string | null
-            >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${auth.user.id}))`.as(
-              'livePhotoVideoId',
-            ),
+            // family fork: the motion file's id only while that file is live and not Locked (its owner always)
+            readableMotionId(auth.user.id),
             sql`extract(epoch from (asset."localDateTime" AT TIME ZONE 'UTC' - asset."fileCreatedAt" at time zone 'UTC'))::real / 3600`.as(
               'localOffsetHours',
             ),

@@ -34,6 +34,9 @@ import { getExternalDomain } from 'src/utils/misc.js';
 import { isEqualObject } from 'src/utils/object.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
+const ALBUM_INVITE_SUBJECT = 'You have been added to a shared album - ';
+const ALBUM_UPDATE_SUBJECT = 'New media has been added to an album - ';
+
 @Injectable()
 export class NotificationService extends BaseService {
   private static albumUpdateEmailDelayMs = 300_000;
@@ -388,10 +391,10 @@ export class NotificationService extends BaseService {
       data: {
         recipientId: recipient.id,
         to: recipient.email,
-        subject: `You have been added to a shared album - ${album.albumName}`,
+        subject: `${ALBUM_INVITE_SUBJECT}${album.albumName}`,
         html,
         text,
-        albumId: album.id,
+        albumMail: { kind: 'album-invite', version: 2, albumId: album.id },
       },
     });
 
@@ -453,10 +456,10 @@ export class NotificationService extends BaseService {
       data: {
         recipientId: user.id,
         to: user.email,
-        subject: `New media has been added to an album - ${album.albumName}`,
+        subject: `${ALBUM_UPDATE_SUBJECT}${album.albumName}`,
         html,
         text,
-        albumId: album.id,
+        albumMail: { kind: 'album-update', version: 2, albumId: album.id },
       },
     });
 
@@ -475,21 +478,25 @@ export class NotificationService extends BaseService {
       return JobStatus.Skipped;
     }
 
-    // family fork: a mail that stored its attachment's file path was written before covers were resolved at sending
-    // time: it can't be authorized, so it is discarded
-    if (data.imageAttachments) {
+    // family fork: album mail is tagged (kind, version 2). One that looks like album mail but isn't, written by an
+    // older build (an album subject, a stored cover or attachment path), can't be authorized and is discarded.
+    // Signup and every other mail has none of these and goes on.
+    const storedByOlderBuild =
+      data.imageAttachments !== undefined || data.albumCover !== undefined || data.albumId !== undefined;
+    const albumSubject = data.subject.startsWith(ALBUM_INVITE_SUBJECT) || data.subject.startsWith(ALBUM_UPDATE_SUBJECT);
+    if (storedByOlderBuild || (albumSubject && data.albumMail?.version !== 2)) {
       return JobStatus.Skipped;
     }
 
-    // family fork: the mail waits in the queue; an album made private, a member removed or a cover trashed since is
-    // settled now, not when the mail was written
+    // the mail waits in the queue; an album made private, a member removed or a cover trashed since is settled now
     let imageAttachments: EmailImageAttachment[] | undefined;
-    if (data.albumId) {
-      if (!data.recipientId || !(await this.isOnAlbum(data.recipientId, data.albumId))) {
+    if (data.albumMail) {
+      const { albumId } = data.albumMail;
+      if (!data.recipientId || !(await this.isOnAlbum(data.recipientId, albumId))) {
         return JobStatus.Skipped;
       }
       await this.albumRepository.updateThumbnails();
-      const album = await this.albumRepository.getById(data.albumId);
+      const album = await this.albumRepository.getById(albumId);
       if (!album) {
         return JobStatus.Skipped;
       }

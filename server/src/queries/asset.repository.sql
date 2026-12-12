@@ -238,6 +238,83 @@ from
 where
   "asset"."id" = any ($1::uuid[])
 
+-- AssetRepository.getForUploadEvent
+select
+  "asset".*,
+  (
+    select
+      coalesce(json_agg(agg), '[]')
+    from
+      (
+        select
+          "asset_face".*,
+          "person" as "person"
+        from
+          "asset_face"
+          left join lateral (
+            select
+              "family_person"."personGroupId",
+              "family_person"."createdAt",
+              "family_person"."updatedAt",
+              "family_person"."updateId",
+              "family_person"."name",
+              case
+                when length("family_person"."birthDate") = 10 then "family_person"."birthDate"
+              end as "birthDate",
+              "family_person"."thumbnailPath",
+              "family_person"."isHidden",
+              "family_person"."color",
+              "family_person"."faceAssetId",
+              false as "isFavorite"
+            from
+              "family_person"
+            where
+              "family_person"."personGroupId" = "asset_face"."personGroupId"
+          ) as "person" on true
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+      ) as agg
+  ) as "faces",
+  (
+    select
+      coalesce(json_agg(agg), '[]')
+    from
+      (
+        select
+          "tag"."id",
+          "tag"."value",
+          "tag"."createdAt",
+          "tag"."updatedAt",
+          "tag"."color",
+          "tag"."parentId"
+        from
+          "tag"
+          inner join "tag_asset" on "tag"."id" = "tag_asset"."tagId"
+        where
+          "asset"."id" = "tag_asset"."assetId"
+      ) as agg
+  ) as "tags",
+  to_json("asset_exif") as "exifInfo",
+  exists (
+    select
+      1
+    from
+      asset as v
+    where
+      v.id = asset."livePhotoVideoId"
+      and v."deletedAt" is null
+      and v.visibility != 'locked'
+  ) as "motionReadable"
+from
+  "asset"
+  left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
+where
+  "asset"."id" = $1::uuid
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($2, $3)
+
 -- AssetRepository.deleteAll
 delete from "asset"
 where

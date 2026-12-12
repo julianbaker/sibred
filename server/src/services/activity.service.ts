@@ -24,6 +24,7 @@ export class ActivityService extends BaseService {
       albumId: dto.albumId,
       assetId: dto.level === ReactionLevel.ALBUM ? null : dto.assetId,
       isLiked: dto.type && dto.type === ReactionType.LIKE,
+      viewerId: auth.user.id,
     });
 
     // family fork: likes are anonymous (owner 2026-12-05): in a family album you see only your own like; the
@@ -37,11 +38,19 @@ export class ActivityService extends BaseService {
 
   async getStatistics(auth: AuthDto, dto: ActivityDto): Promise<ActivityStatisticsResponseDto> {
     await this.requireAccess({ auth, permission: Permission.AlbumRead, ids: [dto.albumId] });
-    return await this.activityRepository.getStatistics({ albumId: dto.albumId, assetId: dto.assetId });
+    return await this.activityRepository.getStatistics({
+      albumId: dto.albumId,
+      assetId: dto.assetId,
+      viewerId: auth.user.id,
+    });
   }
 
   async create(auth: AuthDto, dto: ActivityCreateDto): Promise<MaybeDuplicate<ActivityResponseDto>> {
     await this.requireAccess({ auth, permission: Permission.ActivityCreate, ids: [dto.albumId] });
+    // family fork: a comment or like on a photo needs that photo readable by the writer
+    if (dto.assetId) {
+      await this.requireAccess({ auth, permission: Permission.AssetRead, ids: [dto.assetId] });
+    }
 
     const common = {
       userId: auth.user.id,
@@ -59,6 +68,7 @@ export class ActivityService extends BaseService {
         // `null` will search for an album like
         assetId: dto.assetId ?? null,
         isLiked: true,
+        viewerId: auth.user.id,
       });
       isDuplicate = !!activity;
     }

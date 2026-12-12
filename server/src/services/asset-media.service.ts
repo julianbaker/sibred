@@ -28,6 +28,7 @@ import {
   StorageFolder,
 } from 'src/enum.js';
 import { requireNotLocked, requireNotRemoved } from 'src/family/family-membership.js';
+import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { UploadFile, UploadRequest } from 'src/types.js';
@@ -181,12 +182,18 @@ export class AssetMediaService extends BaseService {
         localDateTime: dto.fileCreatedAt,
 
         type: mimeTypes.assetType(file.originalPath),
-        isFavorite: dto.isFavorite,
+        // family fork: favorites are personal, kept apart from the photo (see below), never on the shared flag
+        isFavorite: isFamilyEnabled() ? false : dto.isFavorite,
         duration: dto.duration || null,
         visibility: dto.visibility ?? AssetVisibility.Timeline,
         livePhotoVideoId: dto.livePhotoVideoId,
         originalFileName: dto.filename || file.originalName,
       });
+
+      // family fork: the uploader's favorite is their own bookmark, as the favorites interceptor expects
+      if (isFamilyEnabled() && dto.isFavorite) {
+        await this.familyRepository.setFavorites(auth.user.id, [asset.id], true);
+      }
 
       if (dto.metadata?.length) {
         await this.assetRepository.upsertMetadata(asset.id, dto.metadata);
