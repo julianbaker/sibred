@@ -1231,6 +1231,10 @@ with
               )
           )
       )
+      -- lock the row first: after waiting for a picture job's write, the path read (and so reported for deletion)
+      -- is the one that is cleared, not the one before the write
+    for update of
+      p
   ),
   cleared as (
     update "family_person"

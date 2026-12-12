@@ -211,6 +211,43 @@ describe('the cover race', () => {
   );
 });
 
+describe('clearing a private cover while a picture job writes', () => {
+  it('reports the path that was written last, so no new file is left behind', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const cover = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    await repo.update(id, { faceAssetId: cover.faceId, thumbnailPath: '/old.jpeg' });
+
+    // the job has the row locked and is about to store its crop (the photo is already trashed, the check passed
+    // earlier); the repair starts meanwhile and has to wait for the lock
+    await db.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', cover.assetId).execute();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+    const job = db.transaction().execute(async (trx) => {
+      await trx
+        .updateTable('family_person')
+        .set({ thumbnailPath: '/new.jpeg' })
+        .where('personGroupId', '=', id)
+        .execute();
+      locked();
+      await held;
+    });
+    await lockTaken;
+    const clearing = family.clearPrivateCovers(familyId, id);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await job;
+
+    expect(await clearing).toEqual(['/new.jpeg']);
+    expect(await person(id)).toEqual({ faceAssetId: null, thumbnailPath: '' });
+  });
+});
+
 describe('face suggestions', () => {
   it('ranks by a reference face only if the family may see it', async () => {
     const { ctx } = setup(PersonService);
