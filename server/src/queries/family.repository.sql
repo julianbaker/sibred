@@ -358,6 +358,19 @@ where
   "person"."ownerId" = $1
   and "person"."personGroupId" = $2
 
+-- FamilyRepository.getUnreadableMotionFiles
+select
+  "asset"."id",
+  "asset"."ownerId"
+from
+  "asset"
+where
+  "asset"."id" = any ($1::uuid[])
+  and (
+    "asset"."deletedAt" is not null
+    or "asset"."visibility" = $2
+  )
+
 -- FamilyRepository.getFavoriteAssetIds
 select
   "assetId"

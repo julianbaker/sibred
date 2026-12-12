@@ -404,8 +404,13 @@ with
           asset as v
         where
           v.id = asset."livePhotoVideoId"
-          and v."deletedAt" is null
-          and v.visibility != 'locked'
+          and (
+            (
+              v."deletedAt" is null
+              and v.visibility != 'locked'
+            )
+            or v."ownerId" = $3
+          )
       ) as "livePhotoVideoId",
       extract(
         epoch
@@ -445,14 +450,14 @@ with
         where
           "stacked"."stackId" = "asset"."stackId"
           and "stacked"."deletedAt" is null
-          and "stacked"."visibility" = $3
+          and "stacked"."visibility" = $4
         group by
           "stacked"."stackId"
       ) as "stacked_assets" on true
     where
       "asset"."deletedAt" is null
       and "asset"."visibility" in ('archive', 'timeline')
-      and date_trunc('MONTH', "localDateTime" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = $4
+      and date_trunc('MONTH', "localDateTime" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = $5
       and not exists (
         select
         from

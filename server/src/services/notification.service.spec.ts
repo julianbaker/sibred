@@ -758,6 +758,30 @@ describe(NotificationService.name, () => {
         expect(mocks.notification.create).not.toHaveBeenCalled();
         expect(mocks.websocket.clientSend).not.toHaveBeenCalled();
       });
+
+      it('asks nothing of the album for a removed member who still holds an Editor row, on every path', async () => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        try {
+          smtp();
+          const album = getForAlbum(AlbumFactory.create({ id: 'a' }));
+          mocks.album.getById.mockResolvedValue(album);
+          mocks.user.get.mockResolvedValue(userStub.user1);
+          mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+          mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set(['a']));
+          mocks.family.isSignInLocked.mockResolvedValue(true);
+
+          await expect(sut.handleAlbumInvite({ id: 'a', recipientId: 'r', senderName: 'x' })).resolves.toBe(
+            JobStatus.Skipped,
+          );
+          await expect(sut.handleAlbumUpdate({ id: 'a', recipientId: 'r' })).resolves.toBe(JobStatus.Skipped);
+          await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+          expect(mocks.access.album.checkSharedAlbumAccess).not.toHaveBeenCalled();
+          expect(mocks.notification.create).not.toHaveBeenCalled();
+          expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+        } finally {
+          delete process.env.IMMICH_FAMILY_ENABLED;
+        }
+      });
     });
   });
 });

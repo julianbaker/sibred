@@ -230,12 +230,21 @@ class AlbumSync extends BaseSync {
   }
 }
 
+/** family fork: a still names its motion file only while it is live and not Locked, unless the motion file is yours. */
+const readableMotionId = (userId: string) =>
+  sql<
+    string | null
+  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${userId}))`.as(
+    'livePhotoVideoId',
+  );
+
 class AlbumAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
   getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
     return this.backfillQuery('album_asset', options)
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
@@ -249,6 +258,7 @@ class AlbumAssetSync extends BaseSync {
     return this.upsertQuery('asset', options)
       .innerJoin('album_asset', 'album_asset.assetId', 'asset.id')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('asset.updateId')
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send updates for assets that the client already knows about
@@ -265,6 +275,7 @@ class AlbumAssetSync extends BaseSync {
       .select('album_asset.updateId')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)

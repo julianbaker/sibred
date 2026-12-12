@@ -11,7 +11,7 @@ import {
   SyncRequestType,
 } from 'src/enum.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
-import { familyApplyFavorites } from 'src/family/family-favorites.js';
+import { familyApplyFavorites, familyMaskMotionIds } from 'src/family/family-favorites.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { FamilyService } from 'src/family/family.service.js';
@@ -359,7 +359,7 @@ describe('Viewers change no album', () => {
     await expect(s.albums.delete(f.annAuth, album.id)).rejects.toThrow('Viewers');
     // comments and likes stay open, and the album stays readable
     expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(true);
-    expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(false);
+    expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(true);
   });
 
   it('stops a demoted editor from adding to an album they edited', async () => {
@@ -824,19 +824,73 @@ describe('round six', () => {
     expect(await named()).toEqual([null, null]);
   });
 
-  it('lets a Viewer read comments but not write them, and a removed member neither', async () => {
+  it('lets a Viewer comment and like like anyone, and a removed member neither write nor delete', async () => {
     const s = setup();
     const f = await newFamily(s);
     const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
     await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
 
     expect(await canDo(s, f.bobAuth, Permission.ActivityCreate, album.id)).toBe(true);
-    expect(await canDo(s, f.viewerAuth, Permission.ActivityCreate, album.id)).toBe(false);
+    expect(await canDo(s, f.viewerAuth, Permission.ActivityCreate, album.id)).toBe(true);
     await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
-    // the demoted owner holds a stock row on the album and still can't comment
-    expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(false);
+    expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(true);
     await s.family.removeMember(f.adminAuth, f.carol.id);
     expect(await canDo(s, factory.auth({ user: f.carol }), Permission.ActivityCreate, album.id)).toBe(false);
+  });
+
+  it('masks a trashed or Locked motion file’s id on search, stacks and album sync, except for its own uploader', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Hidden });
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.ann.id, livePhotoVideoId: video.id });
+    const { asset: second } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    for (const { id } of [still, second]) {
+      await s.ctx.newExif({ assetId: id, make: 'Canon' });
+    }
+    const { stack } = await s.ctx.newStack({ ownerId: f.ann.id }, [still.id, second.id]);
+    const family = s.ctx.get(FamilyRepository);
+
+    const motionOf = async (auth: Auth) => {
+      const found = await s.search.searchMetadata(auth, { size: 250, isVisible: true } as any);
+      const searched = found.assets.items.find(({ id }) => id === still.id);
+      const stacked = (await s.stacks.get(auth, stack.id)).assets.find(({ id }) => id === still.id);
+      const body = { searched, stacked };
+      await familyMaskMotionIds({ family }, auth, body);
+      return [body.searched?.livePhotoVideoId, body.stacked?.livePhotoVideoId];
+    };
+    expect(await motionOf(f.bobAuth)).toEqual([video.id, video.id]);
+
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', video.id).execute();
+    expect(await motionOf(f.bobAuth)).toEqual([null, null]);
+    expect(await motionOf(f.annAuth)).toEqual([video.id, video.id]);
+
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ deletedAt: null, visibility: AssetVisibility.Locked })
+      .where('id', '=', video.id)
+      .execute();
+    expect(await motionOf(f.bobAuth)).toEqual([null, null]);
+  });
+
+  it('syncs an album still without the id of a trashed motion file', async () => {
+    const sync = new SyncTestContext(defaultDatabase);
+    const family = newMediumService(FamilyService, { database: defaultDatabase, real, mock });
+    const { user: admin } = await sync.newUser({ isAdmin: true });
+    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+    await family.sut.create(adminAuth, {});
+    const { auth, user } = await sync.newSyncAuthUser();
+    await family.sut.addMember(adminAuth, { userId: user.id, role: FamilyRole.Member });
+    const { asset: video } = await sync.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Hidden });
+    const { asset: still } = await sync.newAsset({ ownerId: admin.id, livePhotoVideoId: video.id });
+    await sync.newExif({ assetId: still.id, make: 'Canon' });
+    const { album } = await sync.newAlbum({ ownerId: user.id });
+    await sync.newAlbumAsset({ albumId: album.id, assetId: still.id });
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', video.id).execute();
+
+    const response = await sync.syncStream(auth, [SyncRequestType.AlbumsV2, SyncRequestType.AlbumAssetsV2]);
+    const row = response.find((item: any) => item.type === SyncEntityType.AlbumAssetCreateV2) as any;
+    expect(row.data.id).toBe(still.id);
+    expect(row.data.livePhotoVideoId).toBeNull();
   });
 
   it('picks a cover among 70,000 candidates with one bound parameter', async () => {

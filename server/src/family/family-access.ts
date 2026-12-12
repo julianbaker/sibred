@@ -84,9 +84,9 @@ export class FamilyAccess {
     return !!row;
   }
 
-  /** A Viewer, or a member who was removed: neither writes anything (a removed member can't sign in at all). */
+  /** A removed member: sign-in is locked, and nothing is written (comments, likes, deletes) in their name. */
   @GenerateSql({ params: [DummyValue.UUID] })
-  async isReadOnly(userId: string): Promise<boolean> {
+  async isRemoved(userId: string): Promise<boolean> {
     if (!isFamilyEnabled()) {
       return false;
     }
@@ -94,9 +94,7 @@ export class FamilyAccess {
       .selectFrom('family_member')
       .select('family_member.userId')
       .where('family_member.userId', '=', userId)
-      .where((eb) =>
-        eb.or([eb('family_member.role', '=', FamilyRole.Viewer), eb('family_member.removedAt', 'is not', null)]),
-      )
+      .where('family_member.removedAt', 'is not', null)
       .executeTakeFirst();
     return !!row;
   }

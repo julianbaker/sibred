@@ -80,12 +80,26 @@ select
   "asset"."deletedAt",
   "asset"."visibility",
   "asset"."duration",
-  "asset"."livePhotoVideoId",
   "asset"."stackId",
   "asset"."libraryId",
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
+  (
+    select
+      v.id
+    from
+      asset as v
+    where
+      v.id = asset."livePhotoVideoId"
+      and (
+        (
+          v."deletedAt" is null
+          and v.visibility != 'locked'
+        )
+        or v."ownerId" = $1
+      )
+  ) as "livePhotoVideoId",
   exists (
     select
       1 as "one"
@@ -93,24 +107,24 @@ select
       "family_asset_favorite"
     where
       "family_asset_favorite"."assetId" = "asset"."id"
-      and "family_asset_favorite"."userId" = $1
+      and "family_asset_favorite"."userId" = $2
   ) as "isFavorite",
   "album_asset"."updateId"
 from
   "album_asset" as "album_asset"
   inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
-  "album_asset"."updateId" < $2
-  and "album_asset"."updateId" <= $3
-  and "album_asset"."updateId" > $4
-  and "album_asset"."albumId" = $5
+  "album_asset"."updateId" < $3
+  and "album_asset"."updateId" <= $4
+  and "album_asset"."updateId" > $5
+  and "album_asset"."albumId" = $6
   and (
     (
       "asset"."deletedAt" is null
-      or "asset"."ownerId" = $6
+      or "asset"."ownerId" = $7
     )
     and (
-      "asset"."ownerId" = $7
+      "asset"."ownerId" = $8
       or not exists (
         select
           1 as "one"
@@ -120,9 +134,9 @@ where
           "uploader"."userId" = "asset"."ownerId"
       )
       or (
-        "asset"."visibility" in ($8, $9)
+        "asset"."visibility" in ($9, $10)
         or (
-          "asset"."visibility" = $10
+          "asset"."visibility" = $11
           and exists (
             select
               1 as "one"
@@ -131,7 +145,7 @@ where
             where
               "still"."livePhotoVideoId" = "asset"."id"
               and "still"."deletedAt" is null
-              and "still"."visibility" in ($11, $12)
+              and "still"."visibility" in ($12, $13)
           )
         )
       )
@@ -155,12 +169,26 @@ select
   "asset"."deletedAt",
   "asset"."visibility",
   "asset"."duration",
-  "asset"."livePhotoVideoId",
   "asset"."stackId",
   "asset"."libraryId",
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
+  (
+    select
+      v.id
+    from
+      asset as v
+    where
+      v.id = asset."livePhotoVideoId"
+      and (
+        (
+          v."deletedAt" is null
+          and v.visibility != 'locked'
+        )
+        or v."ownerId" = $1
+      )
+  ) as "livePhotoVideoId",
   exists (
     select
       1 as "one"
@@ -168,7 +196,7 @@ select
       "family_asset_favorite"
     where
       "family_asset_favorite"."assetId" = "asset"."id"
-      and "family_asset_favorite"."userId" = $1
+      and "family_asset_favorite"."userId" = $2
   ) as "isFavorite",
   "asset"."updateId"
 from
@@ -176,9 +204,98 @@ from
   inner join "album_asset" on "album_asset"."assetId" = "asset"."id"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" > $3
-  and "album_asset"."updateId" <= $4
+  "asset"."updateId" < $3
+  and "asset"."updateId" > $4
+  and "album_asset"."updateId" <= $5
+  and "album_user"."userId" = $6
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $7
+    )
+    and (
+      "asset"."ownerId" = $8
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($9, $10)
+        or (
+          "asset"."visibility" = $11
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($12, $13)
+          )
+        )
+      )
+    )
+  )
+order by
+  "asset"."updateId" asc
+
+-- SyncRepository.albumAsset.getCreates
+select
+  "album_asset"."updateId",
+  "asset"."id",
+  "asset"."ownerId",
+  "asset"."originalFileName",
+  "asset"."thumbhash",
+  "asset"."checksum",
+  "asset"."fileCreatedAt",
+  "asset"."fileModifiedAt",
+  "asset"."createdAt",
+  "asset"."localDateTime",
+  "asset"."type",
+  "asset"."deletedAt",
+  "asset"."visibility",
+  "asset"."duration",
+  "asset"."stackId",
+  "asset"."libraryId",
+  "asset"."width",
+  "asset"."height",
+  "asset"."isEdited",
+  (
+    select
+      v.id
+    from
+      asset as v
+    where
+      v.id = asset."livePhotoVideoId"
+      and (
+        (
+          v."deletedAt" is null
+          and v.visibility != 'locked'
+        )
+        or v."ownerId" = $1
+      )
+  ) as "livePhotoVideoId",
+  exists (
+    select
+      1 as "one"
+    from
+      "family_asset_favorite"
+    where
+      "family_asset_favorite"."assetId" = "asset"."id"
+      and "family_asset_favorite"."userId" = $2
+  ) as "isFavorite"
+from
+  "album_asset" as "album_asset"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
+  inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
+where
+  "album_asset"."updateId" < $3
+  and "album_asset"."updateId" > $4
   and "album_user"."userId" = $5
   and (
     (
@@ -208,81 +325,6 @@ where
               "still"."livePhotoVideoId" = "asset"."id"
               and "still"."deletedAt" is null
               and "still"."visibility" in ($11, $12)
-          )
-        )
-      )
-    )
-  )
-order by
-  "asset"."updateId" asc
-
--- SyncRepository.albumAsset.getCreates
-select
-  "album_asset"."updateId",
-  "asset"."id",
-  "asset"."ownerId",
-  "asset"."originalFileName",
-  "asset"."thumbhash",
-  "asset"."checksum",
-  "asset"."fileCreatedAt",
-  "asset"."fileModifiedAt",
-  "asset"."createdAt",
-  "asset"."localDateTime",
-  "asset"."type",
-  "asset"."deletedAt",
-  "asset"."visibility",
-  "asset"."duration",
-  "asset"."livePhotoVideoId",
-  "asset"."stackId",
-  "asset"."libraryId",
-  "asset"."width",
-  "asset"."height",
-  "asset"."isEdited",
-  exists (
-    select
-      1 as "one"
-    from
-      "family_asset_favorite"
-    where
-      "family_asset_favorite"."assetId" = "asset"."id"
-      and "family_asset_favorite"."userId" = $1
-  ) as "isFavorite"
-from
-  "album_asset" as "album_asset"
-  inner join "asset" on "asset"."id" = "album_asset"."assetId"
-  inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
-where
-  "album_asset"."updateId" < $2
-  and "album_asset"."updateId" > $3
-  and "album_user"."userId" = $4
-  and (
-    (
-      "asset"."deletedAt" is null
-      or "asset"."ownerId" = $5
-    )
-    and (
-      "asset"."ownerId" = $6
-      or not exists (
-        select
-          1 as "one"
-        from
-          "family_member" as "uploader"
-        where
-          "uploader"."userId" = "asset"."ownerId"
-      )
-      or (
-        "asset"."visibility" in ($7, $8)
-        or (
-          "asset"."visibility" = $9
-          and exists (
-            select
-              1 as "one"
-            from
-              "asset" as "still"
-            where
-              "still"."livePhotoVideoId" = "asset"."id"
-              and "still"."deletedAt" is null
-              and "still"."visibility" in ($10, $11)
           )
         )
       )

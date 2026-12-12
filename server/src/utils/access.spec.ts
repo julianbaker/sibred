@@ -227,21 +227,18 @@ describe('family access grants', () => {
       );
     });
 
-    it('should let a viewer read comments but write none', async () => {
+    it('should let a viewer comment and like on a published album, like anyone', async () => {
       const access = newAccessRepositoryMock();
-      access.family.isReadOnly.mockResolvedValue(true);
       access.family.isViewer.mockResolvedValue(true);
-      access.activity.checkCreateAccess.mockResolvedValue(ids);
       access.family.checkPublishedAlbumAccess.mockResolvedValue(ids);
 
       await expect(checkAccess(access as never, { auth, permission: Permission.ActivityCreate, ids })).resolves.toEqual(
-        new Set(),
+        ids,
       );
     });
 
     it('should let a viewer delete only their own comments, not those of others on their album', async () => {
       const access = newAccessRepositoryMock();
-      access.family.isReadOnly.mockResolvedValue(true);
       access.family.isViewer.mockResolvedValue(true);
       access.activity.checkOwnerAccess.mockResolvedValue(new Set());
       access.activity.checkAlbumOwnerAccess.mockResolvedValue(ids);
@@ -257,7 +254,7 @@ describe('family access grants', () => {
 
     it('should let a removed member write and delete nothing', async () => {
       const access = newAccessRepositoryMock();
-      access.family.isReadOnly.mockResolvedValue(true);
+      access.family.isRemoved.mockResolvedValue(true);
       access.family.isViewer.mockResolvedValue(false);
       access.activity.checkCreateAccess.mockResolvedValue(ids);
       access.activity.checkOwnerAccess.mockResolvedValue(ids);

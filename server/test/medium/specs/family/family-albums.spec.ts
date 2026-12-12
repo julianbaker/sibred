@@ -221,8 +221,7 @@ describe('albums in a family', () => {
       for (const auth of [f.annAuth, f.bobAuth, f.adminAuth, f.viewerAuth]) {
         expect(await can(s, auth, Permission.AlbumRead, albumId)).toBe(true);
         expect(await can(s, auth, Permission.AlbumDownload, albumId)).toBe(true);
-        // Viewers read comments but write none
-        expect(await can(s, auth, Permission.ActivityCreate, albumId)).toBe(auth !== f.viewerAuth);
+        expect(await can(s, auth, Permission.ActivityCreate, albumId)).toBe(true);
       }
       expect(await can(s, f.serverAdminAuth, Permission.AlbumRead, albumId)).toBe(false);
       expect(state).toMatchObject({
@@ -640,25 +639,22 @@ describe('albums in a family', () => {
   });
 
   describe('likes and comments on an album', () => {
-    it('every Admin and Member on a published album can comment and like; Viewers read but write nothing', async () => {
+    it('everyone on a published album, viewers too, can comment and like', async () => {
       const s = setup();
       const f = await newFamily(s);
       const albumId = await createAlbum(s, f.annAuth);
       await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [] });
 
-      for (const auth of [f.bobAuth, f.adminAuth]) {
+      for (const auth of [f.bobAuth, f.viewerAuth, f.adminAuth]) {
         const { value } = await s.activity.create(auth, { albumId, type: ReactionType.COMMENT, comment: 'Lovely' });
         expect(value.user.id).toBe(auth.user.id);
         await s.activity.create(auth, { albumId, type: ReactionType.LIKE });
       }
-      await expect(
-        s.activity.create(f.viewerAuth, { albumId, type: ReactionType.COMMENT, comment: 'Hi' }),
-      ).rejects.toThrow();
-      await expect(s.activity.create(f.viewerAuth, { albumId, type: ReactionType.LIKE })).rejects.toThrow();
-      // a Viewer reads the comments and the counts
+      // likes are anonymous: the viewer sees the three comments and their own like, and the count of all three
       const seen = await s.activity.getAll(f.viewerAuth, { albumId });
-      expect(seen.filter((item) => item.type === ReactionType.COMMENT)).toHaveLength(2);
-      expect(await s.activity.getStatistics(f.viewerAuth, { albumId })).toMatchObject({ comments: 2, likes: 2 });
+      expect(seen.filter((item) => item.type === ReactionType.COMMENT)).toHaveLength(3);
+      expect(seen.filter((item) => item.type === ReactionType.LIKE).map((item) => item.user.id)).toEqual([f.viewer.id]);
+      expect(await s.activity.getStatistics(f.viewerAuth, { albumId })).toMatchObject({ comments: 3, likes: 3 });
     });
 
     it('nobody but the owner comments on or sees a private album’s activity', async () => {
