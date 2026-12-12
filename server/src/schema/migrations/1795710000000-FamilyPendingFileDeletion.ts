@@ -16,8 +16,11 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`CREATE INDEX "family_pending_file_deletion_lastAttemptAt_idx" ON "family_pending_file_deletion" ("lastAttemptAt");`.execute(
     db,
   );
+  // the in-use check before a recorded file is deleted looks a path up
+  await sql`CREATE INDEX "asset_file_path_idx" ON "asset_file" ("path");`.execute(db);
 }
 
 export async function down(db: Kysely<any>): Promise<void> {
+  await sql`DROP INDEX "asset_file_path_idx";`.execute(db);
   await sql`DROP TABLE "family_pending_file_deletion";`.execute(db);
 }

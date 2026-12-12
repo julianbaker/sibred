@@ -440,6 +440,29 @@ describe('the files of a permanently deleted photo', () => {
   });
 });
 
+describe('the nightly pick-up of photos without metadata', () => {
+  it('lists recent photos whose extraction never finished, and not older ones, or finished ones', async () => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    const repo = s.ctx.get(AssetRepository);
+    const { asset: missing } = await s.ctx.newAsset({ ownerId: first.id });
+    const { asset: done } = await s.ctx.newAsset({ ownerId: first.id });
+    await s.ctx.newJobStatus({ assetId: done.id, metadataExtractedAt: new Date() });
+    const { asset: old } = await s.ctx.newAsset({ ownerId: first.id });
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ createdAt: new Date(Date.now() - 30 * 24 * 3600 * 1000) })
+      .where('id', '=', old.id)
+      .execute();
+
+    const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const listed = await repo.getRecentWithoutMetadata(since, 1000);
+    expect(listed).toContain(missing.id);
+    expect(listed).not.toContain(done.id);
+    expect(listed).not.toContain(old.id);
+  });
+});
+
 describe('a recorded file deletion that is retried after a new photo took the path', () => {
   it.each([
     { how: 'as its original', use: 'original' },

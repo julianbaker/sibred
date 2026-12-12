@@ -393,6 +393,22 @@ set
 where
   "id" = any ($1::uuid[])
 
+-- AssetRepository.getRecentWithoutMetadata
+select
+  "asset"."id"
+from
+  "asset"
+  left join "asset_job_status" on "asset_job_status"."assetId" = "asset"."id"
+where
+  "asset"."createdAt" >= $1
+  and "asset"."deletedAt" is null
+  and "asset"."libraryId" is null
+  and "asset_job_status"."metadataExtractedAt" is null
+order by
+  "asset"."createdAt"
+limit
+  $2
+
 -- AssetRepository.getPendingFileDeletions
 select
   "path"

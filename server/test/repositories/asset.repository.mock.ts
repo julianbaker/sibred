@@ -27,6 +27,7 @@ export const newAssetRepositoryMock = (): Mocked<RepositoryInterface<AssetReposi
     deleteAll: vitest.fn(),
     update: vitest.fn(),
     remove: vitest.fn().mockResolvedValue({ removed: true }),
+    getRecentWithoutMetadata: vitest.fn().mockResolvedValue([]),
     getPendingFileDeletions: vitest.fn().mockResolvedValue([]),
     clearPendingFileDeletions: vitest.fn(),
     recordFailedFileDeletions: vitest.fn().mockResolvedValue([]),

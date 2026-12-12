@@ -396,6 +396,20 @@ export class AssetService extends BaseService {
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: pending } });
     }
 
+    // family fork: a photo whose upload committed but whose metadata extraction was never queued (the queue was down)
+    // is picked up here, whatever the nightly task settings are. Only photos of the last week: a file whose
+    // extraction keeps failing is not retried every night for ever
+    const unextracted = await this.assetRepository.getRecentWithoutMetadata(
+      DateTime.now().minus({ days: 7 }).toJSDate(),
+      1000,
+    );
+    if (unextracted.length > 0) {
+      this.logger.log(`Queueing metadata extraction for ${unextracted.length} recent photo(s) that never had it`);
+      await this.jobRepository.queueAll(
+        unextracted.map((id) => ({ name: JobName.AssetExtractMetadata, data: { id, source: 'upload' as const } })),
+      );
+    }
+
     return JobStatus.Success;
   }
 

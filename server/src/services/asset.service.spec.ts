@@ -825,6 +825,27 @@ describe(AssetService.name, () => {
       ]);
     });
 
+    it('should queue metadata extraction for recent photos that never had it, whatever the nightly settings are', async () => {
+      mocks.assetJob.streamForDeletedJob.mockReturnValue(makeStream([]));
+      mocks.systemMetadata.get.mockResolvedValue({
+        trash: { enabled: true, days: 7 },
+        nightlyTasks: { missingThumbnails: false },
+      });
+      mocks.asset.getRecentWithoutMetadata.mockResolvedValue(['a', 'b']);
+
+      await sut.handleAssetDeletionCheck();
+
+      // only the last week is looked at, so a file that keeps failing is not retried for ever
+      expect(mocks.asset.getRecentWithoutMetadata).toHaveBeenCalledWith(
+        new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
+        1000,
+      );
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        { name: JobName.AssetExtractMetadata, data: { id: 'a', source: 'upload' } },
+        { name: JobName.AssetExtractMetadata, data: { id: 'b', source: 'upload' } },
+      ]);
+    });
+
     it('should retry files of deleted photos that are still on disk', async () => {
       mocks.assetJob.streamForDeletedJob.mockReturnValue(makeStream([]));
       mocks.systemMetadata.get.mockResolvedValue({ trash: { enabled: true, days: 7 } });
@@ -945,7 +966,10 @@ describe(AssetService.name, () => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
       const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.remove.mockResolvedValue({ removed: true, motion: { fate: 'trashed', ownerId: motionAsset.ownerId } });
+      mocks.asset.remove.mockResolvedValue({
+        removed: true,
+        motion: { fate: 'trashed', ownerId: motionAsset.ownerId },
+      });
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 

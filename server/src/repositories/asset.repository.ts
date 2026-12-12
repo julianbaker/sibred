@@ -876,6 +876,26 @@ export class AssetRepository {
     });
   }
 
+  /**
+  Photos stored since `since` whose metadata extraction never finished (the upload committed, then the queue was
+  down). Only recent ones: a file whose extraction keeps failing is dropped from the retry once it is older.
+  */
+  @GenerateSql({ params: [DummyValue.DATE, DummyValue.NUMBER] })
+  async getRecentWithoutMetadata(since: Date, limit: number): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('asset')
+      .leftJoin('asset_job_status', 'asset_job_status.assetId', 'asset.id')
+      .select('asset.id')
+      .where('asset.createdAt', '>=', since)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.libraryId', 'is', null)
+      .where('asset_job_status.metadataExtractedAt', 'is', null)
+      .orderBy('asset.createdAt')
+      .limit(limit)
+      .execute();
+    return rows.map(({ id }) => id);
+  }
+
   /** Files still to delete, the ones tried longest ago first; a file that failed too often is left alone. */
   @GenerateSql({ params: [DummyValue.NUMBER] })
   async getPendingFileDeletions(limit: number): Promise<string[]> {

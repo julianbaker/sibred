@@ -290,11 +290,7 @@ export class QueueService extends BaseService {
     }
 
     if (config.nightlyTasks.missingThumbnails) {
-      // family fork: also photos whose metadata extraction was never queued (an upload committed, then the queue was down)
-      jobs.push(
-        { name: JobName.AssetExtractMetadataQueueAll, data: { force: false } },
-        { name: JobName.AssetGenerateThumbnailsQueueAll, data: { force: false } },
-      );
+      jobs.push({ name: JobName.AssetGenerateThumbnailsQueueAll, data: { force: false } });
     }
 
     if (config.nightlyTasks.clusterNewFaces) {
