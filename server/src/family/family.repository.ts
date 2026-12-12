@@ -210,11 +210,11 @@ export class FamilyRepository {
   who is in no family has no one else's photos to match.
   */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.BUFFER]] })
-  getFamilyUploadDuplicates(userId: string, checksums: Buffer[]) {
+  getFamilyUploadDuplicates(userId: string, checksums: Buffer[], db: Kysely<DB> = this.db) {
     if (checksums.length === 0) {
       return Promise.resolve([]);
     }
-    return this.db
+    return db
       .selectFrom('asset')
       .select(['asset.id', 'asset.checksum', 'asset.ownerId'])
       .where('asset.checksum', 'in', checksums)
@@ -236,6 +236,90 @@ export class FamilyRepository {
       .orderBy('asset.createdAt', 'asc')
       .orderBy('asset.id', 'asc')
       .execute();
+  }
+
+  /**
+  Stores an upload (the `insert` callback runs inside this transaction) only if it is still allowed and still new at
+  the moment of the insert, with the rows locked just for as long as that takes (not across file I/O):
+  - the uploader is still a current member who may add photos (a removal, an account closure or a demotion to Viewer
+    that committed after the earlier checks is seen: the family row is held in share mode, so removals wait);
+  - nobody stored the same file meanwhile: a lock per family and checksum makes two members' overlapping uploads
+    of one file take turns, so the second finds the first (the uploader's own copy still comes first);
+  - the storage quota holds, and the size is charged here (the user row is locked), so parallel uploads of
+    different files cannot each pass the same remaining allowance. The charge is taken back if the upload fails
+    later, and the photo's own deletion gives it back as before.
+  Someone who is in no family has no family rules but keeps the duplicate and quota rules.
+  */
+  async insertUploadChecked<T>(
+    userId: string,
+    checksum: Buffer,
+    size: number,
+    insert: (trx: Kysely<DB>) => Promise<T>,
+  ): Promise<
+    { result: 'created'; value: T } | { result: 'duplicate'; id: string } | { result: 'removed' | 'viewer' | 'quota' }
+  > {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom('family_member')
+        .select('familyId')
+        .where('userId', '=', userId)
+        .executeTakeFirst();
+      if (row) {
+        await trx.selectFrom('family').select('id').where('id', '=', row.familyId).forShare().executeTakeFirst();
+        const member = await trx
+          .selectFrom('family_member')
+          .select(['role', 'removedAt'])
+          .where('userId', '=', userId)
+          .executeTakeFirst();
+        if (!member || member.removedAt) {
+          return { result: 'removed' as const };
+        }
+        if (member.role === FamilyRole.Viewer) {
+          return { result: 'viewer' as const };
+        }
+      }
+
+      const key = `${row?.familyId ?? userId}:${checksum.toString('hex')}`;
+      await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(trx);
+
+      const account = await trx
+        .selectFrom('user')
+        .select(['deletedAt', 'quotaSizeInBytes', 'quotaUsageInBytes'])
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!account || account.deletedAt) {
+        return { result: 'removed' as const };
+      }
+
+      const own = await trx
+        .selectFrom('asset')
+        .select('id')
+        .where('ownerId', '=', userId)
+        .where('checksum', '=', checksum)
+        .where('libraryId', 'is', null)
+        .limit(1)
+        .executeTakeFirst();
+      if (own) {
+        return { result: 'duplicate' as const, id: own.id };
+      }
+      const [other] = await this.getFamilyUploadDuplicates(userId, [checksum], trx);
+      if (other) {
+        return { result: 'duplicate' as const, id: other.id };
+      }
+
+      if (account.quotaSizeInBytes !== null && account.quotaSizeInBytes < Number(account.quotaUsageInBytes) + size) {
+        return { result: 'quota' as const };
+      }
+
+      const value = await insert(trx);
+      await trx
+        .updateTable('user')
+        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${size}`, updatedAt: new Date() })
+        .where('id', '=', userId)
+        .execute();
+      return { result: 'created' as const, value };
+    });
   }
 
   /**
@@ -964,14 +1048,23 @@ export class FamilyRepository {
     force: boolean,
   ): Promise<'started' | 'last-admin' | 'already-closed'> {
     return this.db.transaction().execute(async (trx) => {
-      const member = await trx
+      // only the family's id is read before the lock; the role and the removal are read again under it, so a change
+      // that committed while this waited is seen
+      const familyRow = await trx
         .selectFrom('family_member')
-        .select(['familyId', 'role', 'removedAt'])
+        .select('familyId')
         .where('userId', '=', userId)
         .executeTakeFirst();
-      if (member) {
-        await this.lockFamily(trx, member.familyId);
+      if (familyRow) {
+        await this.lockFamily(trx, familyRow.familyId);
       }
+      const member = familyRow
+        ? await trx
+            .selectFrom('family_member')
+            .select(['familyId', 'role', 'removedAt'])
+            .where('userId', '=', userId)
+            .executeTakeFirst()
+        : undefined;
       const account = await trx
         .selectFrom('user')
         .select(['status', 'deletedAt'])
@@ -981,7 +1074,8 @@ export class FamilyRepository {
       if (account?.status === UserStatus.Closed) {
         return 'already-closed' as const;
       }
-      if (member && member.role === FamilyRole.Admin && !member.removedAt && !account?.deletedAt) {
+      if (member) {
+        // whoever is not a live admin (a member, a removed admin, one already pending deletion) is never "the last"
         const admins = await this.liveAdminIds(trx, member.familyId);
         if (admins.length === 1 && admins[0] === userId) {
           return 'last-admin' as const;
@@ -1024,21 +1118,21 @@ export class FamilyRepository {
     where they are (tags are the family's, and the schema still keys them to the account that made them);
   - a private album somebody edits goes to its longest-standing editor (they keep it, its photos, likes and
     comments); private albums nobody edits are deleted; Locked photos (only from before the family existed) are
-    handed back for deletion, with their files;
+    deleted by the cleanup that follows the closing (see below), with their files;
   - albums published to the family stay published and move to the family admin
     who started the deletion (else the oldest current admin; with no other admin they stay with the closed
     account, which keeps them alive), and their place on other people's albums is dropped;
   - the account row stays, because `asset.ownerId` ("uploaded by") points at it: it gets status Closed, no
     password, no sign-in of any kind, the name "Former member", and a placeholder email that frees the real address
     for a new account.
+  The cleanup (Locked photos with their files, the profile picture's folder) is not part of this transaction but is
+  kept findable from the data (`getClosedAccountsPendingCleanup`) and retried until it is done.
   Returns null for someone in no family (stock deletion applies), else who to sign out and who got the albums.
   */
   async closeAccount(userId: string): Promise<null | {
     familyId: string;
     sessionIds: string[];
     successorId: string | null;
-    /** Locked photos of the account (only from before the family existed): the caller queues their deletion. */
-    lockedAssetIds: string[];
   }> {
     return this.db.transaction().execute(async (trx) => {
       const member = await trx
@@ -1061,13 +1155,7 @@ export class FamilyRepository {
         return null;
       }
       if (account.status === UserStatus.Closed) {
-        // a run that stopped before the Locked photos were queued for deletion finds them again
-        return {
-          familyId,
-          sessionIds: [],
-          successorId: null,
-          lockedAssetIds: await this.getLockedAssetIds(trx, userId),
-        };
+        return { familyId, sessionIds: [], successorId: null };
       }
 
       // who the published albums go to: the admin who started the deletion if they still are one, else the oldest
@@ -1240,7 +1328,8 @@ export class FamilyRepository {
           isAdmin: false,
           shouldChangePassword: false,
           avatarColor: UserAvatarColor.Primary,
-          profileImagePath: '',
+          // the picture's folder is removed (and the path cleared) by the cleanup that follows, which is retried until
+          // done: closing is not finished while this or a Locked photo is left
           profileChangedAt: new Date(),
         })
         .where('id', '=', userId)
@@ -1262,13 +1351,74 @@ export class FamilyRepository {
         ])
         .execute();
 
-      return {
-        familyId,
-        sessionIds: sessions.map(({ id }) => id),
-        successorId,
-        lockedAssetIds: await this.getLockedAssetIds(trx, userId),
-      };
+      return { familyId, sessionIds: sessions.map(({ id }) => id), successorId };
     });
+  }
+
+  /** True once the server's family exists (it is created at setup, before anyone is added). */
+  async hasFamily(): Promise<boolean> {
+    const row = await this.db.selectFrom('family').select('id').limit(1).executeTakeFirst();
+    return !!row;
+  }
+
+  /** Gives a claimed (Removing) account back to the waiting state, so the next nightly check can try it again. */
+  async unclaimDeletion(userId: string): Promise<void> {
+    await this.db
+      .updateTable('user')
+      .set({ status: UserStatus.Deleted })
+      .where('id', '=', userId)
+      .where('status', '=', UserStatus.Removing)
+      .execute();
+  }
+
+  /** True when the user owns photos or videos they uploaded (not library files). */
+  async hasUploads(userId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.ownerId', '=', userId)
+      .where('asset.libraryId', 'is', null)
+      .limit(1)
+      .executeTakeFirst();
+    return !!row;
+  }
+
+  /** Closed accounts whose cleanup was cut short: a profile picture path still set, or Locked photos left. */
+  @GenerateSql()
+  async getClosedAccountsPendingCleanup(): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('user')
+      .select('user.id')
+      .where('user.status', '=', UserStatus.Closed)
+      .where((eb) =>
+        eb.or([
+          eb('user.profileImagePath', '!=', ''),
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset.ownerId', '=', 'user.id')
+              .where('asset.libraryId', 'is', null)
+              .where('asset.visibility', '=', AssetVisibility.Locked),
+          ),
+        ]),
+      )
+      .execute();
+    return rows.map(({ id }) => id);
+  }
+
+  /** The closed account's profile picture is gone from disk: nothing is left to clean for it. */
+  async markClosedProfileCleaned(userId: string): Promise<void> {
+    await this.db
+      .updateTable('user')
+      .set({ profileImagePath: '' })
+      .where('id', '=', userId)
+      .where('status', '=', UserStatus.Closed)
+      .execute();
+  }
+
+  async getLockedAssetIdsOf(userId: string): Promise<string[]> {
+    return this.getLockedAssetIds(this.db, userId);
   }
 
   private async getLockedAssetIds(db: Kysely<DB>, userId: string): Promise<string[]> {

@@ -3,6 +3,7 @@ import type { InsertQueryBuilder, Insertable, Kysely, QueryCreator, Selectable, 
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { Chunked, ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
+import { tagOwnedByFormerMember } from 'src/family/family-access.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { TagAssetTable } from 'src/schema/tables/tag-asset.table.js';
@@ -59,7 +60,15 @@ export class TagRepository {
 
   @GenerateSql({ params: [DummyValue.UUID] })
   getAll(userId: string) {
-    return this.db.selectFrom('tag').select(columns.tag).where('userId', '=', userId).orderBy('value').execute();
+    return (
+      this.db
+        .selectFrom('tag')
+        .select(columns.tag)
+        // family fork: and the tags left by former members (see tagOwnedByFormerMember)
+        .where((eb) => eb.or([eb('tag.userId', '=', userId), tagOwnedByFormerMember(eb, userId)]))
+        .orderBy('value')
+        .execute()
+    );
   }
 
   @GenerateSql({ params: [{ userId: DummyValue.UUID, color: DummyValue.STRING, value: DummyValue.STRING }] })

@@ -232,6 +232,8 @@ export interface IEntityJob extends IBaseJob {
 
 export interface IAssetDeleteJob extends IEntityJob {
   deleteOnDisk: boolean;
+  /** family fork: queued because the last still pointing at this motion video went; rechecked when it runs */
+  motionCascade?: boolean;
 }
 
 export interface ILibraryFileJob {

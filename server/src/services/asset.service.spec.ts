@@ -838,21 +838,44 @@ describe(AssetService.name, () => {
       expect(mocks.stack.update).not.toHaveBeenCalled();
     });
 
+    it('should keep another member’s motion video when its still goes, and show it again', async () => {
+      const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
+      const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).build();
+      mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
+      mocks.asset.getById.mockResolvedValue(getForAsset(motionAsset));
+      mocks.asset.getLivePhotoCount.mockResolvedValue(0);
+
+      await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
+
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
+      expect(mocks.asset.update).toHaveBeenCalledWith({ id: motionAsset.id, visibility: AssetVisibility.Timeline });
+    });
+
+    it('should skip a queued motion cleanup when a still points at the video again', async () => {
+      mocks.asset.getLivePhotoCount.mockResolvedValue(1);
+
+      await expect(sut.handleAssetDeletion({ id: 'video', deleteOnDisk: true, motionCascade: true })).resolves.toBe(
+        JobStatus.Skipped,
+      );
+      expect(mocks.assetJob.getForAssetDeletion).not.toHaveBeenCalled();
+    });
+
     it.each([
       { isOffline: false, deleteOnDisk: true },
       { isOffline: true, deleteOnDisk: false },
     ])('should delete a live photo (isOffline: $isOffline)', async ({ isOffline, deleteOnDisk }) => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
-      const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id, isOffline })
+      const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id, isOffline, ownerId: motionAsset.ownerId })
         .file({ type: AssetFileType.Sidecar })
         .build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
+      mocks.asset.getById.mockResolvedValue(getForAsset(motionAsset));
       mocks.asset.getLivePhotoCount.mockResolvedValue(0);
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
       expect(mocks.job.queue.mock.calls).toEqual([
-        [{ name: JobName.AssetDelete, data: { id: motionAsset.id, deleteOnDisk } }],
+        [{ name: JobName.AssetDelete, data: { id: motionAsset.id, deleteOnDisk, motionCascade: true } }],
         [{ name: JobName.FileDelete, data: { files: deleteOnDisk ? [asset.files[0].path, asset.originalPath] : [] } }],
       ]);
     });

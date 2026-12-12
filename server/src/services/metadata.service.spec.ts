@@ -1076,7 +1076,7 @@ describe(MetadataService.name, () => {
         await sut.handleMetadataExtraction({ id: asset.id });
         expect(mocks.job.queue).toHaveBeenNthCalledWith(1, {
           name: JobName.AssetDelete,
-          data: { id: motionAsset.id, deleteOnDisk },
+          data: { id: motionAsset.id, deleteOnDisk, motionCascade: true },
         });
       },
     );

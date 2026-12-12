@@ -82,7 +82,20 @@ select
 from
   "tag"
 where
-  "userId" = $1
+  (
+    "tag"."userId" = $1
+    or "tag"."userId" in (
+      select
+        "gone"."userId"
+      from
+        "family_member" as "gone"
+        inner join "family_member" as "me" on "me"."familyId" = "gone"."familyId"
+      where
+        "me"."userId" = $2
+        and "me"."removedAt" is null
+        and "gone"."removedAt" is not null
+    )
+  )
 order by
   "value"
 

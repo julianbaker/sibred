@@ -11,7 +11,7 @@ import { OnboardingDto, OnboardingResponseDto } from 'src/dtos/onboarding.dto.js
 import { UserPreferencesResponseDto, UserPreferencesUpdateDto, mapPreferences } from 'src/dtos/user-preferences.dto.js';
 import { CreateProfileImageResponseDto } from 'src/dtos/user-profile.dto.js';
 import { UserAdminResponseDto, UserResponseDto, UserUpdateMeDto, mapUser, mapUserAdmin } from 'src/dtos/user.dto.js';
-import { CacheControl, JobName, JobStatus, QueueName, StorageFolder, UserMetadataKey } from 'src/enum.js';
+import { CacheControl, JobName, JobStatus, QueueName, StorageFolder, UserMetadataKey, UserStatus } from 'src/enum.js';
 import { FamilyAccountService } from 'src/family/family-account.service.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { UserFindOptions } from 'src/repositories/user.repository.js';
@@ -257,6 +257,8 @@ export class UserService extends BaseService {
     const config = await this.getConfig({ withCache: false });
     const users = await this.userRepository.getDeletedAfter(DateTime.now().minus({ days: config.user.deleteDelay }));
     await this.jobRepository.queueAll(users.map((user) => ({ name: JobName.UserDelete, data: { id: user.id } })));
+    // family fork: closing an account can be cut short after it committed; finish what was left
+    await BaseService.create(FamilyAccountService, this).retryPendingCleanups();
     return JobStatus.Success;
   }
 
@@ -271,6 +273,12 @@ export class UserService extends BaseService {
     // just for extra protection here
     if (!force && !this.isReadyForDeletion(user, config.user.deleteDelay)) {
       this.logger.warn(`Skipped user that was not ready for deletion: id=${id}`);
+      return;
+    }
+
+    // family fork: a closed account is finished except for a cleanup that may have been cut short: pick that up
+    if (user.status === UserStatus.Closed) {
+      await BaseService.create(FamilyAccountService, this).finishCleanup(id);
       return;
     }
 
@@ -291,6 +299,15 @@ export class UserService extends BaseService {
     // family (the closing is one transaction and can be repeated if this job is retried)
     if (await BaseService.create(FamilyAccountService, this).closeAccount(user)) {
       await this.eventRepository.emit('UserDelete', user);
+      return;
+    }
+
+    // family fork: an account without a membership row (a family join cut short, or a server being set up) is not
+    // purged while a family exists and it has uploads: they may belong to the family. It goes back to waiting, and
+    // the nightly check tries again once startup has repaired the membership
+    if ((await this.familyRepository.hasFamily()) && (await this.familyRepository.hasUploads(user.id))) {
+      this.logger.warn(`Not deleting user ${user.id}: it has uploads but belongs to no family; will retry`);
+      await this.familyRepository.unclaimDeletion(user.id);
       return;
     }
 

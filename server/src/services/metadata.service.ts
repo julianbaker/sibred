@@ -817,7 +817,7 @@ export class MetadataService extends BaseService {
             const deleteOnDisk = !!oldMotion && StorageCore.isAndroidMotionPath(oldMotion.originalPath);
             await this.jobRepository.queue({
               name: JobName.AssetDelete,
-              data: { id: asset.livePhotoVideoId, deleteOnDisk },
+              data: { id: asset.livePhotoVideoId, deleteOnDisk, motionCascade: true },
             });
             this.logger.log(`Removed old motion photo video asset (${asset.livePhotoVideoId})`);
           }

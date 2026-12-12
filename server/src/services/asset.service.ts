@@ -369,7 +369,13 @@ export class AssetService extends BaseService {
 
   @OnJob({ name: JobName.AssetDelete, queue: QueueName.BackgroundTask })
   async handleAssetDeletion(job: JobOf<JobName.AssetDelete>): Promise<JobStatus> {
-    const { id, deleteOnDisk: isDeleteOnDiskRequest } = job;
+    const { id, deleteOnDisk: isDeleteOnDiskRequest, motionCascade } = job;
+
+    // family fork: a motion video queued for deletion when its last still went is kept if a still points at it
+    // again by the time this runs (a Live Photo that reached the family twice shares one video)
+    if (motionCascade && (await this.assetRepository.getLivePhotoCount(id)) > 0) {
+      return JobStatus.Skipped;
+    }
 
     const asset = await this.assetJobRepository.getForAssetDeletion(id);
 
@@ -413,10 +419,18 @@ export class AssetService extends BaseService {
     if (asset.livePhotoVideoId) {
       const count = await this.assetRepository.getLivePhotoCount(asset.livePhotoVideoId);
       if (count === 0) {
-        await this.jobRepository.queue({
-          name: JobName.AssetDelete,
-          data: { id: asset.livePhotoVideoId, deleteOnDisk },
-        });
+        // family fork: only a video of the same owner goes with its still. Another member's video (the still was
+        // linked to it, see AssetMediaService) is theirs: it comes back as their own photo instead
+        const motion = await this.assetRepository.getById(asset.livePhotoVideoId);
+        if (!motion || motion.ownerId === asset.ownerId) {
+          await this.jobRepository.queue({
+            name: JobName.AssetDelete,
+            data: { id: asset.livePhotoVideoId, deleteOnDisk, motionCascade: true },
+          });
+        } else if (motion.visibility === AssetVisibility.Hidden) {
+          await this.assetRepository.update({ id: motion.id, visibility: AssetVisibility.Timeline });
+          await this.eventRepository.emit('AssetShow', { assetId: motion.id, userId: motion.ownerId });
+        }
       }
     }
 

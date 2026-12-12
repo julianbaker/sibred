@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { Asset, AuthSharedLink } from 'src/database.js';
@@ -204,25 +210,59 @@ export class AssetMediaService extends BaseService {
         );
       }
 
-      asset = await this.assetRepository.create({
-        ownerId: auth.user.id,
-        libraryId: null,
+      // the last checks and the insert run under one lock per family and file (and the family row, and the quota):
+      // an upload that lost a race for the same file is answered as its duplicate, and one whose member was removed,
+      // closed or made a Viewer in the meantime is refused
+      const stored = await this.familyRepository.insertUploadChecked(auth.user.id, file.checksum, file.size, (trx) =>
+        this.assetRepository.create(
+          {
+            ownerId: auth.user.id,
+            libraryId: null,
 
-        checksum: file.checksum,
-        checksumAlgorithm: ChecksumAlgorithm.sha1File,
-        originalPath: file.originalPath,
+            checksum: file.checksum,
+            checksumAlgorithm: ChecksumAlgorithm.sha1File,
+            originalPath: file.originalPath,
 
-        fileCreatedAt: dto.fileCreatedAt,
-        fileModifiedAt: dto.fileModifiedAt,
-        localDateTime: dto.fileCreatedAt,
+            fileCreatedAt: dto.fileCreatedAt,
+            fileModifiedAt: dto.fileModifiedAt,
+            localDateTime: dto.fileCreatedAt,
 
-        type: mimeTypes.assetType(file.originalPath),
-        isFavorite: dto.isFavorite,
-        duration: dto.duration || null,
-        visibility: dto.visibility ?? AssetVisibility.Timeline,
-        livePhotoVideoId: dto.livePhotoVideoId,
-        originalFileName: dto.filename || file.originalName,
-      });
+            type: mimeTypes.assetType(file.originalPath),
+            isFavorite: dto.isFavorite,
+            duration: dto.duration || null,
+            visibility: dto.visibility ?? AssetVisibility.Timeline,
+            livePhotoVideoId: dto.livePhotoVideoId,
+            originalFileName: dto.filename || file.originalName,
+          },
+          trx,
+        ),
+      );
+      switch (stored.result) {
+        case 'removed': {
+          throw new UnauthorizedException('Invalid user token');
+        }
+        case 'viewer': {
+          throw new BadRequestException(`Not found or no ${Permission.AssetUpload} access`);
+        }
+        case 'quota': {
+          throw new BadRequestException('Quota has been exceeded!');
+        }
+        case 'duplicate': {
+          await this.jobRepository.queue({
+            name: JobName.FileDelete,
+            data: { files: [file.originalPath, sidecarFile?.originalPath] },
+          });
+          if (auth.sharedLink) {
+            await this.addToSharedLink(auth.sharedLink, stored.id);
+          }
+          this.logger.debug(`Duplicate asset upload rejected: existing asset ${stored.id}`);
+          return { status: AssetMediaStatus.DUPLICATE, id: stored.id };
+        }
+        case 'created': {
+          break;
+        }
+      }
+      asset = stored.value;
 
       if (dto.metadata?.length) {
         await this.assetRepository.upsertMetadata(asset.id, dto.metadata);
@@ -248,7 +288,8 @@ export class AssetMediaService extends BaseService {
         await this.addToSharedLink(auth.sharedLink, asset.id);
       }
 
-      await this.eventRepository.emit('AssetCreate', { asset, file });
+      // the size was charged to the uploader when the photo was stored (see insertUploadChecked)
+      await this.eventRepository.emit('AssetCreate', { asset });
 
       return { id: asset.id, status: AssetMediaStatus.CREATED };
     } catch (error: any) {
@@ -277,6 +318,7 @@ export class AssetMediaService extends BaseService {
       // clean up the asset row if one was created
       if (asset) {
         await this.assetRepository.remove({ id: asset.id });
+        await this.userRepository.updateUsage(auth.user.id, -file.size);
       }
 
       this.logger.error(`Error uploading file ${error}`, error?.stack);

@@ -66,10 +66,16 @@ describe(AssetService.name, () => {
         status: AssetMediaStatus.CREATED,
       });
 
+      // the size is charged when the photo is stored (family fork), so the event carries no file to charge again
       expect(ctx.getMock(EventRepository).emit).toHaveBeenCalledWith('AssetCreate', {
         asset: expect.objectContaining({}),
-        file: expect.objectContaining({ size: fileSizeInByte }),
       });
+      const usage = await ctx.database
+        .selectFrom('user')
+        .select('quotaUsageInBytes')
+        .where('id', '=', user.id)
+        .executeTakeFirstOrThrow();
+      expect(Number(usage.quotaUsageInBytes)).toBe(fileSizeInByte);
     });
 
     it('should work with an empty metadata list', async () => {

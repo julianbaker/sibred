@@ -351,3 +351,21 @@ export const withoutFamilyAlbums = async (
   granted: Set<string>,
   drop: (granted: Set<string>) => Promise<Set<string>>,
 ): Promise<Set<string>> => (granted.size === 0 ? granted : granted.difference(await drop(granted)));
+
+/**
+Tags are the family's (owner 2026-12): the ones a removed member or a closed account (closing marks the member
+removed) made stay with the family, so every current member can list and use them. A current member's own tags are
+theirs as before; nothing else becomes shared.
+*/
+export const tagOwnedByFormerMember = (eb: ExpressionBuilder<DB, 'tag'>, userId: string) =>
+  eb(
+    'tag.userId',
+    'in',
+    eb
+      .selectFrom('family_member as gone')
+      .innerJoin('family_member as me', 'me.familyId', 'gone.familyId')
+      .select('gone.userId')
+      .where('me.userId', '=', userId)
+      .where('me.removedAt', 'is', null)
+      .where('gone.removedAt', 'is not', null),
+  );

@@ -27,12 +27,14 @@ import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.re
 import { StackRepository } from 'src/repositories/stack.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { TagRepository } from 'src/repositories/tag.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { AuthService } from 'src/services/auth.service.js';
+import { TagService } from 'src/services/tag.service.js';
 import { UserAdminService } from 'src/services/user-admin.service.js';
 import { UserService } from 'src/services/user.service.js';
 import { checkAccess } from 'src/utils/access.js';
@@ -145,7 +147,16 @@ const setup = () => {
     mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository, OcrRepository, WebsocketRepository],
   });
 
+  const tags = newMediumService(TagService, {
+    database: defaultDatabase,
+    real: [AccessRepository, AssetRepository, FamilyRepository, TagRepository],
+    mock: [EventRepository, JobRepository, LoggingRepository],
+  });
+  tags.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  tags.ctx.getMock(JobRepository).queue.mockResolvedValue();
+
   return {
+    tags: tags.sut,
     assets: assets.sut,
     family: family.sut,
     ctx: family.ctx,
@@ -837,5 +848,135 @@ describe('closing an account and what was queued for it', () => {
     const published = (await cover(f.publishedAlbum.id)).albumThumbnailAssetId;
     expect([f.asset.id, live.id]).toContain(published);
     expect((await cover(shared.id)).albumThumbnailAssetId).toBeNull();
+  });
+});
+
+describe('review round: races and interrupted closing', () => {
+  it('two Administration deletes of the only two admins at once leave one of them standing', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const serverAdmin = await stranger(s);
+
+    const results = await Promise.allSettled([
+      s.userAdmin.delete(serverAdmin, f.admin.id, {}),
+      s.userAdmin.delete(serverAdmin, f.admin2.id, {}),
+    ]);
+
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find(({ status }) => status === 'rejected') as PromiseRejectedResult;
+    expect(String(refused.reason)).toContain('at least one admin');
+    const live = await defaultDatabase
+      .selectFrom('family_member')
+      .innerJoin('user', 'user.id', 'family_member.userId')
+      .select('family_member.userId')
+      .where('family_member.role', '=', FamilyRole.Admin)
+      .where('family_member.familyId', '=', f.familyId)
+      .where('user.deletedAt', 'is', null)
+      .execute();
+    expect(live).toHaveLength(1);
+  });
+
+  it('finishes a closing that was cut short after it committed: Locked photos and the profile folder, from the nightly check', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: locked } = await s.ctx.newAsset({ ownerId: f.leaver.id, visibility: AssetVisibility.Locked });
+    await defaultDatabase
+      .updateTable('user')
+      .set({ profileImagePath: `/data/profile/${f.leaver.id}/me.jpg` })
+      .where('id', '=', f.leaver.id)
+      .execute();
+    const jobs = s.usersCtx.getMock(JobRepository);
+    jobs.queueAll.mockRejectedValueOnce(new Error('queue is down'));
+
+    // the job dies after the closing committed
+    await expect(deleteAccountAndWait(s, f)).rejects.toThrow('queue is down');
+    const cut = await account(f.leaver.id);
+    expect(cut.status).toBe(UserStatus.Closed);
+    expect(cut.profileImagePath).not.toBe('');
+    expect(s.storage.unlinkDir).not.toHaveBeenCalled();
+    expect(await s.familyRepository.getClosedAccountsPendingCleanup()).toContain(f.leaver.id);
+
+    // a retry of the job itself picks the cleanup up (the account is closed already: nothing is claimed again)
+    jobs.queueAll.mockResolvedValue();
+    await s.users.handleUserDelete({ id: f.leaver.id });
+
+    expect(jobs.queueAll).toHaveBeenCalledWith([
+      { name: JobName.AssetDelete, data: { id: locked.id, deleteOnDisk: true } },
+    ]);
+    expect(s.storage.unlinkDir).toHaveBeenCalledWith(
+      expect.stringContaining(`/profile/${f.leaver.id}`),
+      expect.anything(),
+    );
+    expect((await account(f.leaver.id)).profileImagePath).toBe('');
+  });
+
+  it('the nightly check also finishes it when the job is never retried', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: locked } = await s.ctx.newAsset({ ownerId: f.leaver.id, visibility: AssetVisibility.Locked });
+    await defaultDatabase
+      .updateTable('user')
+      .set({ profileImagePath: `/data/profile/${f.leaver.id}/me.jpg` })
+      .where('id', '=', f.leaver.id)
+      .execute();
+    const jobs = s.usersCtx.getMock(JobRepository);
+    jobs.queueAll.mockRejectedValueOnce(new Error('queue is down'));
+    await expect(deleteAccountAndWait(s, f)).rejects.toThrow('queue is down');
+    jobs.queueAll.mockClear();
+    jobs.queueAll.mockResolvedValue();
+
+    await s.users.handleUserDeleteCheck();
+
+    expect(jobs.queueAll).toHaveBeenCalledWith([
+      { name: JobName.AssetDelete, data: { id: locked.id, deleteOnDisk: true } },
+    ]);
+    // the Locked photo is gone once its job has run; the profile picture's path is cleared
+    expect((await account(f.leaver.id)).profileImagePath).toBe('');
+  });
+
+  it('never purges an account without a membership row while a family exists and it has uploads', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { user: lost } = await s.ctx.newUser();
+    const { asset } = await s.ctx.newAsset({ ownerId: lost.id });
+    await defaultDatabase
+      .updateTable('user')
+      .set({ status: UserStatus.Deleted, deletedAt: new Date(Date.now() - 10 * DAY) })
+      .where('id', '=', lost.id)
+      .execute();
+    expect(f.familyId).toBeDefined();
+
+    await s.users.handleUserDelete({ id: lost.id });
+
+    expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', asset.id).execute()).toHaveLength(1);
+    expect(await defaultDatabase.selectFrom('user').select('id').where('id', '=', lost.id).execute()).toHaveLength(1);
+    expect(s.storage.unlinkDir).not.toHaveBeenCalled();
+    expect((await account(lost.id)).status).toBe(UserStatus.Deleted);
+  });
+});
+
+describe('tags of a closed account', () => {
+  it('stay with the family: every current member lists and uses them, and nobody else’s tags are shared', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { tag } = await s.ctx.newTag({ userId: f.leaver.id, value: 'holiday' });
+    const { tag: adminsTag } = await s.ctx.newTag({ userId: f.admin.id, value: 'private-to-admin' });
+    const { asset: otherAsset } = await s.ctx.newAsset({ ownerId: f.other.id });
+    await deleteAccountAndWait(s, f);
+
+    const listed = await s.tags.getAll(f.otherAuth);
+    expect(listed.map(({ id }) => id)).toContain(tag.id);
+    expect(listed.map(({ id }) => id)).not.toContain(adminsTag.id);
+    await expect(s.tags.get(f.otherAuth, tag.id)).resolves.toMatchObject({ value: 'holiday' });
+    await expect(s.tags.get(f.otherAuth, adminsTag.id)).rejects.toThrow();
+    const done = await s.tags.bulkTagAssets(f.otherAuth, { tagIds: [tag.id], assetIds: [otherAsset.id] });
+    expect(done.count).toBe(1);
+    // a removed member's tags are shared the same way
+    const { tag: removedTag } = await s.ctx.newTag({ userId: f.other.id, value: 'from-a-removed-member' });
+    await s.family.removeMember(f.adminAuth, f.other.id);
+    expect((await s.tags.getAll(f.admin2Auth)).map(({ id }) => id)).toContain(removedTag.id);
+    // and a person who is in no family sees none of it
+    const { user: outsider } = await s.ctx.newUser();
+    expect((await s.tags.getAll(factory.auth({ user: outsider }))).map(({ id }) => id)).toEqual([]);
   });
 });

@@ -450,8 +450,8 @@ export class AssetRepository {
     });
   }
 
-  create(asset: Insertable<AssetTable>) {
-    return this.db.insertInto('asset').values(asset).returningAll().executeTakeFirstOrThrow();
+  create(asset: Insertable<AssetTable>, db: Kysely<DB> = this.db) {
+    return db.insertInto('asset').values(asset).returningAll().executeTakeFirstOrThrow();
   }
 
   @ChunkedArray({ chunkSize: 4000 })

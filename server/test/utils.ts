@@ -407,7 +407,15 @@ export const getMocks = () => {
   mocks.family.getFamilyUploadDuplicates.mockResolvedValue([]);
   mocks.asset.getLivePhotoCount.mockResolvedValue(0);
   mocks.family.isFamilyMotionVideo.mockResolvedValue(false);
+  mocks.family.getClosedAccountsPendingCleanup.mockResolvedValue([]);
+  mocks.family.hasFamily.mockResolvedValue(false);
+  mocks.family.hasUploads.mockResolvedValue(false);
+  mocks.family.unclaimDeletion.mockResolvedValue();
   mocks.family.startAdministrationDelete.mockResolvedValue('started');
+  mocks.family.insertUploadChecked.mockImplementation(async (_userId, _checksum, _size, insert) => ({
+    result: 'created',
+    value: await insert(undefined as never),
+  }));
 
   return mocks;
 };

@@ -276,6 +276,27 @@ where
   "familyId" = $1
   and "removedAt" is null
 
+-- FamilyRepository.getClosedAccountsPendingCleanup
+select
+  "user"."id"
+from
+  "user"
+where
+  "user"."status" = $1
+  and (
+    "user"."profileImagePath" != $2
+    or exists (
+      select
+        1 as "one"
+      from
+        "asset"
+      where
+        "asset"."ownerId" = "user"."id"
+        and "asset"."libraryId" is null
+        and "asset"."visibility" = $3
+    )
+  )
+
 -- FamilyRepository.isSameFamily
 select
   "a"."familyId"

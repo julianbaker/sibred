@@ -261,7 +261,20 @@ from
   "tag"
 where
   "tag"."id" in ($1)
-  and "tag"."userId" = $2
+  and (
+    "tag"."userId" = $2
+    or "tag"."userId" in (
+      select
+        "gone"."userId"
+      from
+        "family_member" as "gone"
+        inner join "family_member" as "me" on "me"."familyId" = "gone"."familyId"
+      where
+        "me"."userId" = $3
+        and "me"."removedAt" is null
+        and "gone"."removedAt" is not null
+    )
+  )
 
 -- AccessRepository.workflow.checkOwnerAccess
 select

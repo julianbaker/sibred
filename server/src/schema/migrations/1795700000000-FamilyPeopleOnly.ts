@@ -111,6 +111,24 @@ export async function up(db: Kysely<any>): Promise<void> {
       WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")
       ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
       ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
+
+    // a record made when the account joined the family (a stock server being switched: the family is created after
+    // the first start stopped here) has no name yet: it takes the best copy's name and birth date, so nothing the
+    // accounts named before the switch is lost
+    await sql`
+      UPDATE "family_person" fp
+      SET "name" = best."name", "birthDate" = coalesce(fp."birthDate", best."birthDate")
+      FROM (
+        SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."name",
+          CASE WHEN p."birthDate" IS NOT NULL THEN to_char(p."birthDate", 'YYYY-MM-DD') END AS "birthDate"
+        FROM "person" p
+        LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
+        WHERE p."name" <> ''
+        ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
+      ) best
+      WHERE fp."personGroupId" = best."personGroupId" AND fp."familyId" = ${familyRow.id}::uuid AND fp."name" = ''`.execute(
+      db,
+    );
   }
 
   // --- 3. cover face and color, from the best copy: one whose face the family can still show (a live Timeline or

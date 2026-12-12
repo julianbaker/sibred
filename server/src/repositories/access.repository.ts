@@ -3,7 +3,7 @@ import { sql, type Kysely, type NotNull } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
-import { FamilyAccess } from 'src/family/family-access.js';
+import { FamilyAccess, tagOwnedByFormerMember } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
 import { asUuid } from 'src/utils/database.js';
 
@@ -483,7 +483,8 @@ class TagAccess {
       .selectFrom('tag')
       .select('tag.id')
       .where('tag.id', 'in', [...tagIds])
-      .where('tag.userId', '=', userId)
+      // family fork: and the tags left by former members (see tagOwnedByFormerMember)
+      .where((eb) => eb.or([eb('tag.userId', '=', userId), tagOwnedByFormerMember(eb, userId)]))
       .execute()
       .then((tags) => new Set(tags.map((tag) => tag.id)));
   }

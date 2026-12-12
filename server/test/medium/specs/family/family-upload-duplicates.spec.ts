@@ -135,7 +135,6 @@ const newFamily = async (s: Setup) => {
   };
 };
 
-// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const upload = (s: Setup, auth: ReturnType<typeof factory.auth>, checksum: Buffer, size: number) =>
   s.sut.uploadAsset(
     auth,
@@ -592,3 +591,140 @@ describe('two members uploading the same file at the same moment', () => {
     await expect(upload(s, secondAuth, checksum, 12_345)).resolves.toMatchObject({ id: newer.id });
   });
 });
+
+describe('uploads that overlap', () => {
+  it('two members uploading the same file at once end with one stored photo, one answer naming it, and one charge', async () => {
+    const s = setup();
+    const { firstAuth, secondAuth, first, second } = await newFamily(s);
+    const checksum = randomBytes(20);
+
+    const [a, b] = await Promise.all([upload(s, firstAuth, checksum, 12_345), upload(s, secondAuth, checksum, 12_345)]);
+
+    expect([a.status, b.status].toSorted()).toEqual([AssetMediaStatus.CREATED, AssetMediaStatus.DUPLICATE]);
+    expect(a.id).toBe(b.id);
+    expect(await countWithChecksum(checksum)).toBe(1);
+    expect((await usage(first.id)) + (await usage(second.id))).toBe(12_345);
+  });
+
+  it('parallel uploads of different files cannot both fit into the same remaining quota', async () => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    await defaultDatabase.updateTable('user').set({ quotaSizeInBytes: 100 }).where('id', '=', first.id).execute();
+    // both requests were authenticated before either file was stored: each sees an empty quota
+    const roomy = factory.auth({ user: { ...first, quotaSizeInBytes: 100, quotaUsageInBytes: 0 } });
+
+    const results = await Promise.allSettled([
+      upload(s, roomy, randomBytes(20), 60),
+      upload(s, roomy, randomBytes(20), 60),
+    ]);
+
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find(({ status }) => status === 'rejected') as PromiseRejectedResult;
+    expect(String(refused.reason)).toContain('Quota has been exceeded');
+    const row = await defaultDatabase
+      .selectFrom('user')
+      .select('quotaUsageInBytes')
+      .where('id', '=', first.id)
+      .executeTakeFirstOrThrow();
+    expect(Number(row.quotaUsageInBytes)).toBe(60);
+  });
+
+  it('a member removed while the upload waits for its turn adds nothing', async () => {
+    const s = setup();
+    const { second } = await newFamily(s);
+    const family = await s.ctx.get(FamilyRepository).getMembership(second.id);
+    const checksum = randomBytes(20);
+    let outcome: Promise<unknown> | undefined;
+
+    // a removal holds the family row; the upload that started meanwhile must see it when it gets its turn
+    await defaultDatabase.transaction().execute(async (trx) => {
+      await trx.selectFrom('family').select('id').where('id', '=', family!.familyId).forUpdate().executeTakeFirst();
+      outcome = s.ctx
+        .get(FamilyRepository)
+        .insertUploadChecked(second.id, checksum, 10, (inner) =>
+          s.ctx.get(AssetRepository).create(mediumFactory.assetInsert({ ownerId: second.id, checksum }), inner),
+        );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await trx.updateTable('family_member').set({ removedAt: new Date() }).where('userId', '=', second.id).execute();
+    });
+
+    await expect(outcome).resolves.toEqual({ result: 'removed' });
+    expect(await countWithChecksum(checksum)).toBe(0);
+  });
+
+  it('refuses a Viewer, and a closed or deleted account, when the photo is stored', async () => {
+    const s = setup();
+    const { adminAuth, first, second } = await newFamily(s);
+    await s.family.updateMember(adminAuth, second.id, { role: FamilyRole.Viewer });
+    const repo = s.ctx.get(FamilyRepository);
+    const store = (userId: string) =>
+      repo.insertUploadChecked(userId, randomBytes(20), 10, () => Promise.resolve('stored'));
+
+    await expect(store(second.id)).resolves.toEqual({ result: 'viewer' });
+    await defaultDatabase.updateTable('user').set({ deletedAt: new Date() }).where('id', '=', first.id).execute();
+    await expect(store(first.id)).resolves.toEqual({ result: 'removed' });
+  });
+});
+
+describe('a motion video two members share', () => {
+  it('survives one still being unlinked and the other deleted: it comes back as its owner’s own video', async () => {
+    const s = setup();
+    const { firstAuth, first, second } = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    const { asset: firstStill } = await s.ctx.newAsset({ ownerId: first.id, livePhotoVideoId: video.id });
+    const { asset: secondStill } = await s.ctx.newAsset({ ownerId: second.id, livePhotoVideoId: video.id });
+    const jobs = s.assets.ctx.getMock(JobRepository);
+    jobs.queue.mockResolvedValue();
+    s.assets.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
+
+    // the first member unlinks theirs: the second member's still still needs the video
+    await s.assets.sut.update(firstAuth, firstStill.id, { livePhotoVideoId: null });
+    expect(await visibilityOf(video.id)).toBe(AssetVisibility.Hidden);
+
+    // the second member's still is deleted for good: the video is not theirs to delete
+    await s.assets.sut.handleAssetDeletion({ id: secondStill.id, deleteOnDisk: true });
+
+    expect(jobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
+    const row = await defaultDatabase
+      .selectFrom('asset')
+      .select(['ownerId', 'visibility', 'deletedAt'])
+      .where('id', '=', video.id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ ownerId: first.id, visibility: AssetVisibility.Timeline, deletedAt: null });
+  });
+
+  it('a queued cleanup of a motion video is skipped when a still points at it again by the time it runs', async () => {
+    const s = setup();
+    const { first, second } = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    await s.ctx.newAsset({ ownerId: second.id, livePhotoVideoId: video.id });
+
+    await expect(
+      s.assets.sut.handleAssetDeletion({ id: video.id, deleteOnDisk: true, motionCascade: true }),
+    ).resolves.toBe('skipped');
+    expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', video.id).execute()).toHaveLength(1);
+  });
+});
+
+const visibilityOf = async (id: string) =>
+  (await defaultDatabase.selectFrom('asset').select('visibility').where('id', '=', id).executeTakeFirstOrThrow())
+    .visibility;
+
+const usage = async (id: string) =>
+  Number(
+    (
+      await defaultDatabase
+        .selectFrom('user')
+        .select('quotaUsageInBytes')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).quotaUsageInBytes,
+  );

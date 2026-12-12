@@ -41,19 +41,31 @@ details (hostnames, accounts, expected counts) belong in your own notes, not her
    The family reuses the admin's face-recognition group, so `family-setup` stops with a diagnostic if that
    group is shared with an account that will not be in the family. Have that account leave the group
    first (People, Leave group), or add them to the family.
-5. **Start:** `docker compose up -d`, then `docker compose logs -f immich-server` until you see the three
-   `Family…` migrations succeed and `No schema drift detected`.
-6. **Create the family:**
-   `docker compose exec immich-server immich-admin family-setup --email <admin email> --name "<Family name>"`
+5. **Start:** `docker compose up -d`, then `docker compose logs -f immich-server`. The `Family…` migrations run in
+   order. On a server that has named, hidden or starred people the start **stops** at the last of them
+   (`FamilyPeopleOnly`) with "This server has named, hidden or starred people but no family yet". That is expected
+   and loses nothing: the migration changes nothing when it stops, and the earlier ones are already in place. A
+   server without such people does not stop: carry on with steps 6 and 7, and step 8 is then only a restart check.
+6. **Create the family.** The server container keeps restarting after the stop, so run the commands in a one-off
+   container (use `exec` instead if the server is up):
+   `docker compose run --rm immich-server immich-admin family-setup --email <admin email> --name "<Family name>"`
    Compare its numbers with the rehearsal report.
-7. **Existing accounts** (relatives who already have one):
-   `docker compose exec immich-server immich-admin family-add-member --email <email> --role member`
-8. **Smoke test** in a browser:
+7. **Existing accounts** (relatives who already have one), before the next start so their people join the family:
+   `docker compose run --rm immich-server immich-admin family-add-member --email <email> --role member`
+8. **Start again:** `docker compose up -d` (or `restart`), and watch the log until the `Family…` migrations have
+   succeeded and you see `No schema drift detected`. The people migration now takes the names, birth dates, hidden
+   and starred flags from the old copies into the family's people.
+9. **Smoke test** in a browser:
    - sign in; the timeline count matches; People shows the old names;
    - the map shows tiles (OpenFreeMap);
    - Family → make an invite link → open it in a private window → the join page shows the family name
      (don't finish signing up unless you mean to);
    - a family member's account sees the admin's photos.
+
+**Is the stop possible on production?** No: production already has a family, and the migration only stops when no
+family exists. If a server somehow had no family and named people, the same steps apply. While a family does not
+exist, or an account has no membership row, deleting an account never removes its uploads from disk (the purge
+skips an account that owns uploads while a family exists, and tries again after the join is repaired).
 
 ## Rollback
 

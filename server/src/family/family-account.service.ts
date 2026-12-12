@@ -30,23 +30,41 @@ export class FamilyAccountService extends BaseService {
       this.logger.warn(`Could not sign out the open pages of closed account ${user.id}: ${error}`);
     }
 
-    // Locked photos (only from before the family existed) are not the family's: delete them with their files
-    if (closed.lockedAssetIds.length > 0) {
-      await this.jobRepository.queueAll(
-        closed.lockedAssetIds.map((id) => ({ name: JobName.AssetDelete, data: { id, deleteOnDisk: true } })),
-      );
-    }
-
-    // only their profile picture is theirs to take away; their library, upload, thumbnail and encoded-video
-    // folders hold the photos the family keeps
-    const profile = StorageCore.getFolderLocation(StorageFolder.Profile, user.id);
-    this.logger.warn(`Removing the profile picture of closed account ${user.id}: ${profile}`);
-    await this.storageRepository.unlinkDir(profile, { recursive: true, force: true });
+    await this.finishCleanup(user.id);
 
     this.logger.log(
       `Closed account ${user.id}: uploads, faces and published albums stay with the family` +
         (closed.successorId ? ` (albums now with ${closed.successorId})` : ''),
     );
     return true;
+  }
+
+  /**
+  What closing leaves to do outside its transaction: Locked photos (only from before the family existed) are not the
+  family's, so they are deleted with their files, and the profile picture's folder is the only one of theirs that
+  goes. Safe to repeat; what is still undone stays findable (see `retryPendingCleanups`).
+  */
+  async finishCleanup(userId: string): Promise<void> {
+    const locked = await this.familyRepository.getLockedAssetIdsOf(userId);
+    if (locked.length > 0) {
+      await this.jobRepository.queueAll(
+        locked.map((id) => ({ name: JobName.AssetDelete, data: { id, deleteOnDisk: true } })),
+      );
+    }
+    const profile = StorageCore.getFolderLocation(StorageFolder.Profile, userId);
+    this.logger.warn(`Removing the profile picture of closed account ${userId}: ${profile}`);
+    await this.storageRepository.unlinkDir(profile, { recursive: true, force: true });
+    await this.familyRepository.markClosedProfileCleaned(userId);
+  }
+
+  /** Finishes the cleanup of every closed account where it was cut short (called by the nightly user check). */
+  async retryPendingCleanups(): Promise<void> {
+    for (const userId of await this.familyRepository.getClosedAccountsPendingCleanup()) {
+      try {
+        await this.finishCleanup(userId);
+      } catch (error) {
+        this.logger.warn(`Could not finish the cleanup of closed account ${userId}, will retry: ${error}`);
+      }
+    }
   }
 }
