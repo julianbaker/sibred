@@ -2331,6 +2331,9 @@ export class FamilyRepository {
           and (p."faceAssetId" is not null or p."thumbnailPath" != '')
           ${personGroupId ? sql`and p."personGroupId" = ${personGroupId}` : sql``}
           and not ${shareableFace(familyId, sql.ref('p.faceAssetId'), sql.ref('p.personGroupId'))}
+        -- lock the row first: after waiting for a picture job's write, the path read (and so reported for deletion)
+        -- is the one that is cleared, not the one before the write
+        for update of p
       ), cleared as (
         update "family_person" set "faceAssetId" = null, "thumbnailPath" = ''
         from stale
