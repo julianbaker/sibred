@@ -3,7 +3,7 @@ import { sql, type ExpressionBuilder, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { MemoryType } from 'src/enum.js';
+import { AssetVisibility, MemoryType } from 'src/enum.js';
 import { familyReadablePhoto } from 'src/family/family-access.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { DB } from 'src/schema/index.js';
@@ -204,7 +204,15 @@ class AlbumSync extends BaseSync {
         'album.description',
         'album.createdAt',
         'album.updatedAt',
-        'album.albumThumbnailAssetId as thumbnailAssetId',
+        // family fork: a cover is a live Timeline or Archive photo; never the raw id of a trashed or hidden one
+        (eb) =>
+          eb
+            .selectFrom('asset')
+            .select('asset.id')
+            .whereRef('asset.id', '=', 'album.albumThumbnailAssetId')
+            .where('asset.deletedAt', 'is', null)
+            .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
+            .as('thumbnailAssetId'),
         'album.isActivityEnabled',
         'album.order',
         'album.updateId',
@@ -510,6 +518,17 @@ class MemorySync extends BaseSync {
   }
 }
 
+// family fork: a memory lists only live Timeline photos, as the memory API does; never the id of a trashed one
+const liveMemoryAsset = (eb: ExpressionBuilder<DB, 'memory_asset'>) =>
+  eb.exists(
+    eb
+      .selectFrom('asset')
+      .select(sql.lit(1).as('one'))
+      .whereRef('asset.id', '=', 'memory_asset.assetId')
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', '=', AssetVisibility.Timeline),
+  );
+
 class MemoryToAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getDeletes(options: SyncQueryOptions) {
@@ -528,6 +547,7 @@ class MemoryToAssetSync extends BaseSync {
     return this.upsertQuery('memory_asset', options)
       .select(['memoriesId as memoryId', 'assetId as assetId'])
       .select('updateId')
+      .where(liveMemoryAsset)
       .where('memoriesId', 'in', (eb) =>
         eb
           .selectFrom('memory')
@@ -543,6 +563,7 @@ class MemoryToAssetSync extends BaseSync {
     return this.upsertQuery('memory_asset', options)
       .select(['memoriesId as memoryId', 'assetId as assetId'])
       .select('updateId')
+      .where(liveMemoryAsset)
       .where('memoriesId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
       .stream();
   }

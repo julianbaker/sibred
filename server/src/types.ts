@@ -276,6 +276,8 @@ export interface IEmailJob {
   html: string;
   text: string;
   imageAttachments?: EmailImageAttachment[];
+  /** family fork: an album mail's cover is resolved (and the recipient's access rechecked) when the mail is sent */
+  albumCover?: { albumId: string; assetId: string };
 }
 
 export interface INotifySignupJob extends IEntityJob {

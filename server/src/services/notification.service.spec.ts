@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/consistent-function-scoping */
 import { AdminConfigDto, SystemConfig, defaults } from 'src/dtos/config.dto.js';
 import { AssetFileType, JobName, JobStatus, UserMetadataKey } from 'src/enum.js';
 import { NotificationService } from 'src/services/notification.service.js';
@@ -394,7 +395,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          imageAttachments: undefined,
+          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
         }),
       });
     });
@@ -428,7 +429,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          imageAttachments: [{ filename: 'album-thumbnail.jpg', path: expect.anything(), cid: expect.anything() }],
+          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
         }),
       });
     });
@@ -464,7 +465,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          imageAttachments: [{ filename: 'album-thumbnail.jpg', path: expect.anything(), cid: expect.anything() }],
+          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
         }),
       });
     });
@@ -629,6 +630,73 @@ describe(NotificationService.name, () => {
 
       await expect(sut.handleSendEmail({ html: '', subject: '', text: '', to: '' })).resolves.toBe(JobStatus.Success);
       expect(mocks.email.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ replyTo: 'demo@immich.app' }));
+    });
+
+    describe('an album mail with a cover', () => {
+      const job = {
+        recipientId: 'r',
+        html: '',
+        subject: '',
+        text: '',
+        to: '',
+        albumCover: { albumId: 'a', assetId: 'c' },
+      };
+      const smtp = () => {
+        mocks.systemMetadata.get.mockResolvedValue({
+          notifications: { smtp: { enabled: true, from: 'test@immich.app' } },
+        });
+        mocks.email.sendEmail.mockResolvedValue({ messageId: '', response: '' });
+      };
+      const access = (published: boolean) => {
+        mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+        mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
+        mocks.access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set(published ? ['a'] : []));
+      };
+
+      it('is dropped when the album stopped being the recipient’s while the mail waited', async () => {
+        smtp();
+        access(false);
+
+        await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+        expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+      });
+
+      it('is dropped when the recipient was removed from the family after it was queued', async () => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        try {
+          smtp();
+          access(true);
+          mocks.family.isSignInLocked.mockResolvedValue(true);
+
+          await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+          expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+          expect(mocks.assetJob.getAlbumThumbnailFiles).not.toHaveBeenCalled();
+        } finally {
+          delete process.env.IMMICH_FAMILY_ENABLED;
+        }
+      });
+
+      it('attaches the cover that is eligible at sending time', async () => {
+        smtp();
+        access(true);
+        const file = AssetFileFactory.create({ type: AssetFileType.Thumbnail });
+        mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([file]);
+
+        await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Success);
+        expect(mocks.assetJob.getAlbumThumbnailFiles).toHaveBeenCalledWith('c', AssetFileType.Thumbnail);
+        expect(mocks.email.sendEmail).toHaveBeenCalledWith(
+          expect.objectContaining({ imageAttachments: [expect.objectContaining({ path: file.path })] }),
+        );
+      });
+
+      it('sends no image when the cover was trashed or hidden after the mail was queued', async () => {
+        smtp();
+        access(true);
+        mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([]);
+
+        await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Success);
+        expect(mocks.email.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ imageAttachments: undefined }));
+      });
     });
   });
 });

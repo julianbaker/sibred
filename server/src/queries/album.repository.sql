@@ -416,6 +416,16 @@ where
   "album_asset"."albumId" = $1
   and "album_asset"."assetId" in ($2)
 
+-- AlbumRepository.firstValidCover
+select
+  "asset"."id"
+from
+  "asset"
+where
+  "asset"."id" in ($1)
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($2, $3)
+
 -- AlbumRepository.isValidCover
 select
   "asset"."id"

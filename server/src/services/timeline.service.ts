@@ -58,7 +58,9 @@ export class TimelineService extends BaseService {
     if (!dto.albumId) {
       await this.requireAccess({ auth, permission: Permission.TimelineRead, ids: [dto.userId ?? auth.user.id] });
     }
-    if (dto.userId && dto.userId !== auth.user.id && isPersonalList(dto)) {
+    // the standalone Archive list is your own; inside an album another uploader's archived photos are readable
+    const ownArchiveOnly = !dto.albumId || dto.visibility !== AssetVisibility.Archive || !!dto.isTrashed;
+    if (dto.userId && dto.userId !== auth.user.id && isPersonalList(dto) && ownArchiveOnly) {
       throw new BadRequestException('Locked, hidden, archived and trashed assets can only be requested for yourself');
     }
 

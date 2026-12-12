@@ -18,7 +18,7 @@ export const fieldValues = (field: HistoryField, before: Values | null, after: V
   }
   // a date is listed by its instant: a bare time zone entry always comes with one
   const anchor = field === 'place' ? keys.filter((key) => key in after) : [keys[0]];
-  if (anchor.length === 0 || !anchor.every((key) => key in after && key in before)) {
+  if (anchor.length === 0 || anchor.some((key) => !(key in after && key in before))) {
     return;
   }
   const pickKeys = (source: Values) =>
