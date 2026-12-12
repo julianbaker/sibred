@@ -283,7 +283,26 @@ export class FamilyService extends BaseService {
 
   async getHistory(auth: AuthDto, dto: FamilyHistoryQueryDto): Promise<FamilyHistoryResponseDto[]> {
     const membership = await this.requireFamilyAdmin(auth);
-    return this.familyRepository.getHistory(membership.familyId, dto);
+    const rows = await this.familyRepository.getHistory(membership.familyId, dto);
+    // an edit that changed a photo's motion file records its id before and after; the id of one the reader can't
+    // read is left out now, when the history is read, so older entries are covered too
+    const motionIds = new Set<string>();
+    for (const side of rows.flatMap((row) => [row.before, row.after])) {
+      if (typeof side?.livePhotoVideoId === 'string') {
+        motionIds.add(side.livePhotoVideoId);
+      }
+    }
+    if (motionIds.size === 0) {
+      return rows;
+    }
+    const unreadable = await this.familyRepository.getUnreadableMotionFiles([...motionIds]);
+    const redact = (side: Record<string, unknown> | null) => {
+      const id = side?.livePhotoVideoId;
+      return typeof id === 'string' && unreadable.has(id) && unreadable.get(id) !== auth.user.id
+        ? { ...side, livePhotoVideoId: null }
+        : side;
+    };
+    return rows.map((row) => ({ ...row, before: redact(row.before), after: redact(row.after) }));
   }
 
   /**

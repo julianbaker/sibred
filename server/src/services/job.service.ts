@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { OnEvent } from 'src/decorators.js';
 import { mapAsset } from 'src/dtos/asset-response.dto.js';
 import { JobCreateDto } from 'src/dtos/job.dto.js';
-import { AssetType, AssetVisibility, IntegrityReport, JobName, JobStatus, ManualJobName } from 'src/enum.js';
+import { AssetType, IntegrityReport, JobName, JobStatus, ManualJobName } from 'src/enum.js';
 import { getUploadRecipients } from 'src/family/family-scope.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { ArgsOf } from 'src/repositories/event.repository.js';
@@ -140,12 +140,11 @@ export class JobService extends BaseService {
         const edits = await this.assetEditRepository.getWithSyncInfo(item.data.id);
 
         if (asset) {
-          // family fork: the motion file's id only while it is live and not Locked, unless it is the owner's own
+          // family fork: the motion file's id only while the owner can read it (it is theirs, or live with a readable still)
           let livePhotoVideoId = asset.livePhotoVideoId;
           if (livePhotoVideoId) {
-            const [motion] = await this.assetRepository.getByIds([livePhotoVideoId]);
-            const readable = motion && !motion.deletedAt && motion.visibility !== AssetVisibility.Locked;
-            if (!readable && motion?.ownerId !== asset.ownerId) {
+            const unreadable = await this.familyRepository.getUnreadableMotionFiles([livePhotoVideoId]);
+            if (unreadable.has(livePhotoVideoId) && unreadable.get(livePhotoVideoId) !== asset.ownerId) {
               livePhotoVideoId = null;
             }
           }
@@ -214,9 +213,7 @@ export class JobService extends BaseService {
             const exif = final.exifInfo;
             // family fork: favorites are personal. The uploader's own tabs get their own bookmark; everyone else
             // gets false, never the uploader's choice
-            const ownerFavorite = isFamilyEnabled()
-              ? await this.isBookmarked(final.ownerId, final.id)
-              : final.isFavorite;
+            const ownerFavorite = isFamilyEnabled() ? final.ownerBookmarked : final.isFavorite;
             const peers = Array.isArray(recipients) ? recipients.filter((id) => id !== final.ownerId) : [];
             const audiences: { to: string | string[]; isFavorite: boolean }[] = [
               { to: final.ownerId, isFavorite: ownerFavorite },

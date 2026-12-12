@@ -88,7 +88,7 @@ export class AlbumService extends BaseService {
     return {
       ...(await this.mapWithMetadata(album, auth)),
       contributorCounts:
-        isShared && !auth.sharedLink ? await this.albumRepository.getContributorCounts(album.id) : undefined,
+        isShared && !auth.sharedLink ? await this.albumRepository.getContributorCounts(album.id, auth.user.id) : undefined,
     };
   }
 

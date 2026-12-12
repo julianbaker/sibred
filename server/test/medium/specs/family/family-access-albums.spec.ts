@@ -1060,3 +1060,98 @@ describe('round nine', () => {
     expect(ids).toEqual([live.id]);
   });
 });
+
+describe('round eleven', () => {
+  const collect = <T>(rows: AsyncIterable<T>) => Array.fromAsync(rows);
+
+  // ann uploaded the video (Hidden); bob's still names it
+  const stillOverAnnsVideo = async (s: Setup) => {
+    const f = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Hidden });
+    await s.ctx.newExif({ assetId: video.id, fileSizeInByte: 10 });
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.bob.id, livePhotoVideoId: video.id });
+    await s.ctx.newExif({ assetId: still.id, fileSizeInByte: 5 });
+    return { f, video, still };
+  };
+
+  it('downloads a Hidden motion video only while a live still names it', async () => {
+    const s = setup();
+    const { f, video, still } = await stillOverAnnsVideo(s);
+    const downloads = s.ctx.get(DownloadRepository);
+
+    expect((await collect(downloads.downloadAssetIds([still.id], f.bob.id)))[0].livePhotoVideoId).toBe(video.id);
+    expect(await collect(downloads.downloadMotionAssetIds([video.id], f.bob.id))).toHaveLength(1);
+
+    // the still goes private: the Hidden video has no readable still left
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Locked })
+      .where('id', '=', still.id)
+      .execute();
+    expect((await collect(downloads.downloadAssetIds([still.id], f.bob.id)))[0].livePhotoVideoId).toBeNull();
+    expect(await collect(downloads.downloadMotionAssetIds([video.id], f.bob.id))).toHaveLength(0);
+    // its own uploader still has it
+    expect(await collect(downloads.downloadMotionAssetIds([video.id], f.ann.id))).toHaveLength(1);
+    expect((await s.ctx.get(FamilyRepository).getUnreadableMotionFiles([video.id])).get(video.id)).toBe(f.ann.id);
+  });
+
+  it('redacts an unreadable motion id from the family history, old entries too', async () => {
+    const s = setup();
+    const { f, video, still } = await stillOverAnnsVideo(s);
+    const family = s.ctx.get(FamilyRepository);
+    const { familyId } = (await family.getMembership(f.admin.id))!;
+    await family.addHistoryMany([
+      {
+        familyId,
+        userId: f.bob.id,
+        action: 'asset.update',
+        entityType: 'asset',
+        entityId: still.id,
+        before: { livePhotoVideoId: video.id },
+        after: { livePhotoVideoId: null },
+      },
+    ]);
+    const motionOf = async () => {
+      const feed = await s.family.getHistory(f.adminAuth, { take: 50, skip: 0 });
+      return feed.find((row) => row.entityId === still.id)!.before!.livePhotoVideoId;
+    };
+    expect(await motionOf()).toBe(video.id);
+
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', still.id).execute();
+    await defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', video.id).execute();
+    await defaultDatabase.updateTable('asset').set({ deletedAt: null }).where('id', '=', still.id).execute();
+    // the still is back and live, the video is trashed: the admin (not its uploader) no longer learns its id
+    expect(await motionOf()).toBeNull();
+  });
+
+  it('lists an album for a photo only when the caller may read that photo, and counts only readable photos', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: annsPhoto } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { asset: bobsPhoto } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    const { asset: orphan } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Hidden });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [annsPhoto.id, bobsPhoto.id, orphan.id]);
+    const albums = s.ctx.get(AlbumRepository);
+    const countFor = async (viewerId: string, userId: string) => {
+      const rows = await albums.getContributorCounts(album.id, viewerId);
+      return Number(rows.find((row) => row.userId === userId)?.assetCount ?? 0);
+    };
+
+    expect((await albums.getByAssetId(f.bob.id, annsPhoto.id)).map(({ id }) => id)).toEqual([album.id]);
+    // bob reads ann's live photo, not her orphaned Hidden one; ann reads both of her own
+    expect(await countFor(f.bob.id, f.ann.id)).toBe(1);
+    expect(await countFor(f.ann.id, f.ann.id)).toBe(2);
+    expect(await albums.getByAssetId(f.bob.id, orphan.id)).toEqual([]);
+
+    await defaultDatabase
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Locked })
+      .where('id', '=', annsPhoto.id)
+      .execute();
+    expect(await albums.getByAssetId(f.bob.id, annsPhoto.id)).toEqual([]);
+    expect((await albums.getByAssetIds(f.bob.id, [annsPhoto.id, bobsPhoto.id])).keys().toArray()).toEqual([
+      bobsPhoto.id,
+    ]);
+    expect(await countFor(f.bob.id, f.ann.id)).toBe(0);
+  });
+});

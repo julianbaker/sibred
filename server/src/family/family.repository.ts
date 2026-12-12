@@ -22,7 +22,7 @@ import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
 import { DB } from 'src/schema/index.js';
-import { anyUuid } from 'src/utils/database.js';
+import { anyUuid, motionFileReadable } from 'src/utils/database.js';
 
 export type FamilyMembership = { familyId: string; clusterGroupId: string; role: FamilyRole };
 
@@ -1174,7 +1174,10 @@ export class FamilyRepository {
       .executeTakeFirst();
   }
 
-  /** Motion files that readers can't read (trashed, or Locked), with their uploader: their ids stay with the uploader. */
+  /**
+  Motion files that readers can't read (see `motionFileReadable`: trashed, Locked, or a Hidden video with no readable
+  still), with their uploader: their ids stay with the uploader.
+  */
   @GenerateSql({ params: [[DummyValue.UUID]] })
   async getUnreadableMotionFiles(assetIds: string[]): Promise<Map<string, string>> {
     if (assetIds.length === 0) {
@@ -1185,9 +1188,7 @@ export class FamilyRepository {
       .selectFrom('asset')
       .select(['asset.id', 'asset.ownerId'])
       .where('asset.id', '=', anyUuid(assetIds))
-      .where((eb) =>
-        eb.or([eb('asset.deletedAt', 'is not', null), eb('asset.visibility', '=', AssetVisibility.Locked)]),
-      )
+      .where(sql<boolean>`not ${motionFileReadable('asset')}`)
       .execute();
     return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
   }

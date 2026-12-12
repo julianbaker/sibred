@@ -129,15 +129,49 @@ select
 from
   "album"
   inner join "album_asset" on "album_asset"."albumId" = "album"."id"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $2
+    )
+    and (
+      "asset"."ownerId" = $3
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($4, $5)
+        or (
+          "asset"."visibility" = $6
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($7, $8)
+          )
+        )
+      )
+    )
+  )
+  and (
     exists (
       select
       from
         "album_user"
       where
         "album_user"."albumId" = "album"."id"
-        and "album_user"."userId" = $2
+        and "album_user"."userId" = $9
     )
     or exists (
       select
@@ -151,11 +185,11 @@ where
       where
         "family_album"."albumId" = "album"."id"
         and "family_album"."publishedAt" is not null
-        and "me"."userId" = $3
+        and "me"."userId" = $10
         and "me"."removedAt" is null
     )
   )
-  and "album_asset"."assetId" = $4
+  and "album_asset"."assetId" = $11
   and "album"."deletedAt" is null
 order by
   "album"."createdAt" desc
@@ -167,15 +201,49 @@ select
 from
   "album"
   inner join "album_asset" on "album_asset"."albumId" = "album"."id"
+  inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
   (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $1
+    )
+    and (
+      "asset"."ownerId" = $2
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($3, $4)
+        or (
+          "asset"."visibility" = $5
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($6, $7)
+          )
+        )
+      )
+    )
+  )
+  and (
     exists (
       select
       from
         "album_user"
       where
         "album_user"."albumId" = "album"."id"
-        and "album_user"."userId" = $1
+        and "album_user"."userId" = $8
     )
     or exists (
       select
@@ -189,11 +257,11 @@ where
       where
         "family_album"."albumId" = "album"."id"
         and "family_album"."publishedAt" is not null
-        and "me"."userId" = $2
+        and "me"."userId" = $9
         and "me"."removedAt" is null
     )
   )
-  and "album_asset"."assetId" in ($3)
+  and "album_asset"."assetId" in ($10)
   and "album"."deletedAt" is null
 
 -- AlbumRepository.getMetadataForIds
@@ -538,7 +606,40 @@ from
   inner join "asset" on "asset"."id" = "assetId"
 where
   "asset"."deletedAt" is null
-  and "album_asset"."albumId" = $1
+  and (
+    (
+      "asset"."deletedAt" is null
+      or "asset"."ownerId" = $1
+    )
+    and (
+      "asset"."ownerId" = $2
+      or not exists (
+        select
+          1 as "one"
+        from
+          "family_member" as "uploader"
+        where
+          "uploader"."userId" = "asset"."ownerId"
+      )
+      or (
+        "asset"."visibility" in ($3, $4)
+        or (
+          "asset"."visibility" = $5
+          and exists (
+            select
+              1 as "one"
+            from
+              "asset" as "still"
+            where
+              "still"."livePhotoVideoId" = "asset"."id"
+              and "still"."deletedAt" is null
+              and "still"."visibility" in ($6, $7)
+          )
+        )
+      )
+    )
+  )
+  and "album_asset"."albumId" = $8
 group by
   "asset"."ownerId"
 order by

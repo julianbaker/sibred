@@ -40,6 +40,7 @@ import {
   hasPeople,
   inSharedAlbum,
   isFavoriteOf,
+  motionFileReadable,
   readableMotionId,
   removeUndefinedKeys,
   truncatedDate,
@@ -548,8 +549,14 @@ export class AssetRepository {
       .select(withTags)
       .$call(withExif)
       .select(
-        sql<boolean>`exists (select 1 from asset as v where v.id = asset."livePhotoVideoId" and v."deletedAt" is null and v.visibility != 'locked')`.as(
+        sql<boolean>`exists (select 1 from asset as v where v.id = asset."livePhotoVideoId" and ${motionFileReadable('v')})`.as(
           'motionReadable',
+        ),
+      )
+      // the uploader's own bookmark, read in the same statement as the visibility check
+      .select(
+        sql<boolean>`exists (select 1 from family_asset_favorite as fav where fav."assetId" = asset.id and fav."userId" = asset."ownerId")`.as(
+          'ownerBookmarked',
         ),
       )
       .where('asset.id', '=', asUuid(id))

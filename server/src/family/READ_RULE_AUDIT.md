@@ -31,11 +31,12 @@ Shared helpers: `familyReadablePhoto`, `albumReadable` (family-access.ts), `read
 | Sync: albums, album users | `AlbumSync`, `AlbumUserSync` | Member rows; cover id only for a live Timeline/Archive photo. |
 | Sync: album assets, exif, to-asset upserts | `AlbumAsset*`, `AlbumToAssetSync` | `albumReadable`; motion id masked. |
 | Sync: album-to-asset deletes | `AlbumToAssetSync.getDeletes` | Round 9 gap fixed: only ids of photos the member can read. |
-| Sync: memories, memory-to-asset (upserts V1/V2, deletes) | `MemorySync`, `MemoryToAssetSync` | Live Timeline photos only (upserts and deletes). |
+| Sync: memories, memory-to-asset (upserts V1/V2, deletes) | `MemorySync`, `MemoryToAssetSync` | Upserts: live Timeline photos only. Deletes: the id of a photo that is gone for good, or of a live Timeline or Archive photo (not Timeline only). |
 | Sync: stacks | `StackSync` | Own stacks. |
 | Sync: people, person groups | `PersonSync` | Own people. `faceAssetId` is a face id, not an asset id. |
-| Websocket: `on_upload_success`, `AssetUploadReadyV2` | `job.service` | Round 9: one final read (`getForUploadEvent`): live and listed only, metadata as it is now, motion id readable only. The motion file's uploader is a recipient too and gets the same payload. Round 10: `isFavorite` is the uploader's own bookmark in the family, `false` for everyone else (and always `false` in `on_upload_success`). |
-| Websocket: `AssetEditReadyV2` | `job.service` | Sent to the photo's uploader; motion id masked unless the same uploader's. Round 10: `isFavorite` is the uploader's bookmark. |
+| HLS streaming (`hls.service.ts`) | `video_stream_session.userId` and `assetId` | Round 11: a session is bound to the viewer and the photo it was started for. Every playlist, segment (cached or generated) and end checks the session's own photo with `AssetView`, so an open session stops when its uploader makes the video private. |
+| Websocket: `on_upload_success`, `AssetUploadReadyV2` | `job.service` | Round 9: one final read (`getForUploadEvent`): live and listed only, metadata as it is now, motion id readable only. The motion file's uploader is a recipient too and gets the same payload. Round 10: `isFavorite` is the uploader's own bookmark in the family, `false` for everyone else (and always `false` in `on_upload_success`). Round 11: the bookmark is selected inside the same `getForUploadEvent` statement as the visibility check, and the motion check is the canonical one. |
+| Websocket: `AssetEditReadyV2` | `job.service` | Sent to the photo's uploader; motion id masked unless the same uploader's. Round 10: `isFavorite` is the uploader's bookmark. Round 11: the motion check is the canonical one (below). |
 | Websocket: `on_asset_update` | `asset.service`, `notification.service` | Favorites overlay and motion mask. |
 | Websocket: trash, delete, restore, hidden, stack, album update | `notification.service` | Ids go to the acting owner or to album audiences; no metadata. |
 | Notifications / emails | `notification.service` | Authorization and the cover are resolved at send time; versioned album mail, older queued album mail discarded; removed members dropped. |
@@ -51,6 +52,9 @@ Every route and service under `server/src/family` that returns asset ids or data
 | Feed: comments | `getFeedComments` 2257, filter 2273 | Only comments on readable photos; text, commenters and the photo id come from the filtered CTE. |
 | Feed: albums | `getFeedAlbums` 2309, filter 2331 | Published, undeleted albums; count and cover come only from readable photos (an album with none is left out). |
 | `GET /family/library/places` | `family.service.ts:37`, `getLibraryPlaces` 116 | Uploaders of the viewer's family (`family-scope.ts:12`); live Timeline only (stricter than the rule). A removed viewer gets only their own. |
+| Motion file rule (all channels) | `motionFileReadable` in `utils/database.ts` | Round 11: one predicate for sync, downloads (the motion row and its size are checked again when selected), the interceptor mask (`getUnreadableMotionFiles`), upload and edit events: live Timeline or Archive, or Hidden with a live Timeline or Archive still naming it, or the uploader's own. A Hidden video whose only still is private is the uploader's alone. |
+| Family history motion ids | `family.service.ts` `getHistory` | Round 11: `livePhotoVideoId` in recorded before/after values is redacted on read when the reader can't read the file, so old rows are covered. |
+| Albums filtered by photo, contributor counts | `album.repository` `getByAssetId`, `getByAssetIds`, `getContributorCounts` | Round 11: `albumReadable` is applied before matching and before counting. |
 | `GET /family/history` (admin) | `getHistory` 1334 | Round 10 gap fixed: entries about or naming a photo (an asset edit, a deleted comment with its text and photo id, a new person cover's photo id) appear only while the photo is readable. Test: `family-asset-history.spec.ts`. |
 | `GET /assets/:id/history` and revert | `family-asset-history.service.ts:91`, `getSharedAssetOwner` 1368 | Photo must be readable (live Timeline or Archive, family uploader); then admin or the photo's owner only. Entries are scoped to that photo (1382, 1406). Revert: Viewers refused (line 52). |
 | `GET /assets/:id/people` | `family-people.service.ts:791`, `requireFamilyAsset` 1004, `getFamilyAssetIds` 1272 | Photo must be readable. |
@@ -69,6 +73,10 @@ Every route and service under `server/src/family` that returns asset ids or data
 | Edit history writes | `family-owner-fields.ts:73` | Records an edit only for photos that stay readable. |
 | Invites, members, roles, well-known, setup | `family-invite.*`, `family.service.ts`, `family-well-known.controller.ts` | No photo data. |
 | Relations, person records | `family-people.service.ts` | No photo data (a relation never carries an asset id). |
+
+## Exceptions by decision
+
+- **Server-admin tools: integrity reports and downloads, job and queue inspection.** These belong to whoever runs the server, who can read the disk anyway (owner's rule: the admin owns security). They are reachable only by a server admin (`user.isAdmin`, `@Authenticated({ admin: true })` on every route of `integrity-admin.controller.ts`, `job.controller.ts` and `queue.controller.ts`). A family admin who is not also the server admin, and every family member, is refused. `src/controllers/admin-tools-access.spec.ts` fails if a route there stops requiring it.
 
 ## Known limits
 

@@ -66,7 +66,7 @@ export class TranscodingService extends BaseService {
   async onSessionRequest({ assetId, sessionId, ownerId }: ArgOf<'HlsSessionRequest'>) {
     try {
       const expiresAt = new Date(Date.now() + HLS_LEASE_DURATION_MS);
-      await this.videoStreamRepository.createSession({ id: sessionId, assetId, expiresAt });
+      await this.videoStreamRepository.createSession({ id: sessionId, assetId, userId: ownerId, expiresAt });
       this.sessions.set(sessionId, {
         assetId,
         expiresAt,

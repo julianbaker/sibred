@@ -212,10 +212,14 @@ describe(JobService.name, () => {
         process.env.IMMICH_FAMILY_ENABLED = 'true';
         const asset = AssetFactory.from({ isFavorite: rawFlag }).exif().build();
         mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
-        mocks.asset.getForUploadEvent.mockResolvedValue({ ...asset, livePhotoVideoId: null } as never);
+        // the bookmark comes with the one final read, not from a lookup after it
+        mocks.asset.getForUploadEvent.mockResolvedValue({
+          ...asset,
+          livePhotoVideoId: null,
+          ownerBookmarked: bookmarked,
+        } as never);
         mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: 'member' } as never);
         mocks.family.getMemberIds.mockResolvedValue([asset.ownerId, 'peer-id']);
-        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set(bookmarked ? [asset.id] : []));
         mocks.job.run.mockResolvedValue(JobStatus.Success);
         await sut.onJobRun(QueueName.BackgroundTask, {
           name: JobName.AssetGenerateThumbnails,
@@ -233,6 +237,7 @@ describe(JobService.name, () => {
         expect((toOwner?.[2] as any).asset.isFavorite).toBe(true);
         expect(toPeers?.[1]).toEqual(['peer-id']);
         expect((toPeers?.[2] as any).asset.isFavorite).toBe(false);
+        expect(mocks.family.getFavoriteAssetIds).not.toHaveBeenCalled();
       });
 
       it('never sends the flag on the photo itself', async () => {
@@ -273,7 +278,7 @@ describe(JobService.name, () => {
         const motion = AssetFactory.from({ deletedAt: new Date() }).build();
         const asset = AssetFactory.from({ livePhotoVideoId: motion.id }).build();
         mocks.asset.getById.mockResolvedValue(asset as never);
-        mocks.asset.getByIds.mockResolvedValue([motion] as never);
+        mocks.family.getUnreadableMotionFiles.mockResolvedValue(new Map([[motion.id, 'another-uploader']]));
         mocks.assetEdit.getWithSyncInfo.mockResolvedValue([]);
         mocks.job.run.mockResolvedValue(JobStatus.Success);
 
@@ -284,6 +289,22 @@ describe(JobService.name, () => {
 
         const call = mocks.websocket.clientSend.mock.calls.find(([name]) => name === 'AssetEditReadyV2')!;
         expect((call[2] as any).asset.livePhotoVideoId).toBeNull();
+      });
+
+      it('keeps a motion file the still’s owner uploaded themselves', async () => {
+        const asset = AssetFactory.from({ livePhotoVideoId: 'motion-1' }).build();
+        mocks.asset.getById.mockResolvedValue(asset as never);
+        mocks.family.getUnreadableMotionFiles.mockResolvedValue(new Map([['motion-1', asset.ownerId]]));
+        mocks.assetEdit.getWithSyncInfo.mockResolvedValue([]);
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetEditThumbnailGeneration,
+          data: { id: asset.id },
+        });
+
+        const call = mocks.websocket.clientSend.mock.calls.find(([name]) => name === 'AssetEditReadyV2')!;
+        expect((call[2] as any).asset.livePhotoVideoId).toBe('motion-1');
       });
     });
   });

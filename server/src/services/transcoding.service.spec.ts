@@ -44,6 +44,7 @@ describe(TranscodingService.name, () => {
       expect(mocks.videoStream.createSession).toHaveBeenCalledWith({
         id: sessionId,
         assetId,
+        userId: ownerId,
         expiresAt: expect.any(Date),
       });
       expect(mocks.websocket.serverSend).toHaveBeenCalledWith('HlsSessionResult', { sessionId });
