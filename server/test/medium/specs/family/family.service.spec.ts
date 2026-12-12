@@ -302,14 +302,19 @@ describe(FamilyService.name, () => {
       await expect(ctx.sut.removeMember(adminAuth, member.id)).rejects.toThrow('Not a member');
     });
 
-    it('keeps at least one admin (decided under the family lock, even when the caller is not a member)', async () => {
+    it('keeps at least one admin (decided under the family lock), and refuses a caller who is not an admin', async () => {
       const ctx = setup();
       const { admin, family } = await newFamily(ctx);
       const { user: other } = await ctx.ctx.newUser();
 
-      const result = await ctx.ctx.get(FamilyRepository).removeMemberChecked(family.id, admin.id, other.id);
-
-      expect(result).toEqual({ result: 'last-admin' });
+      const repository = ctx.ctx.get(FamilyRepository);
+      // someone who is no admin (here not even a member) removes nobody: checked again under the lock
+      await expect(repository.removeMemberChecked(family.id, admin.id, other.id)).resolves.toEqual({
+        result: 'not-admin',
+      });
+      await expect(repository.removeMemberChecked(family.id, admin.id, admin.id)).resolves.toEqual({
+        result: 'last-admin',
+      });
     });
 
     it('records the removal in the history, with the former role', async () => {

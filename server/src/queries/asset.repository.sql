@@ -316,6 +316,16 @@ set
 where
   "id" = any ($1::uuid[])
 
+-- AssetRepository.getPendingFileDeletions
+select
+  "path"
+from
+  "family_pending_file_deletion"
+order by
+  "createdAt"
+limit
+  $1
+
 -- AssetRepository.getByChecksum
 select
   "asset".*

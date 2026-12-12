@@ -82,6 +82,9 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.StackUpdate,
   Permission.StackDelete,
   Permission.TagAsset,
+  // renaming or deleting a tag rewrites the tags of every photo that has it, so it is a change to those photos
+  Permission.TagUpdate,
+  Permission.TagDelete,
   Permission.AlbumUpdate,
   Permission.AlbumDelete,
   Permission.AlbumShare,

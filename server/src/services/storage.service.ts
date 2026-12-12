@@ -122,16 +122,28 @@ export class StorageService extends BaseService {
     const { files } = job;
 
     // TODO: one job per file
+    const removed: string[] = [];
+    let failed = false;
     for (const file of files) {
       if (!file) {
         continue;
       }
 
       try {
+        // a file that is already gone counts as removed (the repository ignores a missing file)
         await this.storageRepository.unlink(file);
+        removed.push(file);
       } catch (error: any) {
+        failed = true;
         this.logger.warn('Unable to remove file from disk', error);
       }
+    }
+
+    // family fork: a recorded deletion (family_pending_file_deletion) is cleared only once the file is really gone
+    await this.assetRepository.clearPendingFileDeletions(removed);
+
+    if (failed) {
+      return JobStatus.Failed;
     }
 
     return JobStatus.Success;

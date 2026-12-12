@@ -196,8 +196,8 @@ export class MetadataService extends BaseService {
 
     const [photoAsset, motionAsset] = asset.type === AssetType.Image ? [asset, match] : [match, asset];
     await Promise.all([
-      this.assetRepository.update({ id: photoAsset.id, livePhotoVideoId: motionAsset.id }),
-      this.assetRepository.update({ id: motionAsset.id, visibility: AssetVisibility.Hidden }),
+      // family fork: linked and hidden under the video's row lock
+      this.assetRepository.linkMotion({ id: photoAsset.id, livePhotoVideoId: motionAsset.id }, motionAsset.id),
       this.albumRepository.removeAssetsFromAll([motionAsset.id]),
     ]);
 
@@ -790,17 +790,16 @@ export class MetadataService extends BaseService {
         });
       }
 
-      // Hide the motion photo video asset if it's not already hidden to prepare for linking
-      if (motionAsset.visibility === AssetVisibility.Timeline) {
-        await this.assetRepository.update({
-          id: motionAsset.id,
-          visibility: AssetVisibility.Hidden,
-        });
-        this.logger.log(`Hid unlinked motion photo video asset (${motionAsset.id})`);
-      }
-
+      // family fork: the video is hidden and the still linked to it in one step, under the video's row lock, so the
+      // last other still letting go of it cannot trash or delete it in between
       if (asset.livePhotoVideoId !== motionAsset.id) {
-        await this.assetRepository.update({ id: asset.id, livePhotoVideoId: motionAsset.id });
+        const { hidden } = await this.assetRepository.linkMotion(
+          { id: asset.id, livePhotoVideoId: motionAsset.id },
+          motionAsset.id,
+        );
+        if (hidden) {
+          this.logger.log(`Hid unlinked motion photo video asset (${motionAsset.id})`);
+        }
 
         // If the asset already had an associated livePhotoVideo, delete it, because
         // its checksum doesn't match the checksum of the motionAsset we just extracted
@@ -822,6 +821,11 @@ export class MetadataService extends BaseService {
             this.logger.log(`Removed old motion photo video asset (${asset.livePhotoVideoId})`);
           }
         }
+      } else if (
+        motionAsset.visibility === AssetVisibility.Timeline &&
+        (await this.assetRepository.hideMotionForLink(motionAsset.id))
+      ) {
+        this.logger.log(`Hid unlinked motion photo video asset (${motionAsset.id})`);
       }
 
       // write extracted motion video to disk, especially if the encoded-video folder has been deleted

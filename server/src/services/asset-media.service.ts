@@ -204,38 +204,67 @@ export class AssetMediaService extends BaseService {
         // family fork: the video half of the same Live Photo that another member already uploaded is linked as it
         // is (Hidden already, so onBeforeLink changes nothing of theirs), and stays readable while either still
         // points at it; deleting one still keeps the video for the other (stock getLivePhotoCount)
-        await onBeforeLink(
-          { asset: this.assetRepository, event: this.eventRepository },
-          { userId: auth.user.id, livePhotoVideoId: dto.livePhotoVideoId },
-        );
+        await onBeforeLink({ asset: this.assetRepository }, { livePhotoVideoId: dto.livePhotoVideoId });
       }
+
+      // the files' times are set before anything is stored, so the photo is complete the moment it is visible
+      if (sidecarFile) {
+        await this.storageRepository.utimes(sidecarFile.originalPath, new Date(), new Date(dto.fileModifiedAt));
+      }
+      await this.storageRepository.utimes(file.originalPath, new Date(), new Date(dto.fileModifiedAt));
 
       // the last checks and the insert run under one lock per family and file (and the family row, and the quota):
       // an upload that lost a race for the same file is answered as its duplicate, and one whose member was removed,
-      // closed or made a Viewer in the meantime is refused
-      const stored = await this.familyRepository.insertUploadChecked(auth.user.id, file.checksum, file.size, (trx) =>
-        this.assetRepository.create(
-          {
-            ownerId: auth.user.id,
-            libraryId: null,
+      // closed or made a Viewer in the meantime is refused. The photo, its size (and so the quota charge), its
+      // metadata, sidecar and the hiding of the video half all commit together, so nobody is ever pointed at a
+      // photo that is not finished (see AssetMediaService.findUploadDuplicate)
+      const stored = await this.familyRepository.insertUploadChecked(
+        auth.user.id,
+        file.checksum,
+        file.size,
+        async (trx) => {
+          // the video half is hidden under its row lock, in this transaction, so a refused upload hides nothing
+          const hidden = dto.livePhotoVideoId
+            ? await this.assetRepository.hideMotionForLink(dto.livePhotoVideoId, trx)
+            : false;
+          const created = await this.assetRepository.create(
+            {
+              ownerId: auth.user.id,
+              libraryId: null,
 
-            checksum: file.checksum,
-            checksumAlgorithm: ChecksumAlgorithm.sha1File,
-            originalPath: file.originalPath,
+              checksum: file.checksum,
+              checksumAlgorithm: ChecksumAlgorithm.sha1File,
+              originalPath: file.originalPath,
 
-            fileCreatedAt: dto.fileCreatedAt,
-            fileModifiedAt: dto.fileModifiedAt,
-            localDateTime: dto.fileCreatedAt,
+              fileCreatedAt: dto.fileCreatedAt,
+              fileModifiedAt: dto.fileModifiedAt,
+              localDateTime: dto.fileCreatedAt,
 
-            type: mimeTypes.assetType(file.originalPath),
-            isFavorite: dto.isFavorite,
-            duration: dto.duration || null,
-            visibility: dto.visibility ?? AssetVisibility.Timeline,
-            livePhotoVideoId: dto.livePhotoVideoId,
-            originalFileName: dto.filename || file.originalName,
-          },
-          trx,
-        ),
+              type: mimeTypes.assetType(file.originalPath),
+              isFavorite: dto.isFavorite,
+              duration: dto.duration || null,
+              visibility: dto.visibility ?? AssetVisibility.Timeline,
+              livePhotoVideoId: dto.livePhotoVideoId,
+              originalFileName: dto.filename || file.originalName,
+            },
+            trx,
+          );
+          if (dto.metadata?.length) {
+            await this.assetRepository.upsertMetadata(created.id, dto.metadata, trx);
+          }
+          if (sidecarFile) {
+            await this.assetRepository.upsertFile(
+              { assetId: created.id, path: sidecarFile.originalPath, type: AssetFileType.Sidecar },
+              trx,
+            );
+          }
+          await this.assetRepository.upsertExif({
+            exif: { assetId: created.id, fileSizeInByte: file.size },
+            lockedPropertiesBehavior: 'override',
+            db: trx,
+          });
+          return { created, hidden };
+        },
       );
       switch (stored.result) {
         case 'removed': {
@@ -262,25 +291,10 @@ export class AssetMediaService extends BaseService {
           break;
         }
       }
-      asset = stored.value;
-
-      if (dto.metadata?.length) {
-        await this.assetRepository.upsertMetadata(asset.id, dto.metadata);
+      asset = stored.value.created;
+      if (stored.value.hidden && dto.livePhotoVideoId) {
+        await this.eventRepository.emit('AssetHide', { assetId: dto.livePhotoVideoId, userId: auth.user.id });
       }
-
-      if (sidecarFile) {
-        await this.assetRepository.upsertFile({
-          assetId: asset.id,
-          path: sidecarFile.originalPath,
-          type: AssetFileType.Sidecar,
-        });
-        await this.storageRepository.utimes(sidecarFile.originalPath, new Date(), new Date(dto.fileModifiedAt));
-      }
-      await this.storageRepository.utimes(file.originalPath, new Date(), new Date(dto.fileModifiedAt));
-      await this.assetRepository.upsertExif({
-        exif: { assetId: asset.id, fileSizeInByte: file.size },
-        lockedPropertiesBehavior: 'override',
-      });
 
       await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id: asset.id, source: 'upload' } });
 
@@ -293,6 +307,23 @@ export class AssetMediaService extends BaseService {
 
       return { id: asset.id, status: AssetMediaStatus.CREATED };
     } catch (error: any) {
+      // family fork: a photo that was already stored is taken back first, in one transaction with its quota refund and
+      // with its files recorded for removal; only then are any jobs queued, so a failure in between leaves a record
+      // the nightly job acts on, never a stored photo whose files are gone
+      if (asset) {
+        try {
+          await this.assetRepository.remove(
+            { id: asset.id },
+            {
+              files: [file.originalPath, sidecarFile?.originalPath].filter((path): path is string => !!path),
+              refund: { userId: auth.user.id, bytes: file.size },
+            },
+          );
+        } catch (compensationError: any) {
+          this.logger.error(`Unable to take back the failed upload ${asset.id}: ${compensationError}`);
+        }
+      }
+
       // clean up files
       await this.jobRepository.queue({
         name: JobName.FileDelete,
@@ -313,12 +344,6 @@ export class AssetMediaService extends BaseService {
 
         this.logger.debug(`Duplicate asset upload rejected: existing asset ${duplicateId}`);
         return { status: AssetMediaStatus.DUPLICATE, id: duplicateId };
-      }
-
-      // clean up the asset row if one was created
-      if (asset) {
-        await this.assetRepository.remove({ id: asset.id });
-        await this.userRepository.updateUsage(auth.user.id, -file.size);
       }
 
       this.logger.error(`Error uploading file ${error}`, error?.stack);

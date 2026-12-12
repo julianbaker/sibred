@@ -924,11 +924,11 @@ describe(MetadataService.name, () => {
       });
       expect(mocks.user.updateUsage).toHaveBeenCalledWith(asset.ownerId, 512);
       expect(mocks.storage.createFile).toHaveBeenCalledWith(motionAsset.originalPath, video);
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: motionAsset.id,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledTimes(3);
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
+      expect(mocks.asset.update).toHaveBeenCalledTimes(2);
       expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
         name: JobName.AssetEncodeVideo,
         data: { id: motionAsset.id },
@@ -976,11 +976,11 @@ describe(MetadataService.name, () => {
       });
       expect(mocks.user.updateUsage).toHaveBeenCalledWith(asset.ownerId, 512);
       expect(mocks.storage.createFile).toHaveBeenCalledWith(motionAsset.originalPath, video);
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: motionAsset.id,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledTimes(3);
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
+      expect(mocks.asset.update).toHaveBeenCalledTimes(2);
       expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
         name: JobName.AssetEncodeVideo,
         data: { id: motionAsset.id },
@@ -1028,11 +1028,11 @@ describe(MetadataService.name, () => {
       });
       expect(mocks.user.updateUsage).toHaveBeenCalledWith(asset.ownerId, 512);
       expect(mocks.storage.createFile).toHaveBeenCalledWith(motionAsset.originalPath, video);
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: motionAsset.id,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledTimes(3);
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
+      expect(mocks.asset.update).toHaveBeenCalledTimes(2);
       expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
         name: JobName.AssetEncodeVideo,
         data: { id: motionAsset.id },
@@ -1162,15 +1162,11 @@ describe(MetadataService.name, () => {
       mocks.storage.readFile.mockResolvedValue(video);
 
       await sut.handleMetadataExtraction({ id: asset.id });
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: motionAsset.id,
-        visibility: AssetVisibility.Hidden,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: motionAsset.id,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledTimes(4);
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
+      expect(mocks.asset.update).toHaveBeenCalledTimes(2);
     });
 
     it('should not update storage usage if motion photo is external', async () => {
@@ -1844,14 +1840,10 @@ describe(MetadataService.name, () => {
         otherAssetId: asset.id,
         type: AssetType.Video,
       });
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: motionAsset.id,
-      });
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: motionAsset.id,
-        visibility: AssetVisibility.Hidden,
-      });
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
       expect(mocks.album.removeAssetsFromAll).toHaveBeenCalledWith([motionAsset.id]);
     });
 

@@ -389,6 +389,17 @@ where
   and "user"."deletedAt" is null
 
 -- UserRepository.syncUsage
+begin
+select
+  "user"."id"
+from
+  "user"
+where
+  "user"."deletedAt" is null
+  and "user"."id" = $1::uuid
+order by
+  "user"."id"
+for update
 update "user"
 set
   "quotaUsageInBytes" = (
@@ -405,3 +416,4 @@ set
 where
   "user"."deletedAt" is null
   and "user"."id" = $2::uuid
+commit

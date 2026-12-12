@@ -200,6 +200,8 @@ describe('family access grants', () => {
       Permission.PersonReassign,
       Permission.StackUpdate,
       Permission.TagAsset,
+      Permission.TagUpdate,
+      Permission.TagDelete,
     ];
 
     it.each(viewerWrites)('should refuse %s even on a photo the viewer owns', async (permission) => {

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   sql,
   type ExpressionBuilder,
@@ -141,6 +141,8 @@ type UpsertExifOptions = {
   video?: Insertable<AssetVideoTable>;
   keyframes?: Insertable<AssetKeyframeTable>;
   lockedPropertiesBehavior: 'override' | 'append' | 'skip';
+  /** family fork: write inside the caller's transaction */
+  db?: Kysely<DB>;
 };
 
 const distinctLocked = <T extends LockableProperty[] | null>(eb: ExpressionBuilder<DB, 'asset_exif'>, columns: T) =>
@@ -192,10 +194,11 @@ export class AssetRepository {
       },
     ],
   })
-  async upsertExif({ exif, audio, video, keyframes, lockedPropertiesBehavior }: UpsertExifOptions): Promise<void> {
-    let query = this.db;
+  async upsertExif({ exif, audio, video, keyframes, lockedPropertiesBehavior, db }: UpsertExifOptions): Promise<void> {
+    const base = db ?? this.db;
+    let query = base;
     if (audio) {
-      (query as any) = this.db.with('audio', (qb) =>
+      (query as any) = base.with('audio', (qb) =>
         qb
           .insertInto('asset_audio')
           .values(audio)
@@ -392,12 +395,12 @@ export class AssetRepository {
       .execute();
   }
 
-  upsertMetadata(id: string, items: Array<{ key: string; value: Record<string, unknown> }>) {
+  upsertMetadata(id: string, items: Array<{ key: string; value: Record<string, unknown> }>, db: Kysely<DB> = this.db) {
     if (items.length === 0) {
       return [];
     }
 
-    return this.db
+    return db
       .insertInto('asset_metadata')
       .values(items.map((item) => ({ assetId: id, ...item })))
       .onConflict((oc) =>
@@ -550,8 +553,8 @@ export class AssetRepository {
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
-  async getLivePhotoCount(motionId: string): Promise<number> {
-    const [{ count }] = await this.db
+  async getLivePhotoCount(motionId: string, db: Kysely<DB> = this.db): Promise<number> {
+    const [{ count }] = await db
       .selectFrom('asset')
       .select((eb) => eb.fn.countAll<number>().as('count'))
       .where('livePhotoVideoId', '=', asUuid(motionId))
@@ -642,11 +645,11 @@ export class AssetRepository {
     await this.db.updateTable('asset').set(options).where('libraryId', '=', asUuid(libraryId)).execute();
   }
 
-  async update(asset: Updateable<AssetTable> & { id: string }) {
+  async update(asset: Updateable<AssetTable> & { id: string }, db: Kysely<DB> = this.db) {
     const value = omitBy(asset, isUndefined);
     delete value.id;
     if (!isEmpty(value)) {
-      return this.db
+      return db
         .with('asset', (qb) => qb.updateTable('asset').set(asset).where('id', '=', asUuid(asset.id)).returningAll())
         .selectFrom('asset')
         .selectAll('asset')
@@ -659,8 +662,165 @@ export class AssetRepository {
     return this.getById(asset.id, { exifInfo: true, faces: {}, edits: true });
   }
 
-  async remove(asset: { id: string }): Promise<void> {
-    await this.db.deleteFrom('asset').where('id', '=', asUuid(asset.id)).execute();
+  /**
+  Deletes the photo row. With `files`, their paths are recorded in the same transaction (family fork: they stay
+  in family_pending_file_deletion until the files are really gone, and the nightly job retries them), and with
+  `refund` the owner's quota is credited in it too, so a crash never leaves a deleted row with its file or its
+  quota behind.
+  */
+  async remove(
+    asset: { id: string },
+    options?: {
+      files?: string[];
+      refund?: { userId: string; bytes: number };
+      /** a motion video goes only if no still points at it, checked under the video's row lock (see lockMotion) */
+      onlyIfUnreferenced?: boolean;
+    },
+  ): Promise<boolean> {
+    const files = [...new Set((options?.files ?? []).filter(Boolean))];
+    const refund = options?.refund;
+    if (files.length === 0 && !refund?.bytes && !options?.onlyIfUnreferenced) {
+      await this.db.deleteFrom('asset').where('id', '=', asUuid(asset.id)).execute();
+      return true;
+    }
+
+    return this.db.transaction().execute(async (trx) => {
+      if (options?.onlyIfUnreferenced) {
+        await this.lockMotion(asset.id, trx);
+        if ((await this.getLivePhotoCount(asset.id, trx)) > 0) {
+          return false;
+        }
+      }
+      if (refund?.bytes) {
+        // the owner's quota row is locked before the photo goes, as an upload locks it before the photo is added, so
+        // a usage recount (UserRepository.syncUsage) sees the photo and the refund together or neither
+        await trx.selectFrom('user').select('id').where('id', '=', asUuid(refund.userId)).forUpdate().execute();
+      }
+      const deleted = await trx.deleteFrom('asset').where('id', '=', asUuid(asset.id)).executeTakeFirst();
+      if (files.length > 0) {
+        await trx
+          .insertInto('family_pending_file_deletion')
+          .values(files.map((path) => ({ path })))
+          .onConflict((oc) => oc.column('path').doNothing())
+          .execute();
+      }
+      if (refund?.bytes && Number(deleted.numDeletedRows) > 0) {
+        await trx
+          .updateTable('user')
+          .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" - ${refund.bytes}`, updatedAt: new Date() })
+          .where('id', '=', asUuid(refund.userId))
+          .where('user.deletedAt', 'is', null)
+          .execute();
+      }
+      return true;
+    });
+  }
+
+  /**
+  Family fork: a video that photos link to (a Live Photo's motion) is changed only under its row lock, so linking
+  a photo to it and deciding what happens to it when the last photo lets go never interleave. Returns the row, or
+  undefined when it is gone.
+  */
+  private lockMotion(motionId: string, db: Kysely<DB>) {
+    return db
+      .selectFrom('asset')
+      .select(['id', 'ownerId', 'type', 'visibility', 'deletedAt'])
+      .where('id', '=', asUuid(motionId))
+      .forUpdate()
+      .executeTakeFirst();
+  }
+
+  /** Locks the video, checks it can be linked and hides it. True when this call hid it. */
+  async hideMotionForLink(motionId: string, db?: Kysely<DB>): Promise<boolean> {
+    if (!db) {
+      return this.db.transaction().execute((trx) => this.hideMotionForLink(motionId, trx));
+    }
+    const motion = await this.lockMotion(motionId, db);
+    if (!motion || motion.deletedAt) {
+      throw new BadRequestException('Live photo video not found');
+    }
+    if (motion.type !== AssetType.Video) {
+      throw new BadRequestException('Live photo video must be a video');
+    }
+    if (motion.visibility !== AssetVisibility.Timeline) {
+      return false;
+    }
+    await db
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Hidden })
+      .where('id', '=', asUuid(motionId))
+      .execute();
+    return true;
+  }
+
+  /** Links a photo to its motion video (hiding the video) and saves the photo's other changes, as one step. */
+  async linkMotion(update: Updateable<AssetTable> & { id: string }, motionId: string) {
+    return this.db.transaction().execute(async (trx) => {
+      const hidden = await this.hideMotionForLink(motionId, trx);
+      const asset = await this.update(update, trx);
+      return { asset, hidden };
+    });
+  }
+
+  /**
+  The last photo let go of a video: under the video's lock and with the references counted again, say what
+  becomes of it. 'cascade' means it is the photo owner's own (delete it); 'trashed' means it is another member's and
+  now sits in their trash; 'keep' means a photo links to it again (or it is no longer a hidden half).
+  */
+  async releaseOrphanMotion(
+    motionId: string,
+    stillOwnerId: string,
+  ): Promise<{ fate: 'keep' | 'cascade' | 'trashed'; ownerId?: string }> {
+    return this.db.transaction().execute(async (trx) => {
+      const motion = await this.lockMotion(motionId, trx);
+      if ((await this.getLivePhotoCount(motionId, trx)) > 0) {
+        return { fate: 'keep' };
+      }
+      if (!motion || motion.ownerId === stillOwnerId) {
+        return { fate: 'cascade' };
+      }
+      if (motion.visibility !== AssetVisibility.Hidden || motion.deletedAt) {
+        return { fate: 'keep' };
+      }
+      // it goes to its owner's trash (visible there, so it can be restored, and purged on the normal schedule)
+      await trx
+        .updateTable('asset')
+        .set({ visibility: AssetVisibility.Timeline, deletedAt: new Date(), status: AssetStatus.Trashed })
+        .where('id', '=', asUuid(motionId))
+        .execute();
+      return { fate: 'trashed', ownerId: motion.ownerId };
+    });
+  }
+
+  /** The last photo was unlinked from its own video: show the video again, if still nothing links to it. */
+  async showOrphanMotion(motionId: string, visibility: AssetVisibility): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockMotion(motionId, trx);
+      if ((await this.getLivePhotoCount(motionId, trx)) > 0) {
+        return false;
+      }
+      await trx.updateTable('asset').set({ visibility }).where('id', '=', asUuid(motionId)).execute();
+      return true;
+    });
+  }
+
+  @GenerateSql({ params: [DummyValue.NUMBER] })
+  async getPendingFileDeletions(limit: number): Promise<string[]> {
+    const rows = await this.db
+      .selectFrom('family_pending_file_deletion')
+      .select('path')
+      .orderBy('createdAt')
+      .limit(limit)
+      .execute();
+    return rows.map(({ path }) => path);
+  }
+
+  /** Forget files that are deleted from disk (or were never there). */
+  async clearPendingFileDeletions(paths: string[]): Promise<void> {
+    if (paths.length === 0) {
+      return;
+    }
+    await this.db.deleteFrom('family_pending_file_deletion').where('path', 'in', paths).execute();
   }
 
   @GenerateSql({ params: [{ ownerId: DummyValue.UUID, libraryId: DummyValue.UUID, checksum: DummyValue.BUFFER }] })
@@ -1061,8 +1221,9 @@ export class AssetRepository {
       Insertable<AssetFileTable>,
       'assetId' | 'path' | 'type' | 'isEdited' | 'isProgressive' | 'isTransparent'
     >,
+    db: Kysely<DB> = this.db,
   ): Promise<void> {
-    await this.db
+    await db
       .insertInto('asset_file')
       .values(file)
       .onConflict((oc) =>

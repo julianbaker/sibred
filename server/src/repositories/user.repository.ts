@@ -349,21 +349,34 @@ export class UserRepository {
 
   @GenerateSql({ params: [DummyValue.UUID] })
   async syncUsage(id?: string) {
-    const query = this.db
-      .updateTable('user')
-      .set({
-        quotaUsageInBytes: (eb) =>
-          eb
-            .selectFrom('asset')
-            .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
-            .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
-            .where('asset.libraryId', 'is', null)
-            .where('asset.ownerId', '=', eb.ref('user.id')),
-        updatedAt: new Date(),
-      })
-      .where('user.deletedAt', 'is', null)
-      .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)));
+    // family fork: the accounts are locked (in a fixed order, so two runs cannot deadlock) before their usage is
+    // counted, so an upload or a delete that charges or refunds the same account waits and is never lost: the count
+    // and the write see the same photos
+    await this.db.transaction().execute(async (trx) => {
+      await trx
+        .selectFrom('user')
+        .select('user.id')
+        .where('user.deletedAt', 'is', null)
+        .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)))
+        .orderBy('user.id')
+        .forUpdate()
+        .execute();
 
-    await query.execute();
+      await trx
+        .updateTable('user')
+        .set({
+          quotaUsageInBytes: (eb) =>
+            eb
+              .selectFrom('asset')
+              .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
+              .where('asset.libraryId', 'is', null)
+              .where('asset.ownerId', '=', eb.ref('user.id')),
+          updatedAt: new Date(),
+        })
+        .where('user.deletedAt', 'is', null)
+        .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)))
+        .execute();
+    });
   }
 }

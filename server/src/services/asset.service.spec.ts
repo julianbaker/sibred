@@ -491,14 +491,17 @@ describe(AssetService.name, () => {
         .mockResolvedValue(new Set([stillAsset.id]));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(stillAsset));
-      mocks.asset.update.mockResolvedValue(getForAsset(stillAsset));
+      mocks.asset.linkMotion.mockResolvedValue({ asset: getForAsset(stillAsset), hidden: true });
       const auth = AuthFactory.from(motionAsset.owner).build();
 
       await sut.update(auth, stillAsset.id, { livePhotoVideoId: motionAsset.id });
 
-      expect(mocks.asset.update).toHaveBeenCalledWith({ id: motionAsset.id, visibility: AssetVisibility.Hidden });
+      // the video is hidden and the still linked in one step, under the video's row lock
+      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+        { id: stillAsset.id, livePhotoVideoId: motionAsset.id },
+        motionAsset.id,
+      );
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', { assetId: motionAsset.id, userId: auth.user.id });
-      expect(mocks.asset.update).toHaveBeenCalledWith({ id: stillAsset.id, livePhotoVideoId: motionAsset.id });
     });
 
     it('should throw an error if asset could not be found after update', async () => {
@@ -523,7 +526,7 @@ describe(AssetService.name, () => {
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(unlinkedAsset));
       mocks.asset.update.mockResolvedValueOnce(getForAsset(unlinkedAsset));
-      mocks.asset.getLivePhotoCount.mockResolvedValue(stillsLeft);
+      mocks.asset.showOrphanMotion.mockResolvedValue(stillsLeft === 0);
 
       await sut.update(auth, asset.id, { livePhotoVideoId: null });
 
@@ -550,10 +553,7 @@ describe(AssetService.name, () => {
         id: asset.id,
         livePhotoVideoId: null,
       });
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: motionAsset.id,
-        visibility: asset.visibility,
-      });
+      expect(mocks.asset.showOrphanMotion).toHaveBeenCalledWith(motionAsset.id, asset.visibility);
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetShow', {
         assetId: motionAsset.id,
         userId: auth.user.id,
@@ -775,6 +775,19 @@ describe(AssetService.name, () => {
       ]);
     });
 
+    it('should retry files of deleted photos that are still on disk', async () => {
+      mocks.assetJob.streamForDeletedJob.mockReturnValue(makeStream([]));
+      mocks.systemMetadata.get.mockResolvedValue({ trash: { enabled: true, days: 7 } });
+      mocks.asset.getPendingFileDeletions.mockResolvedValue(['/data/a.jpg', '/data/b.mov']);
+
+      await expect(sut.handleAssetDeletionCheck()).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.FileDelete,
+        data: { files: ['/data/a.jpg', '/data/b.mov'] },
+      });
+    });
+
     it('should queue assets for deletion after trash duration', async () => {
       const asset = AssetFactory.create();
 
@@ -813,7 +826,29 @@ describe(AssetService.name, () => {
           },
         ],
       ]);
-      expect(mocks.asset.remove).toHaveBeenCalledWith(getForAssetDeletion(asset));
+      // the files are recorded with the row delete, in one transaction, before any job is queued
+      expect(mocks.asset.remove).toHaveBeenCalledWith(getForAssetDeletion(asset), {
+        files: [...asset.files.map(({ path }) => path), asset.originalPath],
+        onlyIfUnreferenced: false,
+        refund: { userId: asset.ownerId, bytes: 0 },
+      });
+    });
+
+    it('should skip a motion video that a still linked to between the check and the delete', async () => {
+      const asset = AssetFactory.create();
+      mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
+      mocks.asset.remove.mockResolvedValue(false);
+
+      await expect(sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true, motionCascade: true })).resolves.toBe(
+        JobStatus.Skipped,
+      );
+
+      expect(mocks.asset.remove).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ onlyIfUnreferenced: true }),
+      );
+      expect(mocks.job.queue).not.toHaveBeenCalled();
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AssetDelete', expect.anything());
     });
 
     it('should delete the entire stack if deleted asset was the primary asset and the stack would only contain one asset afterwards', async () => {
@@ -860,16 +895,15 @@ describe(AssetService.name, () => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
       const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.getById.mockResolvedValue(getForAsset(motionAsset));
-      mocks.asset.getLivePhotoCount.mockResolvedValue(0);
+      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'trashed', ownerId: motionAsset.ownerId });
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
       expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
-      expect(mocks.asset.updateAll).toHaveBeenCalledWith([motionAsset.id], {
-        visibility: AssetVisibility.Timeline,
-        deletedAt: expect.any(Date),
-        status: AssetStatus.Trashed,
+      expect(mocks.asset.releaseOrphanMotion).toHaveBeenCalledWith(motionAsset.id, asset.ownerId);
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetTrashAll', {
+        assetIds: [motionAsset.id],
+        userId: motionAsset.ownerId,
       });
     });
 
@@ -891,8 +925,7 @@ describe(AssetService.name, () => {
         .file({ type: AssetFileType.Sidecar })
         .build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.getById.mockResolvedValue(getForAsset(motionAsset));
-      mocks.asset.getLivePhotoCount.mockResolvedValue(0);
+      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'cascade' });
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
@@ -904,7 +937,7 @@ describe(AssetService.name, () => {
 
     it('should not delete a live motion part if it is being used by another asset', async () => {
       const asset = AssetFactory.create({ livePhotoVideoId: newUuid() });
-      mocks.asset.getLivePhotoCount.mockResolvedValue(2);
+      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'keep' });
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
@@ -918,7 +951,10 @@ describe(AssetService.name, () => {
       const asset = AssetFactory.from().exif({ fileSizeInByte: 5000 }).build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
-      expect(mocks.user.updateUsage).toHaveBeenCalledWith(asset.ownerId, -5000);
+      expect(mocks.asset.remove).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ refund: { userId: asset.ownerId, bytes: 5000 } }),
+      );
     });
 
     it('should fail if asset could not be found', async () => {

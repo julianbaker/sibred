@@ -467,6 +467,51 @@ describe(AssetMediaService.name, () => {
       expect(mocks.asset.update).not.toHaveBeenCalled();
     });
 
+    it('should take a stored photo back in one transaction, before queueing anything, when a later step fails', async () => {
+      const asset = AssetFactory.create();
+      mocks.asset.create.mockResolvedValueOnce(asset);
+      const order: string[] = [];
+      mocks.asset.remove.mockImplementation(() => {
+        order.push('remove');
+        return Promise.resolve(true);
+      });
+      mocks.job.queue.mockImplementation((job) => {
+        order.push(`queue:${job.name}`);
+        if (job.name === JobName.AssetExtractMetadata) {
+          return Promise.reject(new Error('queue is down'));
+        }
+        return Promise.resolve();
+      });
+
+      await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.livePhotoStill)).rejects.toThrow(
+        'queue is down',
+      );
+
+      // delete, refund and the file records are one repository call; the files go to the queue only afterward
+      expect(mocks.asset.remove).toHaveBeenCalledWith(
+        { id: asset.id },
+        {
+          files: [fileStub.livePhotoStill.originalPath],
+          refund: { userId: authStub.user1.user.id, bytes: fileStub.livePhotoStill.size },
+        },
+      );
+      expect(order).toEqual([`queue:${JobName.AssetExtractMetadata}`, 'remove', `queue:${JobName.FileDelete}`]);
+      expect(mocks.user.updateUsage).not.toHaveBeenCalled();
+    });
+
+    it('should store the metadata, sidecar and size in the insert transaction', async () => {
+      const asset = AssetFactory.create();
+      mocks.asset.create.mockResolvedValueOnce(asset);
+
+      await sut.uploadAsset(authStub.user1, createDto, fileStub.livePhotoStill);
+
+      expect(mocks.asset.upsertExif).toHaveBeenCalledWith({
+        exif: { assetId: asset.id, fileSizeInByte: fileStub.livePhotoStill.size },
+        lockedPropertiesBehavior: 'override',
+        db: undefined,
+      });
+    });
+
     it('should hide the linked motion asset', async () => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video }).owner(authStub.user1.user).build();
       const asset = AssetFactory.create();
@@ -482,10 +527,8 @@ describe(AssetMediaService.name, () => {
       });
 
       expect(mocks.asset.getById).toHaveBeenCalledWith(motionAsset.id);
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: motionAsset.id,
-        visibility: AssetVisibility.Hidden,
-      });
+      // hidden inside the insert transaction, under the video's row lock
+      expect(mocks.asset.hideMotionForLink).toHaveBeenCalledWith(motionAsset.id, undefined);
     });
 
     it('should link a live photo video that is already in the shared link', async () => {
@@ -511,7 +554,7 @@ describe(AssetMediaService.name, () => {
       );
       expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(auth.user.id, new Set([motionAsset.id]), false);
       expect(mocks.asset.getById).toHaveBeenCalledWith(motionAsset.id);
-      expect(mocks.asset.update).toHaveBeenCalledWith({ id: motionAsset.id, visibility: AssetVisibility.Hidden });
+      expect(mocks.asset.hideMotionForLink).toHaveBeenCalledWith(motionAsset.id, undefined);
       expect(mocks.asset.create).toHaveBeenCalledWith(
         expect.objectContaining({ livePhotoVideoId: motionAsset.id }),
         undefined,

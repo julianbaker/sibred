@@ -594,12 +594,19 @@ describe('the last family admin who can still act', () => {
     const serverAdmin = await stranger(s);
     await s.userAdmin.delete(serverAdmin, f.admin2.id, {});
 
-    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin.id, f.admin2.id)).resolves.toEqual({
+    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin.id, f.admin.id)).resolves.toEqual({
       result: 'last-admin',
     });
     await expect(
-      s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin2.id),
+      s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin.id),
     ).resolves.toEqual({ result: 'last-admin' });
+    // and the admin whose deletion is pending can no longer act for the family at all
+    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin.id, f.admin2.id)).resolves.toEqual({
+      result: 'not-admin',
+    });
+    await expect(
+      s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin2.id),
+    ).resolves.toEqual({ result: 'not-admin' });
     // the pending admin can still be removed (the family keeps its one admin), and Restore brings the count back
     await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin2.id, f.admin.id)).resolves.toMatchObject({
       result: 'removed',

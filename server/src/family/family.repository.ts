@@ -641,9 +641,17 @@ export class FamilyRepository {
     userId: string,
     role: FamilyRole,
     actorId: string,
-  ): Promise<{ result: 'changed'; previous: FamilyRole } | { result: 'unchanged' | 'not-a-member' | 'last-admin' }> {
+  ): Promise<
+    { result: 'changed'; previous: FamilyRole } | { result: 'unchanged' | 'not-a-member' | 'last-admin' | 'not-admin' }
+  > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
+      // the acting admin is checked again here, under the lock: they may have been demoted or removed since the
+      // service looked, and then change nothing
+      const liveAdmins = await this.liveAdminIds(trx, familyId);
+      if (!liveAdmins.includes(actorId)) {
+        return { result: 'not-admin' as const };
+      }
       const members = await trx
         .selectFrom('family_member')
         .select(['userId', 'role'])
@@ -780,9 +788,15 @@ export class FamilyRepository {
     | { result: 'not-a-member' }
     | { result: 'last-admin' }
     | { result: 'server-admin' }
+    | { result: 'not-admin' }
   > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
+      // the acting admin is checked again here, under the lock (see changeMemberRole)
+      const liveAdmins = await this.liveAdminIds(trx, familyId);
+      if (!liveAdmins.includes(actorId)) {
+        return { result: 'not-admin' as const };
+      }
       const members = await trx
         .selectFrom('family_member')
         .select(['userId', 'role'])

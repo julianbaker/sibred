@@ -126,6 +126,9 @@ export class FamilyService extends BaseService {
     const membership = await this.requireFamilyAdmin(auth);
     // checked and written under a lock on the family: two admins cannot both demote themselves
     const change = await this.familyRepository.changeMemberRole(membership.familyId, userId, dto.role, auth.user.id);
+    if (change.result === 'not-admin') {
+      throw new ForbiddenException('Only a family admin can do this');
+    }
     if (change.result === 'not-a-member') {
       throw new BadRequestException('Not a member of this family');
     }
@@ -156,6 +159,9 @@ export class FamilyService extends BaseService {
     // one transaction under a lock on the family: the membership is marked removed, sessions and API keys go,
     // invites they made are revoked and requests declined, and the last admin can never be removed
     const removal = await this.familyRepository.removeMemberChecked(membership.familyId, userId, auth.user.id);
+    if (removal.result === 'not-admin') {
+      throw new ForbiddenException('Only a family admin can do this');
+    }
     if (removal.result === 'not-a-member') {
       throw new BadRequestException('Not a member of this family');
     }

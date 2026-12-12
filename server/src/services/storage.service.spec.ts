@@ -1,4 +1,4 @@
-import { SystemMetadataKey } from 'src/enum.js';
+import { JobStatus, SystemMetadataKey } from 'src/enum.js';
 import { StorageService } from 'src/services/storage.service.js';
 import { ImmichStartupError } from 'src/utils/misc.js';
 import { mockEnvData } from 'test/repositories/config.repository.mock.js';
@@ -189,15 +189,26 @@ describe(StorageService.name, () => {
     it('should handle an error removing a file', async () => {
       mocks.storage.unlink.mockRejectedValue(new Error('something-went-wrong'));
 
-      await sut.handleDeleteFiles({ files: ['path/to/something'] });
+      await expect(sut.handleDeleteFiles({ files: ['path/to/something'] })).resolves.toBe(JobStatus.Failed);
 
       expect(mocks.storage.unlink).toHaveBeenCalledWith('path/to/something');
+      // the record of a file that could not be removed stays, for the nightly retry
+      expect(mocks.asset.clearPendingFileDeletions).toHaveBeenCalledWith([]);
+    });
+
+    it('should clear the records of the files that were removed, and keep the failed one', async () => {
+      mocks.storage.unlink.mockResolvedValueOnce().mockRejectedValueOnce(new Error('EBUSY'));
+
+      await expect(sut.handleDeleteFiles({ files: ['a', 'b'] })).resolves.toBe(JobStatus.Failed);
+
+      expect(mocks.asset.clearPendingFileDeletions).toHaveBeenCalledWith(['a']);
     });
 
     it('should remove the file', async () => {
-      await sut.handleDeleteFiles({ files: ['path/to/something'] });
+      await expect(sut.handleDeleteFiles({ files: ['path/to/something'] })).resolves.toBe(JobStatus.Success);
 
       expect(mocks.storage.unlink).toHaveBeenCalledWith('path/to/something');
+      expect(mocks.asset.clearPendingFileDeletions).toHaveBeenCalledWith(['path/to/something']);
     });
   });
 });

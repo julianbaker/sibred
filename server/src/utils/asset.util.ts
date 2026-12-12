@@ -120,24 +120,19 @@ export const removeAssets = async (
 
 export type AssetHookRepositories = { asset: AssetRepository; event: EventRepository };
 
+// family fork: the video is hidden (and the photo linked to it) by the repository, under the video's row lock; this
+// only refuses a video that cannot be linked before anything else is changed
 export const onBeforeLink = async (
-  { asset: assetRepository, event: eventRepository }: AssetHookRepositories,
-  { userId, livePhotoVideoId }: { userId: string; livePhotoVideoId: string },
+  { asset: assetRepository }: Pick<AssetHookRepositories, 'asset'>,
+  { livePhotoVideoId }: { livePhotoVideoId: string },
 ) => {
   const motionAsset = await assetRepository.getById(livePhotoVideoId);
-  if (!motionAsset) {
+  if (!motionAsset || motionAsset.deletedAt) {
     throw new BadRequestException('Live photo video not found');
   }
   if (motionAsset.type !== AssetType.Video) {
     throw new BadRequestException('Live photo video must be a video');
   }
-
-  if (motionAsset.visibility !== AssetVisibility.Timeline) {
-    return;
-  }
-
-  await assetRepository.update({ id: livePhotoVideoId, visibility: AssetVisibility.Hidden });
-  await eventRepository.emit('AssetHide', { assetId: motionAsset.id, userId });
 };
 
 export const onBeforeUnlink = async (
@@ -160,8 +155,10 @@ export const onAfterUnlink = async (
   { asset: assetRepository, event: eventRepository }: AssetHookRepositories,
   { userId, livePhotoVideoId, visibility }: { userId: string; livePhotoVideoId: string; visibility: AssetVisibility },
 ) => {
-  await assetRepository.update({ id: livePhotoVideoId, visibility });
-  await eventRepository.emit('AssetShow', { assetId: livePhotoVideoId, userId });
+  // family fork: shown again only if no other photo links to it, checked under the video's row lock
+  if (await assetRepository.showOrphanMotion(livePhotoVideoId, visibility)) {
+    await eventRepository.emit('AssetShow', { assetId: livePhotoVideoId, userId });
+  }
 };
 
 export function mapToUploadFile(file: ImmichFile): UploadFile {
