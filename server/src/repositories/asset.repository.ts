@@ -56,6 +56,9 @@ import {
   withTags,
 } from 'src/utils/database.js';
 
+/** After this many failed attempts a recorded file is no longer retried (its row stays for an admin to see). */
+export const MAX_FILE_DELETION_ATTEMPTS = 10;
+
 export type AssetStats = Record<AssetType, number>;
 
 export interface BoundingBox {
@@ -685,16 +688,18 @@ export class AssetRepository {
     }
 
     return this.db.transaction().execute(async (trx) => {
+      // every path takes the owner's row before a video's row (an upload does: the uploader's row, then the video
+      // it links to), so a cascade delete and an upload of the same Live Photo cannot deadlock. The owner's row is
+      // also locked before the photo goes, so a usage recount (UserRepository.syncUsage) sees the photo and the
+      // refund together or neither
+      if (refund?.bytes) {
+        await trx.selectFrom('user').select('id').where('id', '=', asUuid(refund.userId)).forUpdate().execute();
+      }
       if (options?.onlyIfUnreferenced) {
         await this.lockMotion(asset.id, trx);
         if ((await this.getLivePhotoCount(asset.id, trx)) > 0) {
           return false;
         }
-      }
-      if (refund?.bytes) {
-        // the owner's quota row is locked before the photo goes, as an upload locks it before the photo is added, so
-        // a usage recount (UserRepository.syncUsage) sees the photo and the refund together or neither
-        await trx.selectFrom('user').select('id').where('id', '=', asUuid(refund.userId)).forUpdate().execute();
       }
       const deleted = await trx.deleteFrom('asset').where('id', '=', asUuid(asset.id)).executeTakeFirst();
       if (files.length > 0) {
@@ -804,11 +809,14 @@ export class AssetRepository {
     });
   }
 
+  /** Files still to delete, the ones tried longest ago first; a file that failed too often is left alone. */
   @GenerateSql({ params: [DummyValue.NUMBER] })
   async getPendingFileDeletions(limit: number): Promise<string[]> {
     const rows = await this.db
       .selectFrom('family_pending_file_deletion')
       .select('path')
+      .where('attempts', '<', MAX_FILE_DELETION_ATTEMPTS)
+      .orderBy(sql`"lastAttemptAt" asc nulls first`)
       .orderBy('createdAt')
       .limit(limit)
       .execute();
@@ -821,6 +829,20 @@ export class AssetRepository {
       return;
     }
     await this.db.deleteFrom('family_pending_file_deletion').where('path', 'in', paths).execute();
+  }
+
+  /** Counts a failed delete for each file; returns those that have now used up their attempts. */
+  async recordFailedFileDeletions(paths: string[]): Promise<string[]> {
+    if (paths.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .updateTable('family_pending_file_deletion')
+      .set({ attempts: sql`"attempts" + 1`, lastAttemptAt: new Date() })
+      .where('path', 'in', paths)
+      .returning(['path', 'attempts'])
+      .execute();
+    return rows.filter(({ attempts }) => attempts >= MAX_FILE_DELETION_ATTEMPTS).map(({ path }) => path);
   }
 
   @GenerateSql({ params: [{ ownerId: DummyValue.UUID, libraryId: DummyValue.UUID, checksum: DummyValue.BUFFER }] })

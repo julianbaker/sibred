@@ -351,17 +351,48 @@ describe('the files of a permanently deleted photo', () => {
     expect(await pendingPaths()).toEqual([]);
   });
 
-  it('are listed for the nightly retry', async () => {
+  it('are listed for the nightly retry, the ones tried longest ago first', async () => {
     const s = setup();
+    const repo = s.ctx.get(AssetRepository);
     await defaultDatabase
       .insertInto('family_pending_file_deletion')
       .values([{ path: '/data/x.jpg' }, { path: '/data/y.jpg' }])
       .execute();
+    await expect(repo.getPendingFileDeletions(10)).resolves.toEqual(['/data/x.jpg', '/data/y.jpg']);
 
-    await expect(s.ctx.get(AssetRepository).getPendingFileDeletions(10)).resolves.toEqual([
-      '/data/x.jpg',
-      '/data/y.jpg',
-    ]);
+    // x failed just now: y, never tried, comes first
+    await repo.recordFailedFileDeletions(['/data/x.jpg']);
+    await expect(repo.getPendingFileDeletions(10)).resolves.toEqual(['/data/y.jpg', '/data/x.jpg']);
+  });
+
+  it('stop being retried after ten failed attempts, keep their row, and do not block newer files', async () => {
+    const s = setup();
+    const repo = s.ctx.get(AssetRepository);
+    await defaultDatabase.insertInto('family_pending_file_deletion').values({ path: '/data/stuck.jpg' }).execute();
+
+    for (let attempt = 1; attempt <= 9; attempt++) {
+      await expect(repo.recordFailedFileDeletions(['/data/stuck.jpg'])).resolves.toEqual([]);
+    }
+    await expect(repo.recordFailedFileDeletions(['/data/stuck.jpg'])).resolves.toEqual(['/data/stuck.jpg']);
+
+    // newer files are picked up (a limit of one proves the stuck row no longer takes the slot)
+    await defaultDatabase.insertInto('family_pending_file_deletion').values({ path: '/data/new.jpg' }).execute();
+    await expect(repo.getPendingFileDeletions(1)).resolves.toEqual(['/data/new.jpg']);
+    await expect(repo.getPendingFileDeletions(10)).resolves.toEqual(['/data/new.jpg']);
+    // the row stays, so an admin can see it
+    expect(await pendingPaths()).toEqual(['/data/new.jpg', '/data/stuck.jpg']);
+
+    // the job logs the path when it gives up
+    const unlink = s.storageCtx.getMock(StorageRepository).unlink;
+    unlink.mockRejectedValue(new Error('EBUSY'));
+    const logger = s.storageCtx.getMock(LoggingRepository);
+    await defaultDatabase
+      .updateTable('family_pending_file_deletion')
+      .set({ attempts: 9 })
+      .where('path', '=', '/data/new.jpg')
+      .execute();
+    await s.storage.handleDeleteFiles({ files: ['/data/new.jpg'] });
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('/data/new.jpg'));
   });
 });
 
@@ -462,6 +493,118 @@ describe('a Live Photo video that two stills share', () => {
       1,
     );
     expect(await pendingPaths()).toEqual([]);
+  });
+});
+
+describe('a cascade delete of a Live Photo video and an upload of the same Live Photo', () => {
+  it('take the owner’s row before the video’s row, so they cannot deadlock (held in the upload’s order)', async () => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    const repo = s.ctx.get(AssetRepository);
+    const { asset: motion } = await s.ctx.newAsset({
+      ownerId: first.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    const { asset: still } = await s.ctx.newAsset({ ownerId: first.id });
+
+    // the upload's order: the uploader's row first, then the video it links to
+    let cascade!: Promise<boolean>;
+    const upload = defaultDatabase.transaction().execute(async (tx) => {
+      await tx.selectFrom('user').select('id').where('id', '=', first.id).forUpdate().execute();
+      // the cascade starts now, while the upload holds the owner's row
+      cascade = repo.remove(
+        { id: motion.id },
+        { files: ['/data/m.mov'], refund: { userId: first.id, bytes: 10 }, onlyIfUnreferenced: true },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await tx.selectFrom('asset').select('id').where('id', '=', motion.id).forUpdate().execute();
+      await tx.updateTable('asset').set({ livePhotoVideoId: motion.id }).where('id', '=', still.id).execute();
+    });
+
+    // neither is chosen as a deadlock victim; the cascade, counting again after the link, leaves the video alone
+    await expect(upload).resolves.toBeUndefined();
+    await expect(cascade).resolves.toBe(false);
+    expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', motion.id).execute()).toHaveLength(
+      1,
+    );
+    expect(await pendingPaths()).toEqual([]);
+  });
+
+  it('finish with a consistent outcome when they really overlap', async () => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    const repo = s.ctx.get(AssetRepository);
+    const firstAuth = factory.auth({ user: first });
+
+    for (let index = 0; index < 8; index++) {
+      const { asset: motion } = await s.ctx.newAsset({
+        ownerId: first.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      // the owner's still was deleted for good; the queued cascade removes the video, while the phone backs the
+      // same Live Photo up again, linking a new still to that video
+      const checksum = randomBytes(20);
+      const [removed, uploaded] = await Promise.allSettled([
+        repo.remove(
+          { id: motion.id },
+          { files: ['/data/m.mov'], refund: { userId: first.id, bytes: 10 }, onlyIfUnreferenced: true },
+        ),
+        s.sut.uploadAsset(
+          firstAuth,
+          {
+            fileModifiedAt: new Date(),
+            fileCreatedAt: new Date(),
+            assetData: Buffer.from('some data'),
+            livePhotoVideoId: motion.id,
+          },
+          mediumFactory.uploadFile({ checksum, size: 100 }),
+        ),
+      ]);
+
+      for (const outcome of [removed, uploaded]) {
+        if (outcome.status === 'rejected') {
+          expect(String(outcome.reason)).not.toMatch(/deadlock/i);
+        }
+      }
+      const motionRows = await defaultDatabase.selectFrom('asset').select('id').where('id', '=', motion.id).execute();
+      if (removed.status === 'fulfilled' && removed.value) {
+        // the video went first: the upload was refused and stored nothing
+        expect(motionRows).toEqual([]);
+        expect(uploaded.status).toBe('rejected');
+        expect(await assetRows(checksum)).toEqual([]);
+      } else {
+        // the upload linked first: the video stays, linked
+        expect(removed.status).toBe('fulfilled');
+        expect(uploaded.status).toBe('fulfilled');
+        expect(motionRows).toHaveLength(1);
+        expect(await repo.getLivePhotoCount(motion.id)).toBe(1);
+      }
+    }
+  });
+});
+
+describe('a usage recount', () => {
+  it('locks one account at a time: an upload by another account is not held up by it', async () => {
+    const s = setup();
+    const { first, second } = await newFamily(s);
+    const users = s.ctx.get(UserRepository);
+
+    // the second account's row is held by someone else for a moment
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const holding = defaultDatabase.transaction().execute(async (tx) => {
+      await tx.selectFrom('user').select('id').where('id', '=', second.id).forUpdate().execute();
+      await held;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // recounting the first account alone does not wait for the second
+    await expect(users.syncUsage(first.id)).resolves.toBeUndefined();
+    release();
+    await holding;
+    await users.syncUsage();
   });
 });
 

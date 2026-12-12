@@ -349,34 +349,45 @@ export class UserRepository {
 
   @GenerateSql({ params: [DummyValue.UUID] })
   async syncUsage(id?: string) {
-    // family fork: the accounts are locked (in a fixed order, so two runs cannot deadlock) before their usage is
-    // counted, so an upload or a delete that charges or refunds the same account waits and is never lost: the count
-    // and the write see the same photos
-    await this.db.transaction().execute(async (trx) => {
-      await trx
-        .selectFrom('user')
-        .select('user.id')
-        .where('user.deletedAt', 'is', null)
-        .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)))
-        .orderBy('user.id')
-        .forUpdate()
-        .execute();
+    const everyone = id
+      ? []
+      : await this.db
+          .selectFrom('user')
+          .select('user.id')
+          .where('user.deletedAt', 'is', null)
+          .orderBy('user.id')
+          .execute();
+    const ids = id ? [id] : everyone.map((row) => row.id);
 
-      await trx
-        .updateTable('user')
-        .set({
-          quotaUsageInBytes: (eb) =>
-            eb
-              .selectFrom('asset')
-              .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
-              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
-              .where('asset.libraryId', 'is', null)
-              .where('asset.ownerId', '=', eb.ref('user.id')),
-          updatedAt: new Date(),
-        })
-        .where('user.deletedAt', 'is', null)
-        .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)))
-        .execute();
-    });
+    // family fork: one account at a time (its row locked, then counted and written), so an upload or a delete
+    // charging the same account waits and is never lost, and a recount of everyone never holds every account at once
+    for (const userId of ids) {
+      await this.db.transaction().execute(async (trx) => {
+        const locked = await trx
+          .selectFrom('user')
+          .select('user.id')
+          .where('user.id', '=', asUuid(userId))
+          .where('user.deletedAt', 'is', null)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!locked) {
+          return;
+        }
+        await trx
+          .updateTable('user')
+          .set({
+            quotaUsageInBytes: (eb) =>
+              eb
+                .selectFrom('asset')
+                .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+                .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
+                .where('asset.libraryId', 'is', null)
+                .where('asset.ownerId', '=', eb.ref('user.id')),
+            updatedAt: new Date(),
+          })
+          .where('user.id', '=', asUuid(userId))
+          .execute();
+      });
+    }
   }
 }

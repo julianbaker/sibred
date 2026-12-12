@@ -6,10 +6,15 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`CREATE TABLE "family_pending_file_deletion" (
   "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
   "path" text NOT NULL,
+  "attempts" integer NOT NULL DEFAULT 0,
+  "lastAttemptAt" timestamp with time zone,
   "createdAt" timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT "family_pending_file_deletion_path_uq" UNIQUE ("path"),
   CONSTRAINT "family_pending_file_deletion_pkey" PRIMARY KEY ("id")
 );`.execute(db);
+  await sql`CREATE INDEX "family_pending_file_deletion_lastAttemptAt_idx" ON "family_pending_file_deletion" ("lastAttemptAt");`.execute(
+    db,
+  );
 }
 
 export async function down(db: Kysely<any>): Promise<void> {

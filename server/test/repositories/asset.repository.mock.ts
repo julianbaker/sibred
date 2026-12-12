@@ -28,6 +28,7 @@ export const newAssetRepositoryMock = (): Mocked<RepositoryInterface<AssetReposi
     remove: vitest.fn().mockResolvedValue(true),
     getPendingFileDeletions: vitest.fn().mockResolvedValue([]),
     clearPendingFileDeletions: vitest.fn(),
+    recordFailedFileDeletions: vitest.fn().mockResolvedValue([]),
     hideMotionForLink: vitest.fn().mockResolvedValue(false),
     linkMotion: vitest.fn().mockResolvedValue({ asset: undefined, hidden: false }),
     releaseOrphanMotion: vitest.fn().mockResolvedValue({ fate: 'keep' }),

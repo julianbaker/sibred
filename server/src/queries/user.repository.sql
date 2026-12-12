@@ -395,25 +395,7 @@ select
 from
   "user"
 where
-  "user"."deletedAt" is null
-  and "user"."id" = $1::uuid
-order by
-  "user"."id"
+  "user"."id" = $1::uuid
+  and "user"."deletedAt" is null
 for update
-update "user"
-set
-  "quotaUsageInBytes" = (
-    select
-      coalesce(sum("asset_exif"."fileSizeInByte"), 0) as "usage"
-    from
-      "asset"
-      left join "asset_exif" on "asset_exif"."assetId" = "asset"."id"
-    where
-      "asset"."libraryId" is null
-      and "asset"."ownerId" = "user"."id"
-  ),
-  "updatedAt" = $1
-where
-  "user"."deletedAt" is null
-  and "user"."id" = $2::uuid
 commit

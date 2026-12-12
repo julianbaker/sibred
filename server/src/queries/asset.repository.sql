@@ -321,10 +321,13 @@ select
   "path"
 from
   "family_pending_file_deletion"
+where
+  "attempts" < $1
 order by
+  "lastAttemptAt" asc nulls first,
   "createdAt"
 limit
-  $1
+  $2
 
 -- AssetRepository.getByChecksum
 select

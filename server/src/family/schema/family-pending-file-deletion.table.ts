@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  Index,
   PrimaryGeneratedColumn,
   Table,
   type Generated,
@@ -13,12 +14,20 @@ transaction that deletes the photo row, and removed only after the file is delet
 crash or a failed unlink leaves a record the nightly job retries instead of an orphaned file.
 */
 @Table('family_pending_file_deletion')
+@Index({ columns: ['lastAttemptAt'] })
 export class FamilyPendingFileDeletionTable {
   @PrimaryGeneratedColumn()
   id!: Generated<string>;
 
   @Column({ type: 'text', unique: true })
   path!: string;
+
+  /** Failed delete attempts. After ten the file is no longer retried (the row stays, so an admin can see it). */
+  @Column({ type: 'integer', default: 0 })
+  attempts!: Generated<number>;
+
+  @Column({ type: 'timestamp with time zone', nullable: true })
+  lastAttemptAt!: Timestamp | null;
 
   @CreateDateColumn()
   createdAt!: Generated<Timestamp>;

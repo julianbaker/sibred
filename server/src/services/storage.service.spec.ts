@@ -202,6 +202,16 @@ describe(StorageService.name, () => {
       await expect(sut.handleDeleteFiles({ files: ['a', 'b'] })).resolves.toBe(JobStatus.Failed);
 
       expect(mocks.asset.clearPendingFileDeletions).toHaveBeenCalledWith(['a']);
+      expect(mocks.asset.recordFailedFileDeletions).toHaveBeenCalledWith(['b']);
+    });
+
+    it('should log an error naming a file that has used up its attempts', async () => {
+      mocks.storage.unlink.mockRejectedValue(new Error('EBUSY'));
+      mocks.asset.recordFailedFileDeletions.mockResolvedValue(['path/to/stuck']);
+
+      await expect(sut.handleDeleteFiles({ files: ['path/to/stuck'] })).resolves.toBe(JobStatus.Failed);
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('path/to/stuck'));
     });
 
     it('should remove the file', async () => {

@@ -12,6 +12,7 @@ import {
   StorageFolder,
   SystemMetadataKey,
 } from 'src/enum.js';
+import { MAX_FILE_DELETION_ATTEMPTS } from 'src/repositories/asset.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobOf, SystemFlags } from 'src/types.js';
 import { ImmichStartupError } from 'src/utils/misc.js';
@@ -123,6 +124,7 @@ export class StorageService extends BaseService {
 
     // TODO: one job per file
     const removed: string[] = [];
+    const failures: string[] = [];
     let failed = false;
     for (const file of files) {
       if (!file) {
@@ -135,12 +137,18 @@ export class StorageService extends BaseService {
         removed.push(file);
       } catch (error: any) {
         failed = true;
+        failures.push(file);
         this.logger.warn('Unable to remove file from disk', error);
       }
     }
 
     // family fork: a recorded deletion (family_pending_file_deletion) is cleared only once the file is really gone
     await this.assetRepository.clearPendingFileDeletions(removed);
+    for (const path of await this.assetRepository.recordFailedFileDeletions(failures)) {
+      this.logger.error(
+        `Giving up removing ${path} from disk after ${MAX_FILE_DELETION_ATTEMPTS} attempts; the file stays recorded in family_pending_file_deletion`,
+      );
+    }
 
     if (failed) {
       return JobStatus.Failed;
