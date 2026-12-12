@@ -1140,6 +1140,7 @@ export class FamilyRepository {
         .where(unpublishedAlbum)
         .execute();
       const deleteIds: string[] = [];
+      const keptIds: string[] = [];
       for (const { id: albumId } of privateAlbums) {
         const editor = await trx
           .selectFrom('album_user')
@@ -1167,6 +1168,7 @@ export class FamilyRepository {
           .where('role', '=', AlbumUserRole.Owner)
           .execute();
         await trx.updateTable('album').set({ deletedAt: null }).where('id', '=', albumId).execute();
+        keptIds.push(albumId);
       }
       if (deleteIds.length > 0) {
         await trx.deleteFrom('album').where('id', '=', anyUuid(deleteIds)).execute();
@@ -1196,6 +1198,26 @@ export class FamilyRepository {
         }
         // an earlier delete may have hidden them; a published album is never hidden or deleted with the account
         await trx.updateTable('album').set({ deletedAt: null }).where('id', '=', anyUuid(publishedIds)).execute();
+        keptIds.push(...publishedIds);
+      }
+      // a kept album's cover stays a live Timeline or Archive photo: when it is not (or there is none), the first
+      // such photo of the album takes over, else the album has no cover
+      if (keptIds.length > 0) {
+        await sql`
+          update "album" set "albumThumbnailAssetId" = (
+            select a."id" from "album_asset" aa
+            inner join "asset" a on a."id" = aa."assetId"
+            where aa."albumId" = "album"."id" and a."deletedAt" is null and a."visibility" in ('timeline', 'archive')
+            order by aa."createdAt" asc, a."id" asc limit 1
+          )
+          where "album"."id" = any(${keptIds}::uuid[])
+            and not exists (
+              select 1 from "album_asset" aa
+              inner join "asset" a on a."id" = aa."assetId"
+              where aa."albumId" = "album"."id" and aa."assetId" = "album"."albumThumbnailAssetId"
+                and a."deletedAt" is null and a."visibility" in ('timeline', 'archive')
+            )
+        `.execute(trx);
       }
       // their place on other people's albums (an album the closed account itself keeps stays as it is)
       await trx

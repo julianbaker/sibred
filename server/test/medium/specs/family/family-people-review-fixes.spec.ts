@@ -143,14 +143,9 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
   await db.deleteFrom('family').execute();
   await db.deleteFrom('person_group').execute();
   await db.deleteFrom('asset_face').execute();
-});
-
-afterEach(() => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
 });
 
 const PRIVATE: Where[] = ['locked', 'hidden', 'trashed'];

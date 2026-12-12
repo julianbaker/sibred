@@ -792,3 +792,50 @@ describe('who started an Administration delete', () => {
     ).toEqual([{ userId: f.admin.id, role: AlbumUserRole.Owner }]);
   });
 });
+
+describe('closing an account and what was queued for it', () => {
+  it('locks the closed account like a removed one, so a queued album mail is dropped at send time', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    await deleteAccountAndWait(s, f);
+
+    expect(await s.familyRepository.isSignInLocked(f.leaver.id)).toBe(true);
+  });
+
+  it('leaves a transferred album with a valid cover: a trashed or hidden cover is replaced, else cleared', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    // the published album's cover photo is in the trash when the account closes; another live photo is in it
+    const { asset: live } = await s.ctx.newAsset({ ownerId: f.leaver.id });
+    const { asset: trashed } = await s.ctx.newAsset({ ownerId: f.leaver.id, deletedAt: new Date() });
+    await s.ctx.newAlbumAsset({ albumId: f.publishedAlbum.id, assetId: live.id });
+    await s.ctx.newAlbumAsset({ albumId: f.publishedAlbum.id, assetId: trashed.id });
+    await defaultDatabase
+      .updateTable('album')
+      .set({ albumThumbnailAssetId: trashed.id })
+      .where('id', '=', f.publishedAlbum.id)
+      .execute();
+    // a private album with an editor whose only cover candidate is hidden
+    const { album: shared } = await s.ctx.newAlbum({ ownerId: f.leaver.id });
+    const { asset: hidden } = await s.ctx.newAsset({ ownerId: f.leaver.id, visibility: AssetVisibility.Hidden });
+    await s.ctx.newAlbumAsset({ albumId: shared.id, assetId: hidden.id });
+    await s.ctx.newAlbumUser({ albumId: shared.id, userId: f.other.id, role: AlbumUserRole.Editor });
+    await defaultDatabase
+      .updateTable('album')
+      .set({ albumThumbnailAssetId: hidden.id })
+      .where('id', '=', shared.id)
+      .execute();
+
+    await deleteAccountAndWait(s, f);
+
+    const cover = (id: string) =>
+      defaultDatabase
+        .selectFrom('album')
+        .select('albumThumbnailAssetId')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow();
+    const published = (await cover(f.publishedAlbum.id)).albumThumbnailAssetId;
+    expect([f.asset.id, live.id]).toContain(published);
+    expect((await cover(shared.id)).albumThumbnailAssetId).toBeNull();
+  });
+});
