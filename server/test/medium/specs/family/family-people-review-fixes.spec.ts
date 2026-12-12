@@ -1,4 +1,4 @@
-/* eslint-disable unicorn/no-await-expression-member */
+/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping, unicorn/no-unnecessary-parameters */
 import { Kysely } from 'kysely';
 import { vi } from 'vitest';
 import { StorageCore } from 'src/cores/storage.core.js';
@@ -570,9 +570,11 @@ describe('person pictures nothing points to', () => {
     await repo.update(id, { faceAssetId: face.faceId, thumbnailPath: used });
     const storage = storageMock(ctx);
     storage.crawl.mockResolvedValue([used, orphan, fresh, elsewhere]);
-    storage.stat.mockImplementation((file: string) =>
-      Promise.resolve({ mtimeMs: Date.now() - (file === fresh ? 60_000 : 3 * 3_600_000) }),
-    );
+    storage.stat
+      .mockResolvedValueOnce({ mtimeMs: Date.now() - 3 * 3_600_000 })
+      .mockResolvedValueOnce({ mtimeMs: Date.now() - 3 * 3_600_000 })
+      .mockResolvedValueOnce({ mtimeMs: Date.now() - 60_000 })
+      .mockResolvedValueOnce({ mtimeMs: Date.now() - 3 * 3_600_000 });
     storage.unlink.mockResolvedValue(void 0);
 
     expect(await sut.deleteOrphanPictures()).toBe(1);
