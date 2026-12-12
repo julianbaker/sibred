@@ -94,10 +94,25 @@ select
       v.id = asset."livePhotoVideoId"
       and (
         (
-          v."deletedAt" is null
-          and v.visibility != 'locked'
+          "v"."deletedAt" is null
+          and (
+            "v".visibility in ('timeline', 'archive')
+            or (
+              "v".visibility = 'hidden'
+              and exists (
+                select
+                  1
+                from
+                  asset as still
+                where
+                  still."livePhotoVideoId" = "v".id
+                  and still."deletedAt" is null
+                  and still.visibility in ('timeline', 'archive')
+              )
+            )
+          )
         )
-        or v."ownerId" = $1
+        or "v"."ownerId" = $1
       )
   ) as "livePhotoVideoId",
   exists (
@@ -183,10 +198,25 @@ select
       v.id = asset."livePhotoVideoId"
       and (
         (
-          v."deletedAt" is null
-          and v.visibility != 'locked'
+          "v"."deletedAt" is null
+          and (
+            "v".visibility in ('timeline', 'archive')
+            or (
+              "v".visibility = 'hidden'
+              and exists (
+                select
+                  1
+                from
+                  asset as still
+                where
+                  still."livePhotoVideoId" = "v".id
+                  and still."deletedAt" is null
+                  and still.visibility in ('timeline', 'archive')
+              )
+            )
+          )
         )
-        or v."ownerId" = $1
+        or "v"."ownerId" = $1
       )
   ) as "livePhotoVideoId",
   exists (
@@ -274,10 +304,25 @@ select
       v.id = asset."livePhotoVideoId"
       and (
         (
-          v."deletedAt" is null
-          and v.visibility != 'locked'
+          "v"."deletedAt" is null
+          and (
+            "v".visibility in ('timeline', 'archive')
+            or (
+              "v".visibility = 'hidden'
+              and exists (
+                select
+                  1
+                from
+                  asset as still
+                where
+                  still."livePhotoVideoId" = "v".id
+                  and still."deletedAt" is null
+                  and still.visibility in ('timeline', 'archive')
+              )
+            )
+          )
         )
-        or v."ownerId" = $1
+        or "v"."ownerId" = $1
       )
   ) as "livePhotoVideoId",
   exists (
@@ -825,10 +870,25 @@ select
       v.id = asset."livePhotoVideoId"
       and (
         (
-          v."deletedAt" is null
-          and v.visibility != 'locked'
+          "v"."deletedAt" is null
+          and (
+            "v".visibility in ('timeline', 'archive')
+            or (
+              "v".visibility = 'hidden'
+              and exists (
+                select
+                  1
+                from
+                  asset as still
+                where
+                  still."livePhotoVideoId" = "v".id
+                  and still."deletedAt" is null
+                  and still.visibility in ('timeline', 'archive')
+              )
+            )
+          )
         )
-        or v."ownerId" = $1
+        or "v"."ownerId" = $1
       )
   ) as "livePhotoVideoId",
   exists (

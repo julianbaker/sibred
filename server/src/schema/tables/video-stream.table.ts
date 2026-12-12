@@ -12,6 +12,7 @@ import {
 import type { VideoSegmentCodec } from 'src/enum.js';
 import { video_stream_variant_codec_enum } from 'src/schema/enums.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
+import { UserTable } from 'src/schema/tables/user.table.js';
 
 @Table('video_stream_session')
 export class VideoStreamSessionTable {
@@ -20,6 +21,10 @@ export class VideoStreamSessionTable {
 
   @ForeignKeyColumn(() => AssetTable, { onDelete: 'CASCADE' })
   assetId!: string;
+
+  /** The viewer the session was started for: nobody else may use it (family fork). */
+  @ForeignKeyColumn(() => UserTable, { onDelete: 'CASCADE', onUpdate: 'CASCADE', index: false })
+  userId!: string;
 
   @Column({ type: 'timestamp with time zone', index: true })
   expiresAt!: Timestamp;

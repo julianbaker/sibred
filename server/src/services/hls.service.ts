@@ -69,7 +69,7 @@ export class HlsService extends BaseService {
   }
 
   async getMediaPlaylist(auth: AuthDto, assetId: string, sessionId: string, variantIndex: number, position?: number) {
-    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [assetId] });
+    await this.requireSession(auth, assetId, sessionId);
 
     const asset = await this.videoStreamRepository.getForMediaPlaylist(assetId, sessionId);
     if (!asset) {
@@ -91,12 +91,7 @@ export class HlsService extends BaseService {
     filename: string,
     initSegment?: number,
   ) {
-    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [assetId] });
-
-    const session = await this.videoStreamRepository.getSession(sessionId);
-    if (!session) {
-      throw new NotFoundException('Session not found');
-    }
+    await this.requireSession(auth, assetId, sessionId);
 
     const variantDir = StorageCore.getHlsVariantFolder({ ownerId: auth.user.id, sessionId, variantIndex });
     const path = join(variantDir, filename);
@@ -121,9 +116,28 @@ export class HlsService extends BaseService {
   }
 
   async endSession(auth: AuthDto, assetId: string, sessionId: string): Promise<void> {
-    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [assetId] });
+    // an expired session has nothing left to end
+    const session = await this.videoStreamRepository.getSession(sessionId);
+    if (!session) {
+      return;
+    }
+    await this.requireSession(auth, assetId, sessionId);
 
     this.websocketRepository.serverSend('HlsSessionEnd', { sessionId });
+  }
+
+  /**
+  family fork: a session is for the viewer who started it and for the one photo it was started on. The photo
+  the session is really on is checked on every playlist, segment and end, so a session already open stops the
+  moment its uploader makes the video private, and a session id from one photo opens nothing on another.
+  */
+  private async requireSession(auth: AuthDto, assetId: string, sessionId: string) {
+    const session = await this.videoStreamRepository.getSession(sessionId);
+    if (!session || session.assetId !== assetId || session.userId !== auth.user.id) {
+      throw new NotFoundException('Session not found');
+    }
+    await this.requireAccess({ auth, permission: Permission.AssetView, ids: [session.assetId] });
+    return session;
   }
 
   private generateMainPlaylist(sessionId: string, ffmpeg: ConfigFFmpegDto, asset: AssetWithStreamInfo) {

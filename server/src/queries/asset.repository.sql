@@ -304,9 +304,35 @@ select
       asset as v
     where
       v.id = asset."livePhotoVideoId"
-      and v."deletedAt" is null
-      and v.visibility != 'locked'
-  ) as "motionReadable"
+      and (
+        "v"."deletedAt" is null
+        and (
+          "v".visibility in ('timeline', 'archive')
+          or (
+            "v".visibility = 'hidden'
+            and exists (
+              select
+                1
+              from
+                asset as still
+              where
+                still."livePhotoVideoId" = "v".id
+                and still."deletedAt" is null
+                and still.visibility in ('timeline', 'archive')
+            )
+          )
+        )
+      )
+  ) as "motionReadable",
+  exists (
+    select
+      1
+    from
+      family_asset_favorite as fav
+    where
+      fav."assetId" = asset.id
+      and fav."userId" = asset."ownerId"
+  ) as "ownerBookmarked"
 from
   "asset"
   left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
@@ -494,10 +520,25 @@ with
           v.id = asset."livePhotoVideoId"
           and (
             (
-              v."deletedAt" is null
-              and v.visibility != 'locked'
+              "v"."deletedAt" is null
+              and (
+                "v".visibility in ('timeline', 'archive')
+                or (
+                  "v".visibility = 'hidden'
+                  and exists (
+                    select
+                      1
+                    from
+                      asset as still
+                    where
+                      still."livePhotoVideoId" = "v".id
+                      and still."deletedAt" is null
+                      and still.visibility in ('timeline', 'archive')
+                  )
+                )
+              )
             )
-            or v."ownerId" = $3
+            or "v"."ownerId" = $3
           )
       ) as "livePhotoVideoId",
       extract(

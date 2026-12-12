@@ -244,6 +244,11 @@ describe(HlsService.name, () => {
   describe('getMediaPlaylist', () => {
     const auth = factory.auth();
     const assetId = 'asset-1';
+
+    beforeEach(() => {
+      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId, userId: auth.user.id } as never);
+    });
+
     const fixtures = [
       { data: eiffelTower, playlist: eiffelExpectedMediaPlaylist },
       { data: waterfall, playlist: waterfallExpectedMediaPlaylist },
@@ -275,7 +280,7 @@ describe(HlsService.name, () => {
 
     it('prewarms from the last requested segment when no hint is given', async () => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([assetId]));
-      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId } as never);
+      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId, userId: auth.user.id } as never);
       mocks.storage.checkFileExists.mockResolvedValue(true);
       await sut.getSegment(auth, assetId, sessionId, 0, 'seg_5.m4s');
 
@@ -298,7 +303,7 @@ describe(HlsService.name, () => {
 
     it('does not prewarm the variant the session is already playing', async () => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([assetId]));
-      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId } as never);
+      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId, userId: auth.user.id } as never);
       mocks.storage.checkFileExists.mockResolvedValue(true);
       await sut.getSegment(auth, assetId, sessionId, 1, 'seg_5.m4s');
 
@@ -315,7 +320,7 @@ describe(HlsService.name, () => {
 
     beforeEach(() => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([assetId]));
-      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId } as never);
+      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId, userId: auth.user.id } as never);
       mocks.storage.checkFileExists.mockResolvedValue(true);
     });
 
@@ -430,8 +435,54 @@ describe(HlsService.name, () => {
       const auth = factory.auth();
       const assetId = 'asset-1';
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([assetId]));
+      mocks.videoStream.getSession.mockResolvedValue({ id: sessionId, assetId, userId: auth.user.id } as never);
       await sut.endSession(auth, assetId, sessionId);
       expect(mocks.websocket.serverSend).toHaveBeenCalledWith('HlsSessionEnd', { sessionId });
+    });
+
+    it('does not end a session that belongs to another viewer', async () => {
+      const auth = factory.auth();
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
+      mocks.videoStream.getSession.mockResolvedValue({
+        id: sessionId,
+        assetId: 'asset-1',
+        userId: 'someone-else',
+      } as never);
+      await expect(sut.endSession(auth, 'asset-1', sessionId)).rejects.toBeInstanceOf(NotFoundException);
+      expect(mocks.websocket.serverSend).not.toHaveBeenCalledWith('HlsSessionEnd', expect.anything());
+    });
+  });
+
+  describe('a session is bound to its viewer and its photo', () => {
+    const auth = factory.auth();
+    const open = { id: sessionId, assetId: 'asset-1', userId: auth.user.id };
+
+    it('refuses a segment or playlist of another photo through a session of the first', async () => {
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1', 'asset-2']));
+      mocks.videoStream.getSession.mockResolvedValue(open as never);
+      await expect(sut.getSegment(auth, 'asset-2', sessionId, 0, 'seg_0.m4s')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      await expect(sut.getMediaPlaylist(auth, 'asset-2', sessionId, 0)).rejects.toBeInstanceOf(NotFoundException);
+      expect(mocks.storage.checkFileExists).not.toHaveBeenCalled();
+    });
+
+    it("refuses another viewer's session", async () => {
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
+      mocks.videoStream.getSession.mockResolvedValue({ ...open, userId: 'someone-else' } as never);
+      await expect(sut.getSegment(auth, 'asset-1', sessionId, 0, 'seg_0.m4s')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('stops serving, cached or generated, once the photo can no longer be viewed', async () => {
+      mocks.videoStream.getSession.mockResolvedValue(open as never);
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+      mocks.storage.checkFileExists.mockResolvedValue(true);
+      await expect(sut.getSegment(auth, 'asset-1', sessionId, 0, 'seg_0.m4s')).rejects.toThrow();
+      await expect(sut.getMediaPlaylist(auth, 'asset-1', sessionId, 0)).rejects.toThrow();
+      await expect(sut.endSession(auth, 'asset-1', sessionId)).rejects.toThrow();
+      expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
     });
   });
 });

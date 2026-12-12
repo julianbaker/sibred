@@ -129,13 +129,26 @@ export function isFavoriteOf(eb: ExpressionBuilder<DB, 'asset'>, userId?: string
 }
 
 /**
-family fork: a still names its motion file only while that file is live and not Locked; its own uploader always
-sees it. For any query that selects asset rows (sync, downloads, timelines).
+family fork: the one rule for a Live Photo's motion file, as SQL for the asset row `alias`. Readable means live and
+in the Timeline or Archive, or Hidden (a motion file's usual state) with a live still in the Timeline or Archive that
+names it: whoever can read that still can read its video. A Hidden video whose only still is trashed, Locked or gone
+is its uploader's alone, and Locked never is anyone else's. The file's own uploader (`viewerId`) always can.
 */
+export const motionFileReadable = (alias: 'asset' | 'v', viewerId?: string) => {
+  const ref = sql.raw(`"${alias}"`);
+  const stillOf = sql`exists (
+    select 1 from asset as still
+    where still."livePhotoVideoId" = ${ref}.id and still."deletedAt" is null and still.visibility in ('timeline', 'archive')
+  )`;
+  const readable = sql<boolean>`(${ref}."deletedAt" is null and (${ref}.visibility in ('timeline', 'archive') or (${ref}.visibility = 'hidden' and ${stillOf})))`;
+  return viewerId ? sql<boolean>`(${readable} or ${ref}."ownerId" = ${viewerId})` : readable;
+};
+
+/** family fork: a still names its motion file only while `motionFileReadable` says the viewer may read it. */
 export const readableMotionId = (viewerId: string) =>
   sql<
     string | null
-  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${viewerId}))`.as(
+  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ${motionFileReadable('v', viewerId)})`.as(
     'livePhotoVideoId',
   );
 

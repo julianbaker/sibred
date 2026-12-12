@@ -6,6 +6,7 @@ import { columns } from 'src/database.js';
 import { Chunked, ChunkedArray, ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserCreateDto, MapAlbumDto } from 'src/dtos/album.dto.js';
 import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
+import { albumReadable } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumTable } from 'src/schema/tables/album.table.js';
 import { anyUuid, asUuid, dummy, withDefaultVisibility } from 'src/utils/database.js';
@@ -118,6 +119,9 @@ export class AlbumRepository {
       .selectFrom('album')
       .selectAll('album')
       .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
+      // family fork: only a photo the caller may read can place an album in the answer (a private one never does)
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .where(albumReadable(ownerId))
       .where(isAlbumOpenTo(ownerId))
       .where('album_asset.assetId', '=', assetId)
       .where('album.deletedAt', 'is', null)
@@ -138,6 +142,8 @@ export class AlbumRepository {
       .selectFrom('album')
       .select('album.id')
       .innerJoin('album_asset', 'album_asset.albumId', 'album.id')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .where(albumReadable(ownerId))
       .where(isAlbumOpenTo(ownerId))
       .where('album_asset.assetId', 'in', assetIds)
       .where('album.deletedAt', 'is', null)
@@ -485,14 +491,16 @@ export class AlbumRepository {
 
   /**
   Get per-user asset contribution counts for a single album.
-  Excludes deleted assets, orders by count desc.
+  Excludes deleted assets, orders by count desc. Family fork: counts only the photos `viewerId` may read, so a
+  private photo (a Locked one, an orphaned Hidden video half) is in nobody else's total.
   */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  getContributorCounts(id: string) {
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getContributorCounts(id: string, viewerId: string) {
     return this.db
       .selectFrom('album_asset')
       .innerJoin('asset', 'asset.id', 'assetId')
       .where('asset.deletedAt', 'is', sql.lit(null))
+      .where(albumReadable(viewerId))
       .where('album_asset.albumId', '=', id)
       .select('asset.ownerId as userId')
       .select((eb) => eb.fn.countAll<number>().as('assetCount'))
