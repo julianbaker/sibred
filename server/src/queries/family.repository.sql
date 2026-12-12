@@ -276,16 +276,6 @@ where
   "familyId" = $1
   and "removedAt" is null
 
--- FamilyRepository.isLastFamilyAdmin
-select
-  "familyId"
-from
-  "family_member"
-where
-  "userId" = $1
-  and "role" = $2
-  and "removedAt" is null
-
 -- FamilyRepository.isSameFamily
 select
   "a"."familyId"

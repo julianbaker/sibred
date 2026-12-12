@@ -1057,7 +1057,7 @@ describe(MetadataService.name, () => {
       'should delete $motion that does not match what is extracted (deleteOnDisk: $deleteOnDisk)',
       async ({ getOriginalPath, deleteOnDisk }) => {
         const motionAsset = AssetFactory.create({ type: AssetType.Video, visibility: AssetVisibility.Hidden });
-        const asset = AssetFactory.create({ livePhotoVideoId: motionAsset.id });
+        const asset = AssetFactory.create({ ownerId: motionAsset.ownerId, livePhotoVideoId: motionAsset.id });
         const oldMotion =
           getOriginalPath && getForAsset({ ...motionAsset, originalPath: getOriginalPath(motionAsset) });
         mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
@@ -1080,6 +1080,30 @@ describe(MetadataService.name, () => {
         });
       },
     );
+
+    it.each([
+      { why: 'belongs to another member', ownedByOther: true, stillsLeft: 0 },
+      { why: 'is still the motion part of another still', ownedByOther: false, stillsLeft: 1 },
+    ])('should not delete an old motion video that $why', async ({ ownedByOther, stillsLeft }) => {
+      const motionAsset = AssetFactory.create({ type: AssetType.Video, visibility: AssetVisibility.Hidden });
+      const asset = AssetFactory.create({
+        ownerId: ownedByOther ? AssetFactory.create().ownerId : motionAsset.ownerId,
+        livePhotoVideoId: motionAsset.id,
+      });
+      mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+      mocks.asset.getById.mockImplementation((id) =>
+        Promise.resolve(id === motionAsset.id ? getForAsset(motionAsset) : undefined),
+      );
+      mocks.asset.getLivePhotoCount.mockResolvedValue(stillsLeft);
+      mockReadTags({ Directory: 'foo/bar/', MotionPhoto: 1, MicroVideo: 1, MicroVideoOffset: 1 });
+      mocks.crypto.hashSha1.mockReturnValue(randomBytes(512));
+      mocks.asset.create.mockResolvedValue(AssetFactory.create({ type: AssetType.Video }));
+      mocks.storage.readFile.mockResolvedValue(randomBytes(512));
+
+      await sut.handleMetadataExtraction({ id: asset.id });
+
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
+    });
 
     it('should not extract a motion photo video that lies outside the file', async () => {
       const asset = AssetFactory.create();

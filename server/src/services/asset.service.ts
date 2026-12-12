@@ -115,7 +115,7 @@ export class AssetService extends BaseService {
     const { description, dateTimeOriginal, latitude, longitude, rating, ...rest } = dto;
     const repos = { asset: this.assetRepository, event: this.eventRepository };
 
-    let previousMotion: { id: string } | null = null;
+    let previousMotion: { id: string; ownerId: string } | null = null;
     if (rest.livePhotoVideoId) {
       await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [rest.livePhotoVideoId] });
       await onBeforeLink(repos, { userId: auth.user.id, livePhotoVideoId: rest.livePhotoVideoId });
@@ -130,7 +130,14 @@ export class AssetService extends BaseService {
 
     const asset = await this.assetRepository.update({ id, ...rest });
 
-    if (previousMotion && asset) {
+    // family fork: the video half is shown again only when it is this photo's owner's and no other still points at
+    // it (a Live Photo that reached the family twice shares one video; unlinking one still must not change it)
+    if (
+      previousMotion &&
+      asset &&
+      previousMotion.ownerId === asset.ownerId &&
+      (await this.assetRepository.getLivePhotoCount(previousMotion.id)) === 0
+    ) {
       await onAfterUnlink(repos, {
         userId: auth.user.id,
         livePhotoVideoId: previousMotion.id,

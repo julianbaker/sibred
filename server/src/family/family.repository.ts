@@ -3,7 +3,6 @@ import { ExpressionBuilder, Insertable, Kysely, RawBuilder, Updateable, sql } fr
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { CLOSED_ACCOUNT_EMAIL_DOMAIN } from 'src/dtos/user.dto.js';
 import {
   AlbumUserRole,
   AssetFileType,
@@ -11,6 +10,7 @@ import {
   AssetType,
   AssetVisibility,
   SourceType,
+  UserAvatarColor,
   UserStatus,
 } from 'src/enum.js';
 import { FAMILY_VISIBILITIES, readableVisibility } from 'src/family/family-access.js';
@@ -46,6 +46,9 @@ const albumWithEditors = (eb: ExpressionBuilder<DB, 'album'>) =>
       .whereRef('album_user.albumId', '=', 'album.id')
       .where('album_user.role', '=', AlbumUserRole.Editor),
   );
+
+/** The domain of the placeholder address a closed account keeps (a valid, undeliverable address: the real one is freed). */
+const CLOSED_ACCOUNT_EMAIL_DOMAIN = 'closed.invalid';
 
 /** What a closed account is called wherever the family shows who uploaded something. */
 export const FORMER_MEMBER_NAME = 'Former member';
@@ -948,23 +951,6 @@ export class FamilyRepository {
     return admins.length === 1 && admins[0] === userId;
   }
 
-  /** True when the user is a current family admin and no other admin who can still act is left. */
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async isLastFamilyAdmin(userId: string): Promise<boolean> {
-    const member = await this.db
-      .selectFrom('family_member')
-      .select('familyId')
-      .where('userId', '=', userId)
-      .where('role', '=', FamilyRole.Admin)
-      .where('removedAt', 'is', null)
-      .executeTakeFirst();
-    if (!member) {
-      return false;
-    }
-    const admins = await this.liveAdminIds(this.db, member.familyId);
-    return admins.length === 1 && admins[0] === userId;
-  }
-
   /**
   Administration's user delete, in one transaction under the family lock so two deletes (or a delete and a removal)
   cannot each leave the other admin standing: refuses the last admin who can still act, hides the albums nobody
@@ -1230,7 +1216,7 @@ export class FamilyRepository {
           oauthId: null,
           isAdmin: false,
           shouldChangePassword: false,
-          avatarColor: null,
+          avatarColor: UserAvatarColor.Primary,
           profileImagePath: '',
           profileChangedAt: new Date(),
         })

@@ -16,6 +16,7 @@ import { AssetStats } from 'src/repositories/asset.repository.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
+import { UserFactory } from 'test/factories/user.factory.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { getForAsset, getForAssetDeletion } from 'test/mappers.js';
 import { factory, newUuid } from 'test/small.factory.js';
@@ -489,13 +490,36 @@ describe(AssetService.name, () => {
       );
     });
 
+    it.each([
+      { why: 'belongs to another member', ownedByOther: true, stillsLeft: 0 },
+      { why: 'is still the motion part of another still', ownedByOther: false, stillsLeft: 1 },
+    ])('should leave a live video alone that $why when unlinking', async ({ ownedByOther, stillsLeft }) => {
+      const auth = AuthFactory.create();
+      const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden })
+        .owner(ownedByOther ? UserFactory.create() : auth.user)
+        .build();
+      const asset = AssetFactory.create({ livePhotoVideoId: motionAsset.id });
+      const unlinkedAsset = AssetFactory.from().owner(auth.user).build();
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValueOnce(getForAsset(asset));
+      mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
+      mocks.asset.getById.mockResolvedValueOnce(getForAsset(unlinkedAsset));
+      mocks.asset.update.mockResolvedValueOnce(getForAsset(unlinkedAsset));
+      mocks.asset.getLivePhotoCount.mockResolvedValue(stillsLeft);
+
+      await sut.update(auth, asset.id, { livePhotoVideoId: null });
+
+      expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ id: motionAsset.id }));
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AssetShow', expect.anything());
+    });
+
     it('should unlink a live video', async () => {
       const auth = AuthFactory.create();
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden })
         .owner(auth.user)
         .build();
       const asset = AssetFactory.create({ livePhotoVideoId: motionAsset.id });
-      const unlinkedAsset = AssetFactory.create();
+      const unlinkedAsset = AssetFactory.from().owner(auth.user).build();
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(asset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));

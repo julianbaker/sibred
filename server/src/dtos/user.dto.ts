@@ -54,20 +54,13 @@ const emailToAvatarColor = (email: string): UserAvatarColor => {
   return values[randomIndex];
 };
 
-// family fork: a closed account (see FamilyRepository.closeAccount) keeps only a placeholder address in this domain
-export const CLOSED_ACCOUNT_EMAIL_DOMAIN = 'closed.invalid';
-
-export const isClosedAccountEmail = (email: string) => email.endsWith(`@${CLOSED_ACCOUNT_EMAIL_DOMAIN}`);
-
 export const mapUser = (entity: MaybeDehydrated<User | UserAdmin>): UserResponseDto => {
-  // a closed account's placeholder address is not shown anywhere, and it gets the neutral avatar color
-  const closed = isClosedAccountEmail(entity.email);
   return {
     id: entity.id,
-    email: closed ? '' : entity.email,
+    email: entity.email,
     name: entity.name,
     profileImagePath: entity.profileImagePath,
-    avatarColor: entity.avatarColor ?? (closed ? UserAvatarColor.Primary : emailToAvatarColor(entity.email)),
+    avatarColor: entity.avatarColor ?? emailToAvatarColor(entity.email),
     profileChangedAt: asDateTimeString(entity.profileChangedAt),
   };
 };

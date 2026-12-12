@@ -1,6 +1,7 @@
 /* eslint-disable unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
 import { randomBytes } from 'node:crypto';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
 import { AssetType, AssetVisibility, JobName, Permission } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -9,19 +10,25 @@ import { FamilyService } from 'src/family/family.service.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetEditRepository } from 'src/repositories/asset-edit.repository.js';
+import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { OcrRepository } from 'src/repositories/ocr.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.repository.js';
 import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
+import { StackRepository } from 'src/repositories/stack.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { AssetService } from 'src/services/asset.service.js';
 import { checkAccess } from 'src/utils/access.js';
 import { mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
@@ -36,6 +43,7 @@ member's trash does not, Locked is never matched across members, and a removed m
 let defaultDatabase: Kysely<DB>;
 
 beforeAll(async () => {
+  StorageCore.setMediaLocation('/data');
   defaultDatabase = await getKyselyDB();
 });
 
@@ -82,7 +90,25 @@ const setup = () => {
     mock: [LoggingRepository, EventRepository],
   });
   albums.ctx.getMock(EventRepository).emit.mockResolvedValue();
-  return { family: family.sut, familyCtx: family.ctx, sut: media.sut, ctx: media.ctx, albums: albums.sut };
+  const assets = newMediumService(AssetService, {
+    database: defaultDatabase,
+    real: [
+      AssetRepository,
+      AssetEditRepository,
+      AssetJobRepository,
+      AlbumRepository,
+      AccessRepository,
+      FamilyRepository,
+      SharedLinkAssetRepository,
+      StackRepository,
+      UserRepository,
+    ],
+    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository, OcrRepository, WebsocketRepository],
+  });
+  assets.ctx.getMock(EventRepository).emit.mockResolvedValue();
+  assets.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
+  assets.ctx.getMock(WebsocketRepository).disconnectUser.mockReturnValue();
+  return { family: family.sut, familyCtx: family.ctx, sut: media.sut, ctx: media.ctx, albums: albums.sut, assets };
 };
 
 type Setup = ReturnType<typeof setup>;
@@ -451,6 +477,43 @@ describe('a Live Photo that reached the family twice', () => {
       });
       expect([...readable].toSorted()).toEqual([video.id, answer.id, firstStill.id].toSorted());
     }
+  });
+
+  it('unlinking the second member’s still leaves the first member’s video as it was', async () => {
+    const s = setup();
+    const { secondAuth, first, second } = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    await s.ctx.newAsset({ ownerId: first.id, livePhotoVideoId: video.id });
+    const { asset: mine } = await s.ctx.newAsset({
+      ownerId: second.id,
+      livePhotoVideoId: video.id,
+      visibility: AssetVisibility.Archive,
+    });
+    const events = s.assets.ctx.getMock(EventRepository);
+    events.emit.mockClear();
+
+    await s.assets.sut.update(secondAuth, mine.id, { livePhotoVideoId: null });
+
+    const row = await defaultDatabase
+      .selectFrom('asset')
+      .select(['visibility', 'ownerId', 'deletedAt'])
+      .where('id', '=', video.id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ visibility: AssetVisibility.Hidden, ownerId: first.id, deletedAt: null });
+    expect(events.emit).not.toHaveBeenCalledWith('AssetShow', expect.anything());
+    expect(
+      (
+        await defaultDatabase
+          .selectFrom('asset')
+          .select('livePhotoVideoId')
+          .where('id', '=', mine.id)
+          .executeTakeFirstOrThrow()
+      ).livePhotoVideoId,
+    ).toBeNull();
   });
 
   it('still refuses a video of someone outside the family, and one that is not a hidden motion part', async () => {
