@@ -280,6 +280,25 @@ describe(FamilyPeopleService.name, () => {
       expect(mocks.family.addHistory).not.toHaveBeenCalled();
     });
 
+    it('inherits from the sources in the order they were asked for, not in the family list order', async () => {
+      const [amy, zoe] = [newUuid(), newUuid()];
+      const people = [
+        { ...(row(target) as object), name: '' },
+        { ...(row(amy) as object), name: 'Amy' },
+        { ...(row(zoe) as object), name: 'Zoe' },
+      ] as never[];
+      let values: unknown;
+      mocks.family.mergeFamilyPeople.mockImplementation((_family, _target, _sources, build) => {
+        // the family list is in name order, the database returns the merged ids in any order
+        values = build(people as never, [], [amy, zoe]).values;
+        return Promise.resolve({ mergedIds: [amy, zoe], files: [] });
+      });
+
+      await sut.merge(auth, target, [zoe, amy]);
+
+      expect(values).toEqual(expect.objectContaining({ name: 'Zoe' }));
+    });
+
     it('records no merge when no source merged', async () => {
       mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [], files: [] });
       await expect(sut.merge(auth, target, [source])).resolves.toEqual([]);

@@ -142,20 +142,27 @@ export async function up(db: Kysely<any>): Promise<void> {
     WHERE p."isFavorite" AND EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = p."personGroupId")
     ON CONFLICT DO NOTHING`.execute(db);
 
-  // --- 5. duplicates. Rows with the same name and birth date; the survivor is the one with relations, then the
-  // most faces, then the oldest. A duplicate is folded only when it is provably the same record: its details are
-  // empty or equal to the survivor's, it is not an account's "this is me", it has no relations (the family tree is
-  // never touched), it is hidden like the survivor, and a pet is never folded into a person. (a) one with no faces
-  // (the copies left by B265); (b) one with faces, only when the birth date is known and equal. Everything else with
-  // the same name is only reported for a human to look at.
+  // --- 5. duplicates. People with the same name are compared first by name; only a pair that is provably the same
+  // record is folded: the same name and the very same FULL birth date (a bare year or month never counts, and
+  // neither does a missing date once there are faces), details empty or equal, not an account's "this is me", no
+  // relations on the copy (the family tree is never touched), the same hidden flag, and the same kind (a pet is
+  // never folded into a person; the kind is the same rule as the cover choice: set by hand, else every live face is
+  // a pet's). The survivor is the one with relations, then the most faces, then the oldest. A copy with no faces and
+  // no relations (the copies left by B265) folds into an equal one even without a birth date. Every other pair
+  // of people with the same name is written to the report for a human to look at, none is skipped silently.
   await sql`CREATE TEMP TABLE "_fp_stats" AS
     SELECT fp."personGroupId", fp."name", fp."birthDate", fp."deathDate", fp."gender", fp."kind", fp."bio",
       fp."isHidden", fp."linkedUserId", fp."thumbnailPath", fp."createdAt",
+      (fp."birthDate" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') AS "fullDate",
       (SELECT count(*) FROM "asset_face" f WHERE f."personGroupId" = fp."personGroupId") AS "faces",
       (SELECT count(*) FROM "family_relation" r
         WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId") AS "relations",
-      EXISTS (SELECT 1 FROM "asset_face" f
-        WHERE f."personGroupId" = fp."personGroupId" AND f."sourceType"::text = 'pet') AS "hasPet"
+      -- the effective kind (the same rule as the server's isPetGroup)
+      coalesce(fp."kind" = 'pet', false) OR (fp."kind" IS NULL
+        AND EXISTS (SELECT 1 FROM "asset_face" f WHERE f."personGroupId" = fp."personGroupId"
+          AND f."deletedAt" IS NULL AND f."sourceType"::text = 'pet')
+        AND NOT EXISTS (SELECT 1 FROM "asset_face" f WHERE f."personGroupId" = fp."personGroupId"
+          AND f."deletedAt" IS NULL AND f."sourceType"::text <> 'pet')) AS "isPet"
     FROM "family_person" fp WHERE fp."name" <> ''`.execute(db);
   await sql`CREATE TEMP TABLE "_fp_ranked" AS
     SELECT s.*, first_value(s."personGroupId") OVER w AS "survivorId", row_number() OVER w AS "rank"
@@ -170,24 +177,36 @@ export async function up(db: Kysely<any>): Promise<void> {
     FROM "_fp_ranked" r
     JOIN "_fp_ranked" s ON s."personGroupId" = r."survivorId"
     WHERE r."rank" > 1 AND r."relations" = 0 AND r."linkedUserId" IS NULL
-      AND (r."faces" = 0 OR r."birthDate" IS NOT NULL)
+      AND (r."faces" = 0 OR r."fullDate")
+      AND (r."birthDate" IS NULL OR r."fullDate")
       AND (r."deathDate" IS NULL OR r."deathDate" = s."deathDate")
       AND (r."gender" IS NULL OR r."gender" = s."gender")
       AND (r."kind" IS NULL OR r."kind" = s."kind")
       AND (r."bio" IS NULL OR btrim(r."bio") = '' OR r."bio" = s."bio")
-      AND (r."faces" = 0 OR r."isHidden" = s."isHidden")
-      AND (r."faces" = 0 OR r."hasPet" = s."hasPet")`.execute(db);
+      AND r."isHidden" = s."isHidden"
+      AND r."isPet" = s."isPet"`.execute(db);
 
   await sql`INSERT INTO "family_person_fold_report"
       ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
     SELECT 'folded', "keptId", "removedId", "name", "birthDate", "faces"::int, "detail" FROM "_fp_fold"`.execute(db);
-  // same name, not folded: for a person to look at (merge them in People if they are the same)
+  // same name, both staying: every pair, for a person to look at (merge them in People if they are the same)
   await sql`INSERT INTO "family_person_fold_report"
       ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
-    SELECT 'review', r."survivorId", r."personGroupId", r."name", r."birthDate", 0,
-      'not folded: same name as another person, but it has relations or faces, or the details differ or are unknown'
-    FROM "_fp_ranked" r
-    WHERE r."rank" > 1 AND NOT EXISTS (SELECT 1 FROM "_fp_fold" f WHERE f."removedId" = r."personGroupId")`.execute(db);
+    SELECT 'review', a."personGroupId", b."personGroupId", a."name", b."birthDate", 0,
+      'not folded: same name as another person, but the birth dates are not both the same full date, or the faces, ' ||
+      'relations, hidden flag, kind or other details differ'
+    FROM (
+      SELECT s.*, row_number() OVER (PARTITION BY s."name"
+        ORDER BY (s."relations" > 0) DESC, s."faces" DESC, s."createdAt", s."personGroupId") AS "n"
+      FROM "_fp_stats" s
+      WHERE NOT EXISTS (SELECT 1 FROM "_fp_fold" f WHERE f."removedId" = s."personGroupId")
+    ) a
+    JOIN (
+      SELECT s.*, row_number() OVER (PARTITION BY s."name"
+        ORDER BY (s."relations" > 0) DESC, s."faces" DESC, s."createdAt", s."personGroupId") AS "n"
+      FROM "_fp_stats" s
+      WHERE NOT EXISTS (SELECT 1 FROM "_fp_fold" f WHERE f."removedId" = s."personGroupId")
+    ) b ON b."name" = a."name" AND b."n" > a."n"`.execute(db);
 
   await sql`INSERT INTO "family_person_favorite" ("userId", "personGroupId")
     SELECT fav."userId", f."keptId" FROM "family_person_favorite" fav JOIN "_fp_fold" f ON f."removedId" = fav."personGroupId"

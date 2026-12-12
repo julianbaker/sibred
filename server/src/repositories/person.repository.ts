@@ -15,6 +15,7 @@ import { Chunked, ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.j
 import { AssetFileType, SourceType, UserMetadataKey } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
+import { shareableFace } from 'src/family/shareable-face.js';
 import { type YearMonthDay } from 'src/repositories/asset.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
@@ -181,48 +182,63 @@ export class PersonRepository {
 
   /**
   People nobody needs any more: no face on any photo, and nothing the family wrote down (a name, dates, a note, a
-  link to an account, a relation). A person the family only knows by recognition goes when their faces do.
+  link to an account, a relation, a color, a star, hidden). A person the family only knows by recognition goes when their faces do.
   */
   @GenerateSql()
   getAllWithoutFaces() {
-    return this.db
-      .selectFrom('family_person')
-      .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
-      .where('family_person.name', '=', '')
-      .where('family_person.birthDate', 'is', null)
-      .where('family_person.deathDate', 'is', null)
-      .where('family_person.gender', 'is', null)
-      .where('family_person.kind', 'is', null)
-      .where('family_person.bio', 'is', null)
-      .where('family_person.linkedUserId', 'is', null)
-      .where((eb) =>
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('asset_face')
-              .select(sql.lit(1).as('one'))
-              .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
-              .where('asset_face.deletedAt', 'is', null)
-              .where('asset_face.isVisible', 'is', true),
+    return (
+      this.db
+        .selectFrom('family_person')
+        .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+        .where('family_person.name', '=', '')
+        .where('family_person.birthDate', 'is', null)
+        .where('family_person.deathDate', 'is', null)
+        .where('family_person.gender', 'is', null)
+        .where('family_person.kind', 'is', null)
+        .where('family_person.bio', 'is', null)
+        .where('family_person.linkedUserId', 'is', null)
+        // nor anything a member set: hidden, a color, or a star (deleting the person would take the star with it)
+        .where('family_person.isHidden', '=', false)
+        .where('family_person.color', 'is', null)
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('family_person_favorite')
+                .select(sql.lit(1).as('one'))
+                .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId'),
+            ),
           ),
-        ),
-      )
-      .where((eb) =>
-        eb.not(
-          eb.exists(
-            eb
-              .selectFrom('family_relation')
-              .select(sql.lit(1).as('one'))
-              .where((eb) =>
-                eb.or([
-                  eb('family_relation.personGroupId', '=', eb.ref('family_person.personGroupId')),
-                  eb('family_relation.relatedPersonGroupId', '=', eb.ref('family_person.personGroupId')),
-                ]),
-              ),
+        )
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('asset_face')
+                .select(sql.lit(1).as('one'))
+                .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+                .where('asset_face.deletedAt', 'is', null)
+                .where('asset_face.isVisible', 'is', true),
+            ),
           ),
-        ),
-      )
-      .execute();
+        )
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('family_relation')
+                .select(sql.lit(1).as('one'))
+                .where((eb) =>
+                  eb.or([
+                    eb('family_relation.personGroupId', '=', eb.ref('family_person.personGroupId')),
+                    eb('family_relation.relatedPersonGroupId', '=', eb.ref('family_person.personGroupId')),
+                  ]),
+                ),
+            ),
+          ),
+        )
+        .execute()
+    );
   }
 
   async deleteFaces({ sourceType }: DeleteFacesOptions): Promise<void> {
@@ -367,6 +383,8 @@ export class PersonRepository {
           .$if(!!options.closestPersonId || !!options.closestFaceAssetId, (qb) =>
             qb.orderBy((eb) => {
               const embedding = eb.selectFrom('face_search').select('face_search.embedding');
+              // the reference face is held to the same rule as every face shown: a live, visible face on a photo
+              // the family may see (so nobody can rank people by a face on a Locked, trashed or foreign photo)
               return eb(
                 embedding.whereRef('face_search.faceId', '=', 'people.faceAssetId'),
                 '<=>',
@@ -374,7 +392,11 @@ export class PersonRepository {
                   ? embedding
                       .innerJoin('family_person as closest', 'closest.faceAssetId', 'face_search.faceId')
                       .where('closest.personGroupId', '=', options.closestPersonId)
-                  : embedding.where('face_search.faceId', '=', options.closestFaceAssetId!),
+                      .where('closest.familyId', '=', options.familyId)
+                      .where('face_search.faceId', 'in', familyFaces(options.familyId).select('asset_face.id'))
+                  : embedding
+                      .where('face_search.faceId', '=', options.closestFaceAssetId!)
+                      .where('face_search.faceId', 'in', familyFaces(options.familyId).select('asset_face.id')),
               );
             }),
           )
@@ -488,6 +510,7 @@ export class PersonRepository {
         .select([
           'family_person.familyId',
           'family_person.thumbnailPath',
+          'asset_face.id as faceId',
           'asset_face.boundingBoxX1 as x1',
           'asset_face.boundingBoxY1 as y1',
           'asset_face.boundingBoxX2 as x2',
@@ -500,20 +523,14 @@ export class PersonRepository {
         ])
         .select((eb) => withFilePath(eb, AssetFileType.Preview).as('previewPath'))
         .where('family_person.personGroupId', '=', personGroupId)
-        // a picture is only ever cut from a face the family may see: no private, hidden or trashed photo
-        .where('asset_face.deletedAt', 'is', null)
-        .where('asset_face.isVisible', 'is', true)
-        .where(
-          'asset_face.assetVisibility',
-          'in',
-          FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
-        )
-        .where('asset_face.assetDeletedAt', 'is', null)
-        .where('asset_face.ownerId', 'in', (eb) =>
-          eb
-            .selectFrom('family_member')
-            .select('family_member.userId')
-            .whereRef('family_member.familyId', '=', 'family_person.familyId'),
+        // a picture is only ever cut from a face the family may see: no private, hidden or trashed photo, and of the
+        // person's kind (the one rule every cover choice shares)
+        .where(() =>
+          shareableFace(
+            sql.ref('family_person.familyId'),
+            sql.ref('family_person.faceAssetId'),
+            sql.ref('family_person.personGroupId'),
+          ),
         )
         .executeTakeFirst()
     );
@@ -540,14 +557,59 @@ export class PersonRepository {
       .executeTakeFirst();
   }
 
-  /** The family's one picture of a person. */
+  /**
+  The family's one picture of a person, only while the face it was cut from is still one the family may show
+  (the cover repair forgets it when the photo leaves, this also holds in the moment between).
+  */
   @GenerateSql({ params: [DummyValue.UUID] })
   getThumbnailPath(personGroupId: string) {
     return this.db
       .selectFrom('family_person')
       .select('family_person.thumbnailPath')
       .where('family_person.personGroupId', '=', personGroupId)
+      .where('family_person.thumbnailPath', '!=', '')
+      .where(() =>
+        shareableFace(
+          sql.ref('family_person.familyId'),
+          sql.ref('family_person.faceAssetId'),
+          sql.ref('family_person.personGroupId'),
+        ),
+      )
       .executeTakeFirst();
+  }
+
+  /**
+  Stores a freshly cut picture, but only if the person's cover is still `faceId` and that face is still one the
+  family may show. Returns whether it was stored and the picture it replaced.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING] })
+  setThumbnailIfCover(personGroupId: string, faceId: string, thumbnailPath: string) {
+    return this.db.transaction().execute(async (trx) => {
+      const current = await trx
+        .selectFrom('family_person')
+        .select('family_person.thumbnailPath')
+        .where('family_person.personGroupId', '=', personGroupId)
+        .where('family_person.faceAssetId', '=', faceId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!current) {
+        return { updated: false, previousPath: '' };
+      }
+      const result = await trx
+        .updateTable('family_person')
+        .set({ thumbnailPath })
+        .where('family_person.personGroupId', '=', personGroupId)
+        .where('family_person.faceAssetId', '=', faceId)
+        .where(() =>
+          shareableFace(
+            sql.ref('family_person.familyId'),
+            sql.ref('family_person.faceAssetId'),
+            sql.ref('family_person.personGroupId'),
+          ),
+        )
+        .executeTakeFirst();
+      return { updated: Number(result.numUpdatedRows) > 0, previousPath: current.thumbnailPath };
+    });
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING, { withHidden: true }] })

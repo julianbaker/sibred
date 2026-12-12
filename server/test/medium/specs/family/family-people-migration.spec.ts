@@ -193,6 +193,31 @@ beforeAll(async () => {
   await newFace('rexPet', ids.rexPet, admin, 'live', true);
   await newGroup('rexPerson', { name: 'Rex', birthDate: '2015-05-05' });
   await newFace('rexPerson', ids.rexPerson, admin);
+  // Year: the same name and the same birth YEAR only (a partial date) is never the same record, with or without faces
+  await newGroup('yr', { name: 'Yr', birthDate: '1990' });
+  await newFace('yr', ids.yr, admin);
+  await newGroup('yr2', { name: 'Yr', birthDate: '1990' });
+  await newFace('yr2', ids.yr2, ann);
+  await newGroup('yrf', { name: 'Yrf', birthDate: '1991-05' });
+  await newFace('yrf', ids.yrf, admin);
+  await newGroup('yrf2', { name: 'Yrf', birthDate: '1991-05' });
+  // HiddenFaceless: a faceless copy with a conflicting hidden flag is reported, not folded (it would drop the flag)
+  await newGroup('hf', { name: 'Hf', birthDate: '1970-07-07' });
+  await newFace('hf', ids.hf, admin);
+  await newGroup('hf2', { name: 'Hf', birthDate: '1970-07-07', isHidden: true });
+  // Faces: different face sets under the same full birth date fold, and every face moves
+  await newGroup('fs', { name: 'Fs', birthDate: '1975-03-03' });
+  await newFace('fs1', ids.fs, admin);
+  await newFace('fs2', ids.fs, admin);
+  await newGroup('fs2', { name: 'Fs', birthDate: '1975-03-03' });
+  await newFace('fs3', ids.fs2, ann);
+  // Dates: same name, different or missing birth dates: each pair is reported, none folded
+  await newGroup('dd', { name: 'Dd', birthDate: '1980-01-01' });
+  await newFace('dd', ids.dd, admin);
+  await newGroup('dd2', { name: 'Dd', birthDate: '1981-02-02' });
+  await newFace('dd2', ids.dd2, admin);
+  await newGroup('dd3', { name: 'Dd' });
+  await newFace('dd3', ids.dd3, admin);
   // Covers: the copies point at a Locked, a trashed and a Hidden photo, and at a live Archive photo of a removed
   // member; only the last is allowed
   await newGroup('coverA', {
@@ -306,7 +331,7 @@ describe('FamilyPeopleOnly migration', () => {
       .select(['action', 'keptPersonGroupId', 'otherPersonGroupId', 'facesMoved'])
       .execute();
     const folded = report.filter((row) => row.action === 'folded');
-    expect(folded).toHaveLength(3);
+    expect(folded).toHaveLength(4);
     expect(folded).toEqual(
       expect.arrayContaining([
         { action: 'folded', keptPersonGroupId: ids.mom, otherPersonGroupId: ids.momCopy, facesMoved: 0 },
@@ -315,8 +340,52 @@ describe('FamilyPeopleOnly migration', () => {
       ]),
     );
     const review = report.filter((row) => row.action === 'review').map((row) => row.otherPersonGroupId);
-    expect(review).toHaveLength(5);
+    // 5 as before, a year and a month pair, a hidden conflict, and the three pairs of three different birth dates
+    expect(review).toHaveLength(11);
     expect(review).toEqual(expect.arrayContaining([ids.sam2, ids.rel2, ids.hid2, ids.link2, ids.rexPerson]));
+  });
+
+  it('never folds people who share a name and only a birth year or month', async () => {
+    const people = await familyPeople();
+    for (const key of ['yr', 'yr2', 'yrf', 'yrf2']) {
+      expect(people.has(ids[key]), key).toBe(true);
+    }
+  });
+
+  it('never folds a faceless copy whose hidden flag differs, and reports it', async () => {
+    const people = await familyPeople();
+    expect(people.has(ids.hf)).toBe(true);
+    expect(people.get(ids.hf2)?.isHidden).toBe(true);
+    const report = await db
+      .selectFrom('family_person_fold_report')
+      .select(['keptPersonGroupId', 'otherPersonGroupId'])
+      .where('action', '=', 'review')
+      .execute();
+    expect(report).toEqual(expect.arrayContaining([{ keptPersonGroupId: ids.hf, otherPersonGroupId: ids.hf2 }]));
+  });
+
+  it('folds different face sets under one full birth date and moves every face', async () => {
+    const people = await familyPeople();
+    expect(people.has(ids.fs)).toBe(true);
+    expect(people.has(ids.fs2)).toBe(false);
+    const moved = await db.selectFrom('asset_face').select('id').where('personGroupId', '=', ids.fs).execute();
+    expect(moved).toHaveLength(3);
+  });
+
+  it('reports every pair of same-name people with different or missing birth dates', async () => {
+    const people = await familyPeople();
+    for (const key of ['dd', 'dd2', 'dd3']) {
+      expect(people.has(ids[key]), key).toBe(true);
+    }
+    const pairs = await db
+      .selectFrom('family_person_fold_report')
+      .select(['keptPersonGroupId', 'otherPersonGroupId'])
+      .where('action', '=', 'review')
+      .where('name', '=', 'Dd')
+      .execute();
+    expect(pairs).toHaveLength(3);
+    const touched = new Set(pairs.flatMap((pair) => [pair.keptPersonGroupId, pair.otherPersonGroupId]));
+    expect(touched).toEqual(new Set([ids.dd, ids.dd2, ids.dd3]));
   });
 
   it('repoints invite links and invite requests of a folded person to the kept one', async () => {

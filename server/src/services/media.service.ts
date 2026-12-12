@@ -421,7 +421,10 @@ export class MediaService extends BaseService {
       orientation: Buffer.isBuffer(inputImage) && exifOrientation ? Number(exifOrientation) : undefined,
     });
 
-    const thumbnailPath = StorageCore.getPersonThumbnailPath({ personGroupId });
+    const thumbnailPath = StorageCore.getPersonThumbnailPath({
+      personGroupId,
+      version: this.cryptoRepository.randomUUID(),
+    });
     this.storageCore.ensureFolders(thumbnailPath);
 
     const thumbnailOptions: GenerateThumbnailOptions = {
@@ -447,10 +450,19 @@ export class MediaService extends BaseService {
     };
 
     await this.mediaRepository.generateThumbnail(decoded, thumbnailOptions, thumbnailPath);
-    const previousPath = data.thumbnailPath;
-    await this.personRepository.update(personGroupId, { thumbnailPath });
+    // only while the person's cover is still this face and the family may still see it: the photo can have been
+    // trashed or locked while this job was cutting, and the picture must not outlive that
+    const { updated, previousPath } = await this.personRepository.setThumbnailIfCover(
+      personGroupId,
+      data.faceId,
+      thumbnailPath,
+    );
+    if (!updated) {
+      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [thumbnailPath] } });
+      await BaseService.create(FamilyPeopleService, this).repairCovers(data.familyId, personGroupId);
+      return JobStatus.Skipped;
+    }
     if (previousPath && previousPath !== thumbnailPath) {
-      // the picture used to live in a user's folder: the new one is the person's own
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [previousPath] } });
     }
     // after an upgrade, the old pictures are deleted once everyone has a new one

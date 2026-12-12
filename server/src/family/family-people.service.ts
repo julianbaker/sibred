@@ -75,6 +75,9 @@ export type FamilyMergePlan = {
   sourceIds: string[];
 };
 
+/** The service is created afresh for each caller, so the one-run-at-a-time guard lives here. */
+let cleaningOldFiles = false;
+
 @Injectable()
 export class FamilyPeopleService extends BaseService {
   async getAll(auth: AuthDto): Promise<FamilyPersonResponseDto[]> {
@@ -252,7 +255,11 @@ export class FamilyPeopleService extends BaseService {
         if (!target) {
           throw new BadRequestException('Person not found in the family');
         }
-        const sources = people.filter((person) => ids.includes(person.personGroupId));
+        // the order the caller asked for decides whose details are inherited first (not the family's name order)
+        const sources = sourceIds
+          .filter((id) => ids.includes(id))
+          .map((id) => people.find((person) => person.personGroupId === id))
+          .filter((person): person is NonNullable<typeof person> => !!person);
         const planned = planMergedRelations(
           this.toGraphPeople(people),
           relations.map((relation) => this.toStored(relation)),
@@ -792,10 +799,10 @@ export class FamilyPeopleService extends BaseService {
   }
 
   /**
-  The picture files of the per-member person copies the upgrade deleted, deleted by a job in batches. They wait
-  never block on a picture that cannot be cut (a missing preview file fails on every attempt): a person still
+  The picture files of the per-member person copies the upgrade deleted, deleted one by one; any that cannot be
+  deleted are kept in the list for the next run. They never wait on a picture that cannot be cut (a missing preview file fails on every attempt): a person still
   without one is named in the log, and a file that a person still points to is never deleted. Called at startup and
-  after each picture is cut.
+  after each picture is cut (one run at a time).
   */
   async queueOldFileCleanup(familyId: string) {
     const stored = await this.systemMetadataRepository.get(SystemMetadataKey.FamilyPersonFileCleanup);
@@ -815,11 +822,34 @@ export class FamilyPeopleService extends BaseService {
     }
     const referenced = await this.familyRepository.getReferencedPicturePaths(stale);
     const list = stale.filter((path) => !referenced.has(path));
-    for (let index = 0; index < list.length; index += 500) {
-      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: list.slice(index, index + 500) } });
+    if (cleaningOldFiles) {
+      return;
     }
-    await this.systemMetadataRepository.delete(SystemMetadataKey.FamilyPersonFileCleanup);
-    this.logger.log(`Deleting ${list.length} picture files of the old per-member person copies`);
+    cleaningOldFiles = true;
+    try {
+      // deleted here, not by a job that always reports success: a file that cannot be deleted stays in the list
+      // and is tried again at the next startup and the next cut
+      const failed: string[] = [];
+      for (const path of list) {
+        try {
+          await this.storageRepository.unlink(path);
+        } catch (error) {
+          failed.push(path);
+          this.logger.warn(`Could not delete the old picture file ${path}, will retry: ${error}`);
+        }
+      }
+      if (failed.length > 0) {
+        await this.systemMetadataRepository.set(SystemMetadataKey.FamilyPersonFileCleanup, { paths: failed });
+      } else {
+        await this.systemMetadataRepository.delete(SystemMetadataKey.FamilyPersonFileCleanup);
+      }
+      this.logger.log(
+        `Deleted ${list.length - failed.length} picture files of the old per-member person copies` +
+          (failed.length > 0 ? `, ${failed.length} left to retry` : ''),
+      );
+    } finally {
+      cleaningOldFiles = false;
+    }
   }
 
   /**

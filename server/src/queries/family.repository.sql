@@ -1112,6 +1112,40 @@ with
           and sf."isVisible" is true
           and sa."deletedAt" is null
           and sa."visibility" in ('timeline', 'archive')
+          and (sf."sourceType"::text = 'pet') = exists (
+            select
+              1
+            from
+              "family_person" kp
+            where
+              kp."personGroupId" = "sf"."personGroupId"
+              and (
+                kp."kind" = 'pet'
+                or (
+                  kp."kind" is null
+                  and exists (
+                    select
+                      1
+                    from
+                      "asset_face" kf
+                    where
+                      kf."personGroupId" = kp."personGroupId"
+                      and kf."deletedAt" is null
+                      and kf."sourceType"::text = 'pet'
+                  )
+                  and not exists (
+                    select
+                      1
+                    from
+                      "asset_face" kf
+                    where
+                      kf."personGroupId" = kp."personGroupId"
+                      and kf."deletedAt" is null
+                      and kf."sourceType"::text <> 'pet'
+                  )
+                )
+              )
+          )
       )
   ),
   cleared as (
@@ -1160,10 +1194,35 @@ from
         select
           1
         from
-          "asset_face" pf
+          "family_person" kp
         where
-          pf."personGroupId" = "family_person"."personGroupId"
-          and pf."sourceType"::text = 'pet'
+          kp."personGroupId" = "family_person"."personGroupId"
+          and (
+            kp."kind" = 'pet'
+            or (
+              kp."kind" is null
+              and exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text = 'pet'
+              )
+              and not exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text <> 'pet'
+              )
+            )
+          )
       )
     order by
       (
@@ -1205,6 +1264,40 @@ where
       and sf."isVisible" is true
       and sa."deletedAt" is null
       and sa."visibility" in ('timeline', 'archive')
+      and (sf."sourceType"::text = 'pet') = exists (
+        select
+          1
+        from
+          "family_person" kp
+        where
+          kp."personGroupId" = "sf"."personGroupId"
+          and (
+            kp."kind" = 'pet'
+            or (
+              kp."kind" is null
+              and exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text = 'pet'
+              )
+              and not exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text <> 'pet'
+              )
+            )
+          )
+      )
   )
 order by
   (

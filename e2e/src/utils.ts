@@ -21,7 +21,6 @@ import {
   UserAdminCreateDto,
   UserPreferencesUpdateDto,
   ValidateLibraryDto,
-  addFamilyMember,
   createAlbum,
   createApiKey,
   createFamily,
@@ -37,6 +36,7 @@ import {
   getAssetInfo,
   getConfig,
   getConfigDefaults,
+  getMyFamily,
   getQueuesLegacy,
   listDatabaseBackups,
   login,
@@ -323,15 +323,15 @@ export const utils = {
   },
 
   userSetup: async (accessToken: string, dto: UserAdminCreateDto) => {
-    const user = await createUserAdmin({ userAdminCreateDto: dto }, { headers: asBearerAuth(accessToken) });
-    // every account is a member of the family
-    await addFamilyMember(
-      { familyMemberCreateDto: { userId: user.id, role: FamilyRole.Member } },
-      { headers: asBearerAuth(accessToken) },
-    );
-    return login({
-      loginCredentialDto: { email: dto.email, password: dto.password },
-    });
+    await createUserAdmin({ userAdminCreateDto: dto }, { headers: asBearerAuth(accessToken) });
+    const session = await login({ loginCredentialDto: { email: dto.email, password: dto.password } });
+    // creating the account already made it a Member of the family (the server joins every new account); a second
+    // add would be refused, so only check the role
+    const family = await getMyFamily({ headers: asBearerAuth(session.accessToken) });
+    if (family.role !== FamilyRole.Member) {
+      throw new Error(`Expected ${dto.email} to join the family as a Member, got ${family.role}`);
+    }
+    return session;
   },
 
   createApiKey: (accessToken: string, permissions: Permission[]) => {
