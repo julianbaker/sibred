@@ -17,8 +17,7 @@ where
 -- PersonRepository.delete
 begin
 select
-  "family_person"."personGroupId",
-  "family_person"."thumbnailPath"
+  "family_person"."personGroupId"
 from
   "family_person"
 where
@@ -537,6 +536,7 @@ select
   "asset_face"."id",
   "asset_face"."personGroupId",
   "asset_face"."sourceType",
+  "asset_face"."isVisible",
   (
     select
       to_json(obj)

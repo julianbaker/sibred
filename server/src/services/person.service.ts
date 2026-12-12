@@ -578,6 +578,16 @@ export class PersonService extends BaseService {
         return JobStatus.Skipped;
       }
 
+      if (
+        !face.isVisible ||
+        face.asset.deletedAt ||
+        (face.asset.visibility !== AssetVisibility.Timeline && face.asset.visibility !== AssetVisibility.Archive)
+      ) {
+        // only shared faces take part: a Locked, Hidden or trashed photo never decides who someone is
+        this.logger.debug(`Face ${id} is not on a shared photo, skipping`);
+        return JobStatus.Skipped;
+      }
+
       const { clusterGroupId, familyId } = face.asset;
       if (!familyId) {
         // people are the family's: a photo from an account that is in no family has no one to be matched to

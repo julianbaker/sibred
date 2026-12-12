@@ -1,7 +1,7 @@
 /* eslint-disable unicorn/consistent-function-scoping */
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { mapFaces, mapPerson } from 'src/dtos/person.dto.js';
-import { AssetFileType, CacheControl, JobName, JobStatus, SourceType, SystemMetadataKey } from 'src/enum.js';
+import { AssetFileType, AssetVisibility, CacheControl, JobName, JobStatus, SourceType, SystemMetadataKey } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { PersonService } from 'src/services/person.service.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
@@ -1280,6 +1280,24 @@ describe(PersonService.name, () => {
       });
 
       await expect(sut.handleRecognizeFaces({ id: face.id })).resolves.toBe(JobStatus.Skipped);
+      expect(mocks.search.searchFaces).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
+    });
+
+    it('should skip a face on a Locked photo, a hidden box or a trashed photo', async () => {
+      const asset = AssetFactory.create();
+      const face = AssetFaceFactory.create({ assetId: asset.id });
+      mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
+      const job = getForFacialRecognitionJob(face, asset);
+
+      for (const variant of [
+        { ...job, asset: { ...job.asset!, visibility: AssetVisibility.Locked } },
+        { ...job, asset: { ...job.asset!, deletedAt: new Date().toISOString() } },
+        { ...job, isVisible: false },
+      ]) {
+        mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(variant);
+        await expect(sut.handleRecognizeFaces({ id: face.id })).resolves.toBe(JobStatus.Skipped);
+      }
       expect(mocks.search.searchFaces).not.toHaveBeenCalled();
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });

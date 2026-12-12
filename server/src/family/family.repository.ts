@@ -2465,8 +2465,10 @@ export class FamilyRepository {
   Sets the person's cover face. A picture belongs to the face it was cut from, so a new face clears the stored
   picture in the same statement (the thumbnail job cuts the new one, and nothing is served in between). Returns the
   picture file that was retired, which the caller deletes ('' when there was none or the face did not change).
+  With `onlyIfEmpty` the cover is set only while the person still has none, so a repair never replaces a face a
+  member picked after the repair looked.
   */
-  setPersonCover(personGroupId: string, faceId: string): Promise<string> {
+  setPersonCover(personGroupId: string, faceId: string, { onlyIfEmpty = false } = {}): Promise<string> {
     return this.db.transaction().execute(async (trx) => {
       const current = await trx
         .selectFrom('family_person')
@@ -2474,7 +2476,7 @@ export class FamilyRepository {
         .where('family_person.personGroupId', '=', personGroupId)
         .forUpdate()
         .executeTakeFirst();
-      if (!current || current.faceAssetId === faceId) {
+      if (!current || current.faceAssetId === faceId || (onlyIfEmpty && current.faceAssetId)) {
         return '';
       }
       await trx
@@ -2645,6 +2647,9 @@ export class FamilyRepository {
       .where('asset_face.id', '=', faceId)
       .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
       .where('asset_face.deletedAt', 'is', null)
+      .where('asset_face.isVisible', '=', true)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
       .executeTakeFirst();
   }
 
@@ -2661,7 +2666,9 @@ export class FamilyRepository {
       .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
       .where('asset_face.personGroupId', 'is', null)
       .where('asset_face.deletedAt', 'is', null)
+      .where('asset_face.isVisible', '=', true)
       .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
       .orderBy('asset.fileCreatedAt', 'asc')
       .execute();
   }

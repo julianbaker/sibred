@@ -328,6 +328,10 @@ export class FamilyPeopleService extends BaseService {
     if (!target.gender) {
       values.gender = first((person) => person.gender);
     }
+    if (!target.color) {
+      // the merge deletes the sources, so a color only a source has would be lost: the first one in request order
+      values.color = first((person) => person.color);
+    }
     if (!target.linkedUserId) {
       values.linkedUserId = first((person) => person.linkedUserId);
     }
@@ -411,8 +415,10 @@ export class FamilyPeopleService extends BaseService {
   Every cover change goes through here (a choice, a repair, a stock-screen choice); a merge moves a source's face and
   picture together.
   */
-  async changeCover(personGroupId: string, faceId: string) {
-    const retired = await this.familyRepository.setPersonCover(personGroupId, faceId);
+  async changeCover(personGroupId: string, faceId: string, options?: { onlyIfEmpty?: boolean }) {
+    const retired = await (options
+      ? this.familyRepository.setPersonCover(personGroupId, faceId, options)
+      : this.familyRepository.setPersonCover(personGroupId, faceId));
     if (retired) {
       await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [retired] } });
     }
@@ -433,7 +439,8 @@ export class FamilyPeopleService extends BaseService {
     for (const person of missing) {
       // a cover that is still shareable only lacks its picture; anyone else gets their clearest face
       if (!person.faceAssetId) {
-        await this.changeCover(person.personGroupId, person.faceId);
+        // a member may have picked a cover since the list was read: that choice stands
+        await this.changeCover(person.personGroupId, person.faceId, { onlyIfEmpty: true });
       }
       await this.jobRepository.queue({
         name: JobName.PersonGenerateThumbnail,

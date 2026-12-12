@@ -388,10 +388,19 @@ export class SearchRepository {
               'asset_face.personGroupId',
               sql<number>`face_search.embedding <=> ${embedding}`.as('distance'),
             ])
+            // only the family's own, shared faces decide who someone is: live, visible faces on live Timeline or
+            // Archive photos of family members (a removed member's photos stay in), never Locked, Hidden or trashed
             .where('asset.ownerId', 'in', (eb) =>
-              eb.selectFrom('user').select('user.id').where('user.clusterGroupId', '=', clusterGroupId),
+              eb
+                .selectFrom('user')
+                .innerJoin('family_member', 'family_member.userId', 'user.id')
+                .select('user.id')
+                .where('user.clusterGroupId', '=', clusterGroupId),
             )
             .where('asset.deletedAt', 'is', null)
+            .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
+            .where('asset_face.deletedAt', 'is', null)
+            .where('asset_face.isVisible', '=', true)
             // family fork: a person's face never matches a pet, nor a pet a person
             .where('asset_face.sourceType', pets ? '=' : '!=', SourceType.Pet)
             .$if(!!hasPerson, (qb) => qb.where('asset_face.personGroupId', 'is not', null))

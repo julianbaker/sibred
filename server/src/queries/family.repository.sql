@@ -1427,6 +1427,9 @@ where
   "asset_face"."id" = $1
   and "asset_face"."sourceType" = 'pet'
   and "asset_face"."deletedAt" is null
+  and "asset_face"."isVisible" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
 
 -- FamilyRepository.getUngroupedPetFaceIds
 select
@@ -1440,6 +1443,8 @@ where
   "asset_face"."sourceType" = 'pet'
   and "asset_face"."personGroupId" is null
   and "asset_face"."deletedAt" is null
+  and "asset_face"."isVisible" = $2
   and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
 order by
   "asset"."fileCreatedAt" asc

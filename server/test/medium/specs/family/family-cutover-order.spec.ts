@@ -21,12 +21,13 @@ import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 /**
-The documented cutover of a stock server (family/cutover.md): the family migrations run when the server starts, and
-the one that makes people the family's refuses to run on a server that has named people but no family. So the
-sequence is: start (the server stops at that migration with a message), create the family and add the accounts,
-start again. This rehearses it on a database that is a stock one with named people.
+The supported cutover (family/cutover.md): the family exists before the upgrade to the version with the people
+migration. The migrations of one start run in one transaction, so a refusal by the people migration also undoes the
+family tables the same start created; there is no "stop, set up, resume". This rehearses both sides on a database
+that is a stock one with people.
 */
 
+const LAST_STOCK = '1792568637987-AddAssetOwnerIdUpdateIdIndex';
 const BEFORE_PEOPLE = '1795690000000-FamilyAccessAllMembers';
 
 let db: Kysely<DB>;
@@ -45,42 +46,81 @@ const migrator = () =>
     }),
   });
 
-beforeAll(async () => {
-  process.env.IMMICH_FAMILY_ENABLED = 'true';
+const freshDatabase = async () => {
+  await db?.destroy();
   db = await getKyselyDB();
   await sql`DROP SCHEMA public CASCADE`.execute(db).catch(() => {});
   await sql`CREATE SCHEMA public`.execute(db);
+};
+
+/** Two accounts and a named, starred, hidden person, as a stock server holds them. */
+const seedStockPeople = async () => {
+  const scope = randomUUID();
+  const group = randomUUID();
+  const hiddenGroup = randomUUID();
+  const admin = randomUUID();
+  const relative = randomUUID();
+  await sql`INSERT INTO "cluster_group" ("id") VALUES (${scope})`.execute(db);
+  await sql`INSERT INTO "user" ("id", "email", "name", "isAdmin", "clusterGroupId") VALUES
+    (${admin}, 'admin@test.com', 'Admin', true, ${scope}), (${relative}, 'relative@test.com', 'Relative', false, ${scope})`.execute(
+    db,
+  );
+  await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${group}, ${scope}), (${hiddenGroup}, ${scope})`.execute(
+    db,
+  );
+  await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "birthDate", "isFavorite") VALUES (${admin}, ${group}, 'Mom', '1960-01-01', true)`.execute(
+    db,
+  );
+  await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isHidden") VALUES (${admin}, ${hiddenGroup}, 'Shy', true)`.execute(
+    db,
+  );
+  return { admin };
+};
+
+beforeAll(() => {
+  process.env.IMMICH_FAMILY_ENABLED = 'true';
 });
 
-describe('cutover of a stock server that has named people', () => {
-  it('stops at the people migration until the family exists, then succeeds after family-setup and family-add-member', async () => {
-    // a stock database: two accounts, one of them with a named person (as before the fork)
-    const first = await migrator().migrateTo(BEFORE_PEOPLE);
-    expect(first.error).toBeUndefined();
-    const scope = randomUUID();
-    const group = randomUUID();
-    const admin = randomUUID();
-    const relative = randomUUID();
-    await sql`INSERT INTO "cluster_group" ("id") VALUES (${scope})`.execute(db);
-    await sql`INSERT INTO "user" ("id", "email", "name", "isAdmin", "clusterGroupId") VALUES
-      (${admin}, 'admin@test.com', 'Admin', true, ${scope}), (${relative}, 'relative@test.com', 'Relative', false, ${scope})`.execute(
-      db,
-    );
-    await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${group}, ${scope})`.execute(db);
-    await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "birthDate", "isFavorite") VALUES (${admin}, ${group}, 'Mom', '1960-01-01', true)`.execute(
-      db,
-    );
-    const hiddenGroup = randomUUID();
-    await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${hiddenGroup}, ${scope})`.execute(db);
-    await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isHidden") VALUES (${admin}, ${hiddenGroup}, 'Shy', true)`.execute(
-      db,
-    );
+afterAll(async () => {
+  delete process.env.IMMICH_FAMILY_ENABLED;
+  await db?.destroy();
+});
 
-    // step 5 of the cutover: the first start stops at the people migration, with a message that says what to do
+describe('cutover of a stock server that has people', () => {
+  it('refuses without a family, and the whole start rolls back, family tables included', async () => {
+    await freshDatabase();
+    expect((await migrator().migrateTo(LAST_STOCK)).error).toBeUndefined();
+    await seedStockPeople();
+
+    // the real runner, as the server starts it: every pending migration, one transaction
     const stopped = await migrator().migrateToLatest();
-    expect(stopped.error).toEqual(expect.objectContaining({ message: expect.stringContaining('no family yet') }));
+    expect(stopped.error).toEqual(
+      expect.objectContaining({ message: expect.stringContaining('Upgrade to the version before this one') }),
+    );
+    expect((stopped.error as Error).message).toContain('family/cutover.md');
 
-    // step 6 and 7: the family is created and the existing account joins (the commands run on the database as it is)
+    // nothing of that start remains: no family tables for family-setup to use, still at the stock schema
+    const tables = await sql<{ table_name: string }>`SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name IN ('family', 'family_member', 'family_person')`.execute(db);
+    expect(tables.rows).toEqual([]);
+    const applied = await db
+      .selectFrom('kysely_migrations' as never)
+      .select('name' as never)
+      .orderBy('name' as never, 'desc')
+      .limit(1)
+      .execute();
+    expect(applied).toEqual([{ name: LAST_STOCK }]);
+    expect(await sql`SELECT count(*) AS n FROM "person"`.execute(db)).toEqual(
+      expect.objectContaining({ rows: [{ n: 2 }] }),
+    );
+  }, 120_000);
+
+  it('succeeds when the family is set up on the previous version first, and keeps the names', async () => {
+    await freshDatabase();
+    expect((await migrator().migrateTo(BEFORE_PEOPLE)).error).toBeUndefined();
+    const { admin } = await seedStockPeople();
+
+    // on the version before this one: family-setup, then family-add-member
     const { sut } = newMediumService(FamilyService, {
       database: db,
       real: [
@@ -96,9 +136,8 @@ describe('cutover of a stock server that has named people', () => {
     await sut.setupFromCli({ email: 'admin@test.com', name: 'Test family' });
     await sut.addMemberFromCli({ email: 'relative@test.com', role: FamilyRole.Member });
 
-    // step 8: the next start finishes, and the person is the family's, with its name
-    const finished = await migrator().migrateToLatest();
-    expect(finished.error).toBeUndefined();
+    // then the upgrade
+    expect((await migrator().migrateToLatest()).error).toBeUndefined();
     expect(
       await db.selectFrom('family_person').select(['name', 'birthDate', 'isHidden']).orderBy('name').execute(),
     ).toEqual([
@@ -106,6 +145,12 @@ describe('cutover of a stock server that has named people', () => {
       { name: 'Shy', birthDate: null, isHidden: true },
     ]);
     expect(await db.selectFrom('family_person_favorite').select('userId').execute()).toEqual([{ userId: admin }]);
+  }, 120_000);
+
+  it('proceeds on a fresh server with no people at all', async () => {
+    await freshDatabase();
+    expect((await migrator().migrateTo(LAST_STOCK)).error).toBeUndefined();
+    expect((await migrator().migrateToLatest()).error).toBeUndefined();
   }, 120_000);
 });
 
@@ -189,9 +234,4 @@ describe('a family that already exists when the people migration runs', () => {
     expect(byId.get(gran)).toEqual(expect.objectContaining({ name: 'Gran', isHidden: true }));
     expect(byId.get(edited)).toEqual(expect.objectContaining({ name: '', isHidden: false }));
   }, 120_000);
-});
-
-afterAll(async () => {
-  delete process.env.IMMICH_FAMILY_ENABLED;
-  await db?.destroy();
 });
