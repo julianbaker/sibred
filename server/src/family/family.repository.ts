@@ -1916,24 +1916,23 @@ export class FamilyRepository {
     }
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
-      const merged = (
-        await trx
-          .selectFrom('family_person')
-          .select('personGroupId')
-          .where('familyId', '=', familyId)
-          .where('personGroupId', '=', anyUuid(sourceIds))
-          .where((eb) =>
-            eb.not(
-              eb.exists(
-                eb
-                  .selectFrom('person')
-                  .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
-                  .select('person.ownerId'),
-              ),
+      const mergedRows = await trx
+        .selectFrom('family_person')
+        .select('personGroupId')
+        .where('familyId', '=', familyId)
+        .where('personGroupId', '=', anyUuid(sourceIds))
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('person')
+                .whereRef('person.personGroupId', '=', 'family_person.personGroupId')
+                .select('person.ownerId'),
             ),
-          )
-          .execute()
-      ).map((row) => row.personGroupId);
+          ),
+        )
+        .execute();
+      const merged = mergedRows.map((row) => row.personGroupId);
       if (merged.length === 0) {
         return [];
       }

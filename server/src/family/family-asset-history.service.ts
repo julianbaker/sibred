@@ -104,7 +104,7 @@ export class FamilyAssetHistoryService extends BaseService {
 /** The recorded values as columns: dates come back as dates. */
 const restoredColumns = (values: Values) => ({
   ...values,
-  ...(typeof values.dateTimeOriginal === 'string' ? { dateTimeOriginal: new Date(values.dateTimeOriginal) } : {}),
+  ...(typeof values.dateTimeOriginal === 'string' && { dateTimeOriginal: new Date(values.dateTimeOriginal) }),
 });
 
 const pickCurrent = (snapshot: Values, keys: string[]) =>

@@ -661,6 +661,21 @@ describe(NotificationService.name, () => {
         expect(mocks.email.sendEmail).not.toHaveBeenCalled();
       });
 
+      it('is dropped when the recipient was removed from the family after it was queued', async () => {
+        process.env.IMMICH_FAMILY_ENABLED = 'true';
+        try {
+          smtp();
+          access(true);
+          mocks.family.isSignInLocked.mockResolvedValue(true);
+
+          await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+          expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+          expect(mocks.assetJob.getAlbumThumbnailFiles).not.toHaveBeenCalled();
+        } finally {
+          delete process.env.IMMICH_FAMILY_ENABLED;
+        }
+      });
+
       it('attaches the cover that is eligible at sending time', async () => {
         smtp();
         access(true);
