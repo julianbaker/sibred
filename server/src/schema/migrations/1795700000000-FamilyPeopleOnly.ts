@@ -121,6 +121,35 @@ export async function up(db: Kysely<any>): Promise<void> {
       WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")
       ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
       ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
+
+    // A record that already exists (a stock server being switched: the family was set up after the first start
+    // stopped here, and every person got an empty record then) takes the best copy's name, birth date and hidden
+    // flag, so nothing the accounts set before the switch is lost. Only a record nothing has edited yet is touched:
+    // every edit stamps `updatedById`, so a name a member cleared on purpose stays empty, and so does anything
+    // that carries a detail, a link to an account, a color, or a relation.
+    const untouched = sql`
+      fp."familyId" = ${familyRow.id}::uuid AND fp."updatedById" IS NULL AND fp."bio" IS NULL
+      AND fp."linkedUserId" IS NULL AND fp."kind" IS NULL AND fp."deathDate" IS NULL AND fp."gender" IS NULL
+      AND fp."color" IS NULL AND NOT EXISTS (SELECT 1 FROM "family_relation" r
+        WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId")`;
+    await sql`
+      UPDATE "family_person" fp
+      SET "name" = best."name", "birthDate" = coalesce(fp."birthDate", best."birthDate")
+      FROM (
+        SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."name",
+          CASE WHEN p."birthDate" IS NOT NULL THEN to_char(p."birthDate", 'YYYY-MM-DD') END AS "birthDate"
+        FROM "person" p
+        LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
+        WHERE p."name" <> ''
+        ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
+      ) best
+      WHERE fp."personGroupId" = best."personGroupId" AND fp."name" = '' AND ${untouched}`.execute(db);
+    await sql`
+      UPDATE "family_person" fp SET "isHidden" = true
+      WHERE NOT fp."isHidden" AND ${untouched}
+        AND coalesce((SELECT bool_and(h."isHidden") FROM "person" h WHERE h."personGroupId" = fp."personGroupId"), false)`.execute(
+      db,
+    );
   }
 
   // --- 3. cover face and color, from the best copy: one whose face the family can still show (a live Timeline or
