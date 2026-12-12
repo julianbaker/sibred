@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely, sql } from 'kysely';
 import { FileMigrationProvider, Migrator } from 'kysely/migration';
 import { randomUUID } from 'node:crypto';
