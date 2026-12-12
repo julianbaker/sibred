@@ -78,6 +78,7 @@ const newFamily = async ({ ctx, family }: Setup) => {
   await family.addMember(adminAuth, { userId: viewer.id, role: FamilyRole.Viewer });
   return {
     admin,
+    viewer,
     member,
     adminAuth,
     memberAuth: factory.auth({ user: member }),
@@ -241,6 +242,46 @@ describe(FamilyPeopleService.name, () => {
       await expect(setupResult.sut.getAll(viewerAuth)).resolves.toHaveLength(1);
       await expect(setupResult.sut.update(viewerAuth, amyId, { bio: 'hello' })).rejects.toThrow('Viewers can look');
       await expect(setupResult.sut.create(viewerAuth, { name: 'Someone' })).rejects.toThrow('Viewers can look');
+    });
+
+    it('refuses a viewer every person and face change, even on their own photo, before anything changes', async () => {
+      const setupResult = setup();
+      const { ctx, stockPeople } = setupResult;
+      const { viewerAuth, viewer, amyId, adminAuth } = await newFamily(setupResult);
+      const other = await setupResult.sut.create(adminAuth, { name: 'Other' });
+      const { asset } = await ctx.newAsset({ ownerId: viewer.id });
+      const {
+        assetFace: { id: faceId },
+      } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: amyId });
+      const refused = 'Viewers can look';
+
+      await expect(
+        stockPeople.createFace(viewerAuth, {
+          assetId: asset.id,
+          personId: amyId,
+          imageWidth: 100,
+          imageHeight: 100,
+          x: 1,
+          y: 1,
+          width: 10,
+          height: 10,
+        }),
+      ).rejects.toThrow(refused);
+      await expect(stockPeople.deleteFace(viewerAuth, faceId, { force: false })).rejects.toThrow(refused);
+      await expect(stockPeople.reassignFacesById(viewerAuth, other.id, { id: faceId })).rejects.toThrow(refused);
+      await expect(stockPeople.mergePeople(viewerAuth, { ids: [amyId, other.id] })).rejects.toThrow(refused);
+      await expect(stockPeople.deleteAll(viewerAuth, { ids: [other.id] })).rejects.toThrow(refused);
+      for (const dto of [{ name: 'x' }, { isHidden: true }, { birthDate: '2000-01-01' }, { color: '#ffffff' }]) {
+        await expect(stockPeople.update(viewerAuth, amyId, dto)).rejects.toThrow(refused);
+      }
+
+      const face = await ctx.database
+        .selectFrom('asset_face')
+        .select(['personGroupId', 'deletedAt'])
+        .where('id', '=', faceId)
+        .executeTakeFirstOrThrow();
+      expect(face).toEqual({ personGroupId: amyId, deletedAt: null });
+      expect(await getName(ctx, other.id)).toBe('Other');
     });
   });
 

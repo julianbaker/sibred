@@ -87,7 +87,7 @@ export class PersonService extends BaseService {
 
   async reassignFaces(auth: AuthDto, personGroupId: string, dto: AssetFaceUpdateDto): Promise<PersonResponseDto[]> {
     await requireFamilyWriter(this.accessRepository, auth);
-    const { familyId } = await this.requireMembership(auth);
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requirePersonAccess({
       auth,
       permission: Permission.PersonUpdate,
@@ -129,7 +129,7 @@ export class PersonService extends BaseService {
 
   async reassignFacesById(auth: AuthDto, personGroupId: string, dto: FaceDto): Promise<PersonResponseDto> {
     await requireFamilyWriter(this.accessRepository, auth);
-    const { familyId } = await this.requireMembership(auth);
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requirePersonAccess({ auth, permission: Permission.PersonUpdate, ids: [personGroupId] });
     await this.requireAccess({ auth, permission: Permission.PersonCreate, ids: [dto.id] });
     const face = await this.personRepository.getFaceById(dto.id, { viewingUserId: auth.user.id });
@@ -230,10 +230,14 @@ export class PersonService extends BaseService {
 
   async update(auth: AuthDto, personGroupId: string, dto: PersonUpdateDto): Promise<PersonResponseDto> {
     const { name, birthDate, isHidden, featureFaceAssetId: assetId, isFavorite, color } = dto;
-    const membership = await this.requireMembership(auth);
-    // name, dates, hidden, color and cover are the family's: only members who may change things set them.
-    // Starring is each member's own, so a Viewer may star.
+    // name, dates, hidden, color and cover are the family's: only Admins and Members set them, checked before
+    // anything changes. Starring is each member's own, so a Viewer may star.
     const changesFamilyRecord = hasSomeDefined([name, birthDate, isHidden, color, assetId]);
+    const membership = await requireFamilyRole(
+      this.familyRepository,
+      auth,
+      changesFamilyRecord ? CONTRIBUTOR_ROLES : undefined,
+    );
     if (changesFamilyRecord) {
       await requireFamilyWriter(this.accessRepository, auth);
     }
@@ -305,7 +309,7 @@ export class PersonService extends BaseService {
   }
 
   async deleteAll(auth: AuthDto, { ids }: PeopleDeleteDto): Promise<void> {
-    const { familyId } = await this.requireMembership(auth);
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requirePersonAccess({ auth, permission: Permission.PersonDelete, ids });
     // a person in the family tree is not deleted by accident: take their relations away first
     const relations = await this.familyRepository.getRelations(familyId);
@@ -654,6 +658,7 @@ export class PersonService extends BaseService {
   }
 
   async mergePeople(auth: AuthDto, { ids }: MergePersonDto): Promise<BulkIdResponseDto[]> {
+    await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     if (ids.length < 2) {
       throw new BadRequestException('At least two people are required for merging');
     }
@@ -662,7 +667,6 @@ export class PersonService extends BaseService {
       throw new BadRequestException('Cannot merge a person into themselves');
     }
 
-    await this.requireMembership(auth);
     const allowed = await this.checkPersonAccess({ auth, permission: Permission.PersonMerge, ids });
     const results = new Map<string, BulkIdResponseDto>(
       ids.map((id) => [
@@ -699,7 +703,8 @@ export class PersonService extends BaseService {
 
   // TODO return a asset face response
   async createFace(auth: AuthDto, dto: AssetFaceCreateDto): Promise<void> {
-    const { familyId } = await this.requireMembership(auth);
+    // before anything changes: a current Admin or Member (a Viewer, or someone removed, changes nothing)
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await Promise.all([
       this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [dto.assetId], familyGrant: true }),
       this.requirePersonAccess({ auth, permission: Permission.PersonRead, ids: [dto.personId] }),
