@@ -185,7 +185,11 @@ export class JobService extends BaseService {
         }
 
         await this.jobRepository.queueAll(jobs);
-        if (asset.visibility === AssetVisibility.Timeline || asset.visibility === AssetVisibility.Archive) {
+        // family fork: a photo trashed while its thumbnails were made is announced to no one
+        if (
+          !asset.deletedAt &&
+          (asset.visibility === AssetVisibility.Timeline || asset.visibility === AssetVisibility.Archive)
+        ) {
           // family fork: every family member hears about a new upload
           const recipients = await getUploadRecipients(this.familyRepository, asset.ownerId);
           this.websocketRepository.clientSend('on_upload_success', recipients, mapAsset(asset));

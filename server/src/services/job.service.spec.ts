@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/consistent-function-scoping */
 import { AssetType, ImmichWorker, JobName, JobStatus, QueueName } from 'src/enum.js';
 import { JobService } from 'src/services/job.service.js';
 import type { JobItem } from 'src/types.js';
@@ -147,5 +148,41 @@ describe(JobService.name, () => {
         expect(mocks.job.queueAll).not.toHaveBeenCalled();
       });
     }
+
+    describe('upload notifications', () => {
+      const run = async (deletedAt: Date | null) => {
+        const asset = AssetFactory.from({ deletedAt }).exif().build();
+        mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        mocks.family.getMemberIds.mockResolvedValue([asset.ownerId]);
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetGenerateThumbnails,
+          data: { id: asset.id, source: 'upload' },
+        });
+      };
+
+      it('announces a live upload', async () => {
+        await run(null);
+        expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
+          'on_upload_success',
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+
+      it('announces nothing for a photo trashed meanwhile', async () => {
+        await run(new Date());
+        expect(mocks.websocket.clientSend).not.toHaveBeenCalledWith(
+          'on_upload_success',
+          expect.anything(),
+          expect.anything(),
+        );
+        expect(mocks.websocket.clientSend).not.toHaveBeenCalledWith(
+          'AssetUploadReadyV2',
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+    });
   });
 });

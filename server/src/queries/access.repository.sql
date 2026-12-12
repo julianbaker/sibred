@@ -386,6 +386,7 @@ from
   "asset"
 where
   "asset"."id" in ($1)
+  and "asset"."deletedAt" is null
   and (
     "asset"."ownerId" = $2
     or not exists (
