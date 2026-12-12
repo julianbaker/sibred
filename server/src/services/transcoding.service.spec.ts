@@ -6,10 +6,14 @@ import {
   HLS_INACTIVITY_TIMEOUT_MS,
   HLS_LEASE_DURATION_MS,
 } from 'src/constants.js';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { TranscodingService } from 'src/services/transcoding.service.js';
 import { VIDEO_STREAM_SESSION_PK_CONSTRAINT } from 'src/utils/database.js';
 import { eiffelTower, train, waterfall } from 'test/fixtures/media.stub.js';
 import { ServiceMocks, mockSpawn, newTestService } from 'test/utils.js';
+
+const dirent = (name: string, directory = true) => ({ name, isDirectory: () => directory }) as never;
+const base = (parts: string[]) => parts.join('/');
 
 describe(TranscodingService.name, () => {
   let sut: TranscodingService;
@@ -363,6 +367,75 @@ describe(TranscodingService.name, () => {
       expect(mocks.videoStream.deleteSession).toHaveBeenCalledWith('expired-1');
       expect(mocks.videoStream.deleteSession).toHaveBeenCalledWith('expired-2');
       expect(mocks.storage.unlinkDir).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('leftover stream folders', () => {
+    const owner = '11111111-1111-4111-8111-111111111111';
+    const sid = 'abcdef12-1111-4111-8111-111111111111';
+    const old = { mtimeMs: Date.now() - 2 * HLS_LEASE_DURATION_MS } as never;
+
+    // the folder tree: <root>/<owner>/<id[0:2]>/<id[2:4]>/<session id>
+    // eslint-disable-next-line unicorn/consistent-function-scoping
+    const tree = (entries: Record<string, string[]>) => {
+      mocks.storage.readdirWithTypes.mockImplementation((dir: string) => {
+        const key = Object.keys(entries).find((path) => dir.endsWith(path));
+        return Promise.resolve((entries[key ?? '\0'] ?? []).map((name) => dirent(name)));
+      });
+    };
+
+    beforeEach(() => {
+      StorageCore.setMediaLocation('/photos');
+      mocks.database.withLock.mockImplementation(async (_, fn) => fn());
+      mocks.videoStream.getExpiredSessions.mockResolvedValue([]);
+      mocks.videoStream.getExistingSessionIds.mockResolvedValue(new Set());
+      mocks.storage.stat.mockResolvedValue(old);
+      // this session folder belongs under ab/cd only if the id says so: build the matching tree
+      tree({
+        'encoded-video': [owner],
+        [owner]: [sid.slice(0, 2)],
+        [base([owner, sid.slice(0, 2)])]: [sid.slice(2, 4)],
+        [base([owner, sid.slice(0, 2), sid.slice(2, 4)])]: [sid, 'not-a-session', sid.slice(0, 8)],
+      });
+    });
+
+    it('removes a session folder that no session row owns', async () => {
+      await sut.onHlsSessionCleanup();
+      expect(mocks.storage.unlinkDir).toHaveBeenCalledTimes(1);
+      expect(mocks.storage.unlinkDir).toHaveBeenCalledWith(
+        StorageCore.getHlsSessionFolder({ ownerId: owner, sessionId: sid }),
+        { recursive: true, force: true },
+      );
+    });
+
+    it('never removes the folder of a session that has a row', async () => {
+      mocks.videoStream.getExistingSessionIds.mockResolvedValue(new Set([sid]));
+      await sut.onHlsSessionCleanup();
+      expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
+    });
+
+    it('never removes the folder of a session this worker is streaming', async () => {
+      await sut.onSessionRequest({ sessionId: sid, assetId, ownerId: owner });
+      await sut.onHlsSessionCleanup();
+      expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
+    });
+
+    it('leaves a folder touched within the last lease', async () => {
+      mocks.storage.stat.mockResolvedValue({ mtimeMs: Date.now() } as never);
+      await sut.onHlsSessionCleanup();
+      expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
+    });
+
+    it('only looks at session-id folders in a session’s own place', async () => {
+      // right name, wrong nesting (its id does not start with the folder names above it)
+      tree({
+        'encoded-video': [owner],
+        [owner]: ['zz'],
+        [base([owner, 'zz'])]: ['zz'],
+        [base([owner, 'zz', 'zz'])]: [sid, 'not-a-session'],
+      });
+      await sut.onHlsSessionCleanup();
+      expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
     });
   });
 

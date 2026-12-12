@@ -240,10 +240,19 @@ describe(JobService.name, () => {
         expect(mocks.family.getFavoriteAssetIds).not.toHaveBeenCalled();
       });
 
+      it('sends on_upload_success with the uploader’s bookmark to them and false to the others', async () => {
+        const { asset, upload: legacy } = await upload(false, true);
+        const toOwner = legacy.find(([, to]) => to === asset.ownerId);
+        const toPeers = legacy.find(([, to]) => Array.isArray(to));
+        expect((toOwner?.[2] as any).isFavorite).toBe(true);
+        expect(toPeers?.[1]).toEqual(['peer-id']);
+        expect((toPeers?.[2] as any).isFavorite).toBe(false);
+      });
+
       it('never sends the flag on the photo itself', async () => {
         const { ready, upload: legacy } = await upload(true, false);
         expect(ready.map((call) => (call[2] as any).asset.isFavorite)).toEqual([false, false]);
-        expect(legacy.map((call) => (call[2] as any).isFavorite)).toEqual([false]);
+        expect(legacy.map((call) => (call[2] as any).isFavorite)).toEqual([false, false]);
       });
     });
 

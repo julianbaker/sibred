@@ -36,6 +36,14 @@ from
 where
   "video_stream_session"."expiresAt" <= $1
 
+-- VideoStreamRepository.getExistingSessionIds
+select
+  "id"
+from
+  "video_stream_session"
+where
+  "id" = any ($1::uuid[])
+
 -- VideoStreamRepository.extendSession
 update "video_stream_session"
 set

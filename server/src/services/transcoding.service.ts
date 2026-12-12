@@ -14,12 +14,14 @@ import {
 } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
-import { DatabaseLock, ImmichWorker, JobName, QueueName, TranscodeTarget } from 'src/enum.js';
+import { DatabaseLock, ImmichWorker, JobName, QueueName, StorageFolder, TranscodeTarget } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { VideoInterfaces } from 'src/types.js';
 import { isVideoStreamSessionPkConstraint } from 'src/utils/database.js';
 import { BaseConfig } from 'src/utils/media.js';
+
+const UUID_REGEX = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
 type Session = {
   assetId: string;
@@ -398,6 +400,51 @@ export class TranscodingService extends BaseService {
           await this.videoStreamRepository.deleteSession(session.id);
         }),
       );
+      await this.removeOrphanedSessionDirs();
     });
+  }
+
+  /**
+  Stream folders no session row owns (the rows were dropped by a migration, or a crash left the folder behind).
+  Only directories named like a session id, in the exact place a session's folder lives
+  (encoded-video/<owner>/<id[0:2]>/<id[2:4]>/<id>), are looked at. Never one this worker is streaming, one with a
+  session row, or one touched within a lease (a session being set up elsewhere).
+  */
+  private async removeOrphanedSessionDirs() {
+    try {
+      const root = StorageCore.getBaseFolder(StorageFolder.EncodedVideo);
+      const found: { ownerId: string; id: string; dir: string }[] = [];
+      const subdirs = async (dir: string) =>
+        ((await this.storageRepository.readdirWithTypes(dir)) ?? []).filter((entry) => entry.isDirectory());
+      for (const owner of await subdirs(root)) {
+        for (const first of await subdirs(join(root, owner.name))) {
+          for (const second of await subdirs(join(root, owner.name, first.name))) {
+            for (const entry of await subdirs(join(root, owner.name, first.name, second.name))) {
+              const dir = StorageCore.getHlsSessionFolder({ ownerId: owner.name, sessionId: entry.name });
+              if (UUID_REGEX.test(entry.name) && dir === join(root, owner.name, first.name, second.name, entry.name)) {
+                found.push({ ownerId: owner.name, id: entry.name, dir });
+              }
+            }
+          }
+        }
+      }
+
+      const owned = await this.videoStreamRepository.getExistingSessionIds(found.map(({ id }) => id));
+      const cutoff = Date.now() - HLS_LEASE_DURATION_MS;
+      for (const { id, dir } of found) {
+        if (owned.has(id) || this.sessions.has(id)) {
+          continue;
+        }
+        const { mtimeMs } = await this.storageRepository.stat(dir);
+        if (mtimeMs > cutoff) {
+          continue;
+        }
+        await this.storageRepository.unlinkDir(dir, { recursive: true, force: true });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        this.logger.warn(`Could not clean up leftover HLS session folders: ${error}`);
+      }
+    }
   }
 }
