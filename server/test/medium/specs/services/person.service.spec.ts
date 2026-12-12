@@ -54,6 +54,7 @@ const setup = (db?: Kysely<DB>) => {
   result.ctx.getMock(JobRepository).queue.mockResolvedValue();
   result.ctx.getMock(JobRepository).queueAll.mockResolvedValue();
   result.ctx.getMock(StorageRepository).unlink.mockResolvedValue();
+  result.ctx.getMock(StorageRepository).crawl.mockResolvedValue([]);
   return result;
 };
 

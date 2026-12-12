@@ -6,6 +6,7 @@ import { Stats } from 'node:fs';
 import { resolve } from 'node:path';
 import { Writable } from 'node:stream';
 import { Mocked } from 'vitest';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetFace } from 'src/database.js';
 import { AuthDto, LoginResponseDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
@@ -113,6 +114,12 @@ export const newMediumService = <S extends ClassConstructor<typeof BaseService>>
   Service: S,
   options: MediumTestOptions,
 ) => {
+  // the server sets this at startup; services that look at the media folders need it
+  try {
+    StorageCore.getMediaLocation();
+  } catch {
+    StorageCore.setMediaLocation('/data');
+  }
   const ctx = new MediumTestContext(Service, options);
   return { sut: ctx.sut, ctx };
 };

@@ -1,7 +1,9 @@
 /* eslint-disable unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
 import { vi } from 'vitest';
-import { AssetVisibility, SourceType } from 'src/enum.js';
+import { StorageCore } from 'src/cores/storage.core.js';
+import { AssetVisibility, JobName, SourceType, StorageFolder } from 'src/enum.js';
+import { FamilyPeopleService } from 'src/family/family-people.service.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
@@ -139,6 +141,7 @@ const person = (personGroupId: string) =>
     .executeTakeFirstOrThrow();
 
 beforeAll(async () => {
+  StorageCore.setMediaLocation('/data');
   db = await getKyselyDB();
 });
 
@@ -337,6 +340,7 @@ describe('a forced rebuild of the people', () => {
     (ctx.getMock(StorageRepository) as unknown as { unlink: ReturnType<typeof vi.fn> }).unlink.mockResolvedValue(
       void 0,
     );
+    (ctx.getMock(StorageRepository) as unknown as { crawl: ReturnType<typeof vi.fn> }).crawl.mockResolvedValue([]);
     const { familyId, admin } = await newFamily(ctx);
     const repo = ctx.get(PersonRepository);
     const starred = await repo.createPerson(familyId, {});
@@ -364,5 +368,242 @@ describe('a forced rebuild of the people', () => {
         .where('personGroupId', '=', starred)
         .execute(),
     ).toHaveLength(1);
+  });
+});
+
+const storageMock = (ctx: MediumTestContext) =>
+  ctx.getMock(StorageRepository) as unknown as {
+    crawl: ReturnType<typeof vi.fn>;
+    stat: ReturnType<typeof vi.fn>;
+    unlink: ReturnType<typeof vi.fn>;
+  };
+
+describe('changing a cover', () => {
+  it('clears the old face’s picture with the change, retires its file, and serves nothing until the new cut', async () => {
+    const { sut, ctx, jobs } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
+      sut: FamilyPeopleService;
+    };
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const a = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    const b = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    await repo.update(id, { faceAssetId: a.faceId, thumbnailPath: '/a.jpeg' });
+
+    await sut.changeCover(id, b.faceId);
+    // photo A is locked before B's picture is cut: nothing of A can be served
+    await db.updateTable('asset').set({ visibility: AssetVisibility.Locked }).where('id', '=', a.assetId).execute();
+
+    expect(await person(id)).toEqual({ faceAssetId: b.faceId, thumbnailPath: '' });
+    expect(await repo.getThumbnailPath(id)).toBeUndefined();
+    expect(jobs.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: ['/a.jpeg'] } });
+  });
+
+  it('changes nothing when the face is already the cover', async () => {
+    const { ctx } = setup(FamilyPeopleService as never);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const a = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    await repo.update(id, { faceAssetId: a.faceId, thumbnailPath: '/a.jpeg' });
+
+    expect(await family.setPersonCover(id, a.faceId)).toBe('');
+    expect(await person(id)).toEqual({ faceAssetId: a.faceId, thumbnailPath: '/a.jpeg' });
+  });
+});
+
+describe('merge, delete and repair against a picture job', () => {
+  const holdRow = async (id: string, thumbnailPath: string) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+    const job = db.transaction().execute(async (trx) => {
+      await trx.updateTable('family_person').set({ thumbnailPath }).where('personGroupId', '=', id).execute();
+      locked();
+      await held;
+    });
+    await lockTaken;
+    return {
+      finish: async () => {
+        release();
+        await job;
+      },
+    };
+  };
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+  it('a merge adopts the picture a job just stored, not the one it replaced', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const target = await repo.createPerson(familyId, { name: 'Target' });
+    const source = await repo.createPerson(familyId, { name: 'Source' });
+    const face = await addFace(ctx, { ownerId: admin.id, personGroupId: source });
+    await repo.update(source, { faceAssetId: face.faceId, thumbnailPath: '/P.jpeg' });
+
+    const job = await holdRow(source, '/Q.jpeg');
+    const merging = family.mergeFamilyPeople(familyId, target, [source], () => ({ values: {}, relations: [] }));
+    await pause();
+    await job.finish();
+    const result = await merging;
+
+    expect((await person(target)).thumbnailPath).toBe('/Q.jpeg');
+    expect(result.files).toEqual([]);
+  });
+
+  it('a delete returns the picture stored when the row was locked', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const face = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    await repo.update(id, { faceAssetId: face.faceId, thumbnailPath: '/P.jpeg' });
+
+    const job = await holdRow(id, '/Q.jpeg');
+    const deleting = repo.delete([id]);
+    await pause();
+    await job.finish();
+
+    expect(await deleting).toEqual([{ personGroupId: id, thumbnailPath: '/Q.jpeg' }]);
+  });
+
+  it(
+    'merges and cover repairs running together lock in one order and never deadlock',
+    { timeout: 60_000 },
+    async () => {
+      const { ctx } = setup(PersonService);
+      const { familyId, admin } = await newFamily(ctx);
+      const repo = ctx.get(PersonRepository);
+      const family = ctx.get(FamilyRepository);
+      for (let round = 0; round < 8; round++) {
+        const ids: string[] = [];
+        for (let index = 0; index < 4; index++) {
+          const id = await repo.createPerson(familyId, { name: `P${round}-${index}` });
+          const face = await addFace(ctx, { ownerId: admin.id, personGroupId: id, where: 'trashed' });
+          await repo.update(id, { faceAssetId: face.faceId, thumbnailPath: `/${id}.jpeg` });
+          ids.push(id);
+        }
+        await expect(
+          Promise.all([
+            family.mergeFamilyPeople(familyId, ids[3], [ids[1]], () => ({ values: {}, relations: [] })),
+            family.clearPrivateCovers(familyId),
+            family.mergeFamilyPeople(familyId, ids[2], [ids[0]], () => ({ values: {}, relations: [] })),
+          ]),
+        ).resolves.toBeDefined();
+      }
+    },
+  );
+
+  it('a merge adopts the first source, in the order asked for, that has a cover', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const make = async () => {
+      const id = await repo.createPerson(familyId, { name: crypto.randomUUID() });
+      const face = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+      await repo.update(id, { faceAssetId: face.faceId, thumbnailPath: `/${id}.jpeg` });
+      return { id, faceId: face.faceId };
+    };
+    const [a, b, c] = [await make(), await make(), await make()];
+    const first = await repo.createPerson(familyId, { name: 'T1' });
+    const second = await repo.createPerson(familyId, { name: 'T2' });
+    const noCover = await repo.createPerson(familyId, { name: 'None' });
+
+    await family.mergeFamilyPeople(familyId, first, [noCover, c.id, a.id], () => ({ values: {}, relations: [] }));
+    await family.mergeFamilyPeople(familyId, second, [b.id], () => ({ values: {}, relations: [] }));
+
+    expect((await person(first)).faceAssetId).toBe(c.faceId);
+    expect((await person(second)).faceAssetId).toBe(b.faceId);
+  });
+});
+
+describe('candidate embeddings in suggestions', () => {
+  it('does not rank by a candidate whose cover was just locked', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const a = await repo.createPerson(familyId, { name: 'A' });
+    const b = await repo.createPerson(familyId, { name: 'B' });
+    const faceA = await addFace(ctx, { ownerId: admin.id, personGroupId: a, axis: 0 });
+    const coverB = await addFace(ctx, { ownerId: admin.id, personGroupId: b, axis: 1 });
+    await addFace(ctx, { ownerId: admin.id, personGroupId: b, axis: 2 });
+    await repo.update(a, { faceAssetId: faceA.faceId });
+    await repo.update(b, { faceAssetId: coverB.faceId });
+    const reference = await addFace(ctx, { ownerId: admin.id, axis: 1 });
+    const names = async () =>
+      (
+        await repo.getAllForFamily({ take: 10, skip: 0 }, admin.id, {
+          familyId,
+          withHidden: false,
+          closestFaceAssetId: reference.faceId,
+        })
+      ).items.map((item) => item.name);
+
+    expect(await names()).toEqual(['B', 'A']);
+    await db
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Locked })
+      .where('id', '=', coverB.assetId)
+      .execute();
+    expect(await names()).toEqual(['A', 'B']);
+  });
+});
+
+describe('person pictures nothing points to', () => {
+  it('deletes only old, unreferenced files inside the people folder', async () => {
+    const { sut, ctx } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
+      sut: FamilyPeopleService;
+    };
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const folder = StorageCore.getFolderLocation(StorageFolder.Thumbnails, 'people');
+    const used = `${folder}/ab/cd/used.jpeg`;
+    const orphan = `${folder}/ab/cd/orphan.jpeg`;
+    const fresh = `${folder}/ab/cd/fresh.jpeg`;
+    const elsewhere = '/data/thumbs/user/ab/cd/other.jpeg';
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const face = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    await repo.update(id, { faceAssetId: face.faceId, thumbnailPath: used });
+    const storage = storageMock(ctx);
+    storage.crawl.mockResolvedValue([used, orphan, fresh, elsewhere]);
+    storage.stat.mockImplementation((file: string) =>
+      Promise.resolve({ mtimeMs: Date.now() - (file === fresh ? 60_000 : 3 * 3_600_000) }),
+    );
+    storage.unlink.mockResolvedValue(void 0);
+
+    expect(await sut.deleteOrphanPictures()).toBe(1);
+
+    expect(storage.unlink).toHaveBeenCalledTimes(1);
+    expect(storage.unlink).toHaveBeenCalledWith(orphan);
+  });
+});
+
+describe('a forced rebuild against a concurrent edit', () => {
+  it('keeps a person who was named or starred after the candidates were listed', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const named = await repo.createPerson(familyId, {});
+    const starred = await repo.createPerson(familyId, {});
+    const plain = await repo.createPerson(familyId, {});
+    const candidates = (await repo.getAllWithoutFaces()).map((row) => row.personGroupId);
+    expect(candidates).toEqual(expect.arrayContaining([named, starred, plain]));
+
+    await repo.update(named, { name: 'Now Named' });
+    await repo.setFavorite(admin.id, starred, true);
+    const deleted = await repo.delete(candidates, { onlyUnneeded: true });
+
+    expect(deleted.map((row) => row.personGroupId)).toContain(plain);
+    expect(deleted.map((row) => row.personGroupId)).not.toContain(named);
+    expect(deleted.map((row) => row.personGroupId)).not.toContain(starred);
+    const left = (await db.selectFrom('family_person').select('personGroupId').execute()).map(
+      (row) => row.personGroupId,
+    );
+    expect(left).toEqual(expect.arrayContaining([named, starred]));
+    expect(left).not.toContain(plain);
   });
 });

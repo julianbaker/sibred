@@ -1,8 +1,10 @@
 import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Selectable, Updateable } from 'kysely';
+import { sep } from 'node:path';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { ImmichWorker, JobName, SystemMetadataKey } from 'src/enum.js';
+import { ImmichWorker, JobName, StorageFolder, SystemMetadataKey } from 'src/enum.js';
 import { CONTRIBUTOR_ROLES, requireFamilyRole } from 'src/family/family-membership.js';
 import {
   FamilyAssetPersonResponseDto,
@@ -355,11 +357,65 @@ export class FamilyPeopleService extends BaseService {
     if (!face) {
       throw new BadRequestException('They are not recognised in a photo the family can see');
     }
-    await this.familyRepository.setPersonCover(id, face.id);
+    await this.changeCover(id, face.id);
     // the picture's version (updatedAt) changes again when the job has written the new picture
     await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId: id } });
     await this.recordHistory(membership, auth, FamilyHistoryAction.PersonUpdate, id, null, { cover: dto.assetId });
     return this.get(auth, id);
+  }
+
+  /**
+  Deletes picture files in the people folder that no person points to: a crop that was written but never stored (the
+  job stopped after encoding, or lost the race for the cover). Only that folder is looked at, a file a person points
+  to is never deleted, and a file younger than the grace period is left alone (its job may still be storing it).
+  Returns how many were deleted.
+  */
+  async deleteOrphanPictures(graceMs = 60 * 60 * 1000): Promise<number> {
+    const folder = StorageCore.getFolderLocation(StorageFolder.Thumbnails, 'people');
+    const crawled = await this.storageRepository.crawl({ pathsToCrawl: [folder] });
+    const files = crawled.filter((file) => file.startsWith(`${folder}${sep}`));
+    const old: string[] = [];
+    for (const file of files) {
+      try {
+        const { mtimeMs } = await this.storageRepository.stat(file);
+        if (Date.now() - mtimeMs > graceMs) {
+          old.push(file);
+        }
+      } catch {
+        // gone already
+      }
+    }
+    const referenced = await this.familyRepository.getReferencedPicturePaths(old);
+    let deleted = 0;
+    for (const file of old) {
+      if (referenced.has(file)) {
+        continue;
+      }
+      try {
+        await this.storageRepository.unlink(file);
+        deleted++;
+      } catch (error) {
+        this.logger.warn(`Could not delete the orphaned person picture ${file}: ${error}`);
+      }
+    }
+    if (deleted > 0) {
+      this.logger.log(`Deleted ${deleted} person pictures that no person points to`);
+    }
+    return deleted;
+  }
+
+  /**
+  Changes a person's cover face. The stored picture was cut from the old face, so it is cleared with the change (a
+  person with no picture shows none until the new one is cut, instead of the old face's) and its file is deleted.
+  Chosen over storing the face a file was cut from: nothing can serve the old file, even when the new cut fails.
+  Every cover change goes through here (a choice, a repair, a stock-screen choice); a merge moves a source's face and
+  picture together.
+  */
+  async changeCover(personGroupId: string, faceId: string) {
+    const retired = await this.familyRepository.setPersonCover(personGroupId, faceId);
+    if (retired) {
+      await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [retired] } });
+    }
   }
 
   /**
@@ -377,7 +433,7 @@ export class FamilyPeopleService extends BaseService {
     for (const person of missing) {
       // a cover that is still shareable only lacks its picture; anyone else gets their clearest face
       if (!person.faceAssetId) {
-        await this.familyRepository.setPersonCover(person.personGroupId, person.faceId);
+        await this.changeCover(person.personGroupId, person.faceId);
       }
       await this.jobRepository.queue({
         name: JobName.PersonGenerateThumbnail,

@@ -218,6 +218,23 @@ beforeAll(async () => {
   await newFace('dd2', ids.dd2, admin);
   await newGroup('dd3', { name: 'Dd' });
   await newFace('dd3', ids.dd3, admin);
+  // Color: a sole color moves to the survivor; two different colors are not folded
+  await newGroup('col', { name: 'Col', birthDate: '1960-06-06', copies: [{ owner: admin }] });
+  await newFace('col', ids.col, admin);
+  await newGroup('col2', { name: 'Col', birthDate: '1960-06-06', copies: [{ owner: ann, color: '#ff0000' }] });
+  await newFace('col2', ids.col2, ann);
+  await newGroup('cb', { name: 'Cb', birthDate: '1961-06-06', copies: [{ owner: admin, color: '#00ff00' }] });
+  await newFace('cb', ids.cb, admin);
+  await newGroup('cb2', { name: 'Cb', birthDate: '1961-06-06', copies: [{ owner: ann, color: '#0000ff' }] });
+  await newFace('cb2', ids.cb2, ann);
+  // Kind of cover: a person whose copy points at a pet box (a stray one) gets no pet box as their picture
+  await newGroup('kindP', { name: 'KindP', copies: [{ owner: admin }] });
+  await newFace('kindPFace', ids.kindP, admin);
+  await newFace('kindPStray', ids.kindP, admin, 'live', true);
+  await run(sql`UPDATE "person" SET "faceAssetId" = ${faces.kindPStray} WHERE "personGroupId" = ${ids.kindP}`);
+  await newGroup('kindQ', { name: 'KindQ', copies: [{ owner: admin }] });
+  await newFace('kindQ', ids.kindQ, admin, 'live', true);
+  await run(sql`UPDATE "person" SET "faceAssetId" = ${faces.kindQ} WHERE "personGroupId" = ${ids.kindQ}`);
   // Covers: the copies point at a Locked, a trashed and a Hidden photo, and at a live Archive photo of a removed
   // member; only the last is allowed
   await newGroup('coverA', {
@@ -282,7 +299,7 @@ beforeAll(async () => {
   if (result.error) {
     throw result.error;
   }
-});
+}, 120_000);
 
 afterAll(async () => {
   await db?.destroy();
@@ -331,7 +348,7 @@ describe('FamilyPeopleOnly migration', () => {
       .select(['action', 'keptPersonGroupId', 'otherPersonGroupId', 'facesMoved'])
       .execute();
     const folded = report.filter((row) => row.action === 'folded');
-    expect(folded).toHaveLength(4);
+    expect(folded).toHaveLength(5);
     expect(folded).toEqual(
       expect.arrayContaining([
         { action: 'folded', keptPersonGroupId: ids.mom, otherPersonGroupId: ids.momCopy, facesMoved: 0 },
@@ -340,8 +357,9 @@ describe('FamilyPeopleOnly migration', () => {
       ]),
     );
     const review = report.filter((row) => row.action === 'review').map((row) => row.otherPersonGroupId);
-    // 5 as before, a year and a month pair, a hidden conflict, and the three pairs of three different birth dates
-    expect(review).toHaveLength(11);
+    // 5 as before, a year and a month pair, a hidden conflict, the three pairs of three different birth dates, and
+    // the two colors that disagree
+    expect(review).toHaveLength(12);
     expect(review).toEqual(expect.arrayContaining([ids.sam2, ids.rel2, ids.hid2, ids.link2, ids.rexPerson]));
   });
 
@@ -370,6 +388,22 @@ describe('FamilyPeopleOnly migration', () => {
     expect(people.has(ids.fs2)).toBe(false);
     const moved = await db.selectFrom('asset_face').select('id').where('personGroupId', '=', ids.fs).execute();
     expect(moved).toHaveLength(3);
+  });
+
+  it('never drops a color: a sole one moves to the survivor, two that differ are not folded', async () => {
+    const people = await familyPeople();
+    expect(people.has(ids.col2)).toBe(false);
+    expect(people.get(ids.col)?.color).toBe('#ff0000');
+    expect(people.has(ids.cb)).toBe(true);
+    expect(people.has(ids.cb2)).toBe(true);
+    expect(people.get(ids.cb)?.color).toBe('#00ff00');
+    expect(people.get(ids.cb2)?.color).toBe('#0000ff');
+  });
+
+  it('chooses the first cover by the same kind rule: no pet box for a person, a pet box for a pet', async () => {
+    const people = await familyPeople();
+    expect(people.get(ids.kindP)?.faceAssetId).toBeNull();
+    expect(people.get(ids.kindQ)?.faceAssetId).toBe(faces.kindQ);
   });
 
   it('reports every pair of same-name people with different or missing birth dates', async () => {

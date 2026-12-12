@@ -39,6 +39,7 @@ describe(PersonService.name, () => {
       role: FamilyRole.Member,
     });
     mocks.family.getRelations.mockResolvedValue([]);
+    mocks.storage.crawl.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -286,7 +287,7 @@ describe(PersonService.name, () => {
 
       await sut.update(auth, person.personGroupId, { featureFaceAssetId: face.assetId });
 
-      expect(mocks.person.update).toHaveBeenCalledWith(person.personGroupId, { faceAssetId: face.id });
+      expect(mocks.family.setPersonCover).toHaveBeenCalledWith(person.personGroupId, face.id);
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.PersonGenerateThumbnail,
         data: { personGroupId: person.personGroupId },
@@ -603,7 +604,7 @@ describe(PersonService.name, () => {
 
       await sut.handlePersonCleanup();
 
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
     });
   });
@@ -645,7 +646,7 @@ describe(PersonService.name, () => {
       await sut.handleQueueDetectFaces({ force: true });
 
       expect(mocks.person.deleteFaces).toHaveBeenCalledWith({ sourceType: SourceType.MachineLearning });
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'face_search' });
@@ -701,7 +702,7 @@ describe(PersonService.name, () => {
           data: { id: asset.id },
         },
       ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
@@ -882,7 +883,7 @@ describe(PersonService.name, () => {
           data: { id: face.id, deferred: false },
         },
       ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId]);
+      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
       expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
       expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });

@@ -15,6 +15,7 @@ where
   "asset_face"."sourceType" = $2
 
 -- PersonRepository.delete
+begin
 select
   "family_person"."personGroupId",
   "family_person"."thumbnailPath"
@@ -22,9 +23,10 @@ from
   "family_person"
 where
   "family_person"."personGroupId" in ($1)
-delete from "person_group"
-where
-  "person_group"."id" in ($1)
+order by
+  "family_person"."personGroupId"
+for update
+commit
 
 -- PersonRepository.getAllWithoutFaces
 select
@@ -351,15 +353,6 @@ with
           "face_search"
         where
           "face_search"."faceId" = "people"."faceAssetId"
-      ) <=> (
-        select
-          "face_search"."embedding"
-        from
-          "face_search"
-          inner join "family_person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
-        where
-          "closest"."personGroupId" = $7
-          and "closest"."familyId" = $8
           and "face_search"."faceId" in (
             select
               "asset_face"."id"
@@ -376,7 +369,35 @@ with
                 from
                   "family_member"
                 where
-                  "family_member"."familyId" = $9
+                  "family_member"."familyId" = $7
+              )
+          )
+      ) <=> (
+        select
+          "face_search"."embedding"
+        from
+          "face_search"
+          inner join "family_person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
+        where
+          "closest"."personGroupId" = $8
+          and "closest"."familyId" = $9
+          and "face_search"."faceId" in (
+            select
+              "asset_face"."id"
+            from
+              "asset_face"
+            where
+              "asset_face"."deletedAt" is null
+              and "asset_face"."isVisible" is true
+              and "asset_face"."assetVisibility" in ('timeline', 'archive')
+              and "asset_face"."assetDeletedAt" is null
+              and "asset_face"."ownerId" in (
+                select
+                  "family_member"."userId"
+                from
+                  "family_member"
+                where
+                  "family_member"."familyId" = $10
               )
           )
       ),
@@ -386,9 +407,9 @@ with
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $10
-    offset
       $11
+    offset
+      $12
   )
 select
   "counts"."total",
@@ -410,7 +431,7 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $12
+          "people"."isHidden" = $13
       ) as "hidden"
     from
       "people"
