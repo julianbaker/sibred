@@ -22,6 +22,7 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
+import { familyMaskMotionIds } from 'src/family/family-favorites.js';
 import { isSignInLocked } from 'src/family/family-membership.js';
 import { isFamilyEnabled } from 'src/family/family.flag.js';
 import { EmailTemplate } from 'src/repositories/email.repository.js';
@@ -188,13 +189,15 @@ export class NotificationService extends BaseService {
     }
 
     const [asset] = await this.assetRepository.getByIdsWithAllRelationsButStacks([assetId], userId);
-    if (asset) {
-      this.websocketRepository.clientSend(
-        'on_asset_update',
-        userId,
-        mapAsset(asset, { auth: { user: { id: userId } } as AuthDto }),
-      );
+    if (!asset) {
+      return;
     }
+
+    // family fork: a motion file that can't be read is not named
+    const auth = { user: { id: userId } } as AuthDto;
+    const updated = mapAsset(asset, { auth });
+    await familyMaskMotionIds({ family: this.familyRepository }, auth, updated);
+    this.websocketRepository.clientSend('on_asset_update', userId, updated);
   }
 
   @OnEvent({ name: 'AssetRestoreAll' })
