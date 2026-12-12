@@ -5,13 +5,14 @@ import {
   type ExpressionBuilder,
   type Insertable,
   type Kysely,
+  type SelectQueryBuilder,
   type SqlBool,
   type Updateable,
 } from 'kysely';
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { AssetFace } from 'src/database.js';
-import { Chunked, ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.js';
+import { ChunkedArray, DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetFileType, SourceType, UserMetadataKey } from 'src/enum.js';
 import { FAMILY_VISIBILITIES } from 'src/family/family-access.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
@@ -122,6 +123,57 @@ const familyFaces = (familyId: string) =>
       eb.selectFrom('family_member').select('family_member.userId').where('family_member.familyId', '=', familyId),
     );
 
+/** The people nobody needs: see `PersonRepository.getAllWithoutFaces`. */
+const withoutFaces = <O>(qb: SelectQueryBuilder<DB, 'family_person', O>) =>
+  qb
+    .where('family_person.name', '=', '')
+    .where('family_person.birthDate', 'is', null)
+    .where('family_person.deathDate', 'is', null)
+    .where('family_person.gender', 'is', null)
+    .where('family_person.kind', 'is', null)
+    .where('family_person.bio', 'is', null)
+    .where('family_person.linkedUserId', 'is', null)
+    // nor anything a member set: hidden, a color, or a star (deleting the person would take the star with it)
+    .where('family_person.isHidden', '=', false)
+    .where('family_person.color', 'is', null)
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('family_person_favorite')
+            .select(sql.lit(1).as('one'))
+            .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId'),
+        ),
+      ),
+    )
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('asset_face')
+            .select(sql.lit(1).as('one'))
+            .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
+            .where('asset_face.deletedAt', 'is', null)
+            .where('asset_face.isVisible', 'is', true),
+        ),
+      ),
+    )
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('family_relation')
+            .select(sql.lit(1).as('one'))
+            .where((eb) =>
+              eb.or([
+                eb('family_relation.personGroupId', '=', eb.ref('family_person.personGroupId')),
+                eb('family_relation.relatedPersonGroupId', '=', eb.ref('family_person.personGroupId')),
+              ]),
+            ),
+        ),
+      ),
+    );
+
 const withPerson = ({ viewingUserId }: WithPersonOptions) => {
   return (eb: ExpressionBuilder<DB, 'asset_face'>) =>
     jsonObjectFrom(
@@ -163,21 +215,41 @@ export class PersonRepository {
       .execute();
   }
 
-  /** Deletes people (their person group, relations and stars go with them); returns the picture files to remove. */
+  /**
+  Deletes people (their person group, relations and stars go with them); returns the picture files to remove. Their
+  rows are locked in id order first (the same order a merge and a cover repair use), so the path returned is the one
+  stored at the moment of deletion, not the one before a picture job replaced it. With `onlyUnneeded` the rows are
+  checked again once locked, so a person someone just named, starred or hid is never deleted.
+  */
   @GenerateSql({ params: [[DummyValue.UUID]] })
-  @Chunked()
-  async delete(personGroupIds: string[]): Promise<{ personGroupId: string; thumbnailPath: string }[]> {
+  delete(
+    personGroupIds: string[],
+    { onlyUnneeded = false }: { onlyUnneeded?: boolean } = {},
+  ): Promise<{ personGroupId: string; thumbnailPath: string }[]> {
     if (personGroupIds.length === 0) {
-      return [];
+      return Promise.resolve([]);
     }
 
-    const people = await this.db
-      .selectFrom('family_person')
-      .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
-      .where('family_person.personGroupId', 'in', personGroupIds)
-      .execute();
-    await this.db.deleteFrom('person_group').where('person_group.id', 'in', personGroupIds).execute();
-    return people;
+    return this.db.transaction().execute(async (trx) => {
+      const locked = trx
+        .selectFrom('family_person')
+        .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+        .where('family_person.personGroupId', 'in', personGroupIds)
+        .orderBy('family_person.personGroupId')
+        .forUpdate();
+      const people = await (onlyUnneeded ? withoutFaces(locked) : locked).execute();
+      if (people.length > 0) {
+        await trx
+          .deleteFrom('person_group')
+          .where(
+            'person_group.id',
+            'in',
+            people.map((person) => person.personGroupId),
+          )
+          .execute();
+      }
+      return people;
+    });
   }
 
   /**
@@ -186,59 +258,9 @@ export class PersonRepository {
   */
   @GenerateSql()
   getAllWithoutFaces() {
-    return (
-      this.db
-        .selectFrom('family_person')
-        .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
-        .where('family_person.name', '=', '')
-        .where('family_person.birthDate', 'is', null)
-        .where('family_person.deathDate', 'is', null)
-        .where('family_person.gender', 'is', null)
-        .where('family_person.kind', 'is', null)
-        .where('family_person.bio', 'is', null)
-        .where('family_person.linkedUserId', 'is', null)
-        // nor anything a member set: hidden, a color, or a star (deleting the person would take the star with it)
-        .where('family_person.isHidden', '=', false)
-        .where('family_person.color', 'is', null)
-        .where((eb) =>
-          eb.not(
-            eb.exists(
-              eb
-                .selectFrom('family_person_favorite')
-                .select(sql.lit(1).as('one'))
-                .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId'),
-            ),
-          ),
-        )
-        .where((eb) =>
-          eb.not(
-            eb.exists(
-              eb
-                .selectFrom('asset_face')
-                .select(sql.lit(1).as('one'))
-                .whereRef('asset_face.personGroupId', '=', 'family_person.personGroupId')
-                .where('asset_face.deletedAt', 'is', null)
-                .where('asset_face.isVisible', 'is', true),
-            ),
-          ),
-        )
-        .where((eb) =>
-          eb.not(
-            eb.exists(
-              eb
-                .selectFrom('family_relation')
-                .select(sql.lit(1).as('one'))
-                .where((eb) =>
-                  eb.or([
-                    eb('family_relation.personGroupId', '=', eb.ref('family_person.personGroupId')),
-                    eb('family_relation.relatedPersonGroupId', '=', eb.ref('family_person.personGroupId')),
-                  ]),
-                ),
-            ),
-          ),
-        )
-        .execute()
-    );
+    return withoutFaces(
+      this.db.selectFrom('family_person').select(['family_person.personGroupId', 'family_person.thumbnailPath']),
+    ).execute();
   }
 
   async deleteFaces({ sourceType }: DeleteFacesOptions): Promise<void> {
@@ -386,7 +408,11 @@ export class PersonRepository {
               // the reference face is held to the same rule as every face shown: a live, visible face on a photo
               // the family may see (so nobody can rank people by a face on a Locked, trashed or foreign photo)
               return eb(
-                embedding.whereRef('face_search.faceId', '=', 'people.faceAssetId'),
+                // the candidate's own cover is held to the same rule as the reference: one just locked or trashed
+                // is ranked by nothing
+                embedding
+                  .whereRef('face_search.faceId', '=', 'people.faceAssetId')
+                  .where('face_search.faceId', 'in', familyFaces(options.familyId).select('asset_face.id')),
                 '<=>',
                 options.closestPersonId
                   ? embedding

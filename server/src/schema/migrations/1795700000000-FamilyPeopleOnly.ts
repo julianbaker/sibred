@@ -25,6 +25,16 @@ const shareableFace = (face: string, group: string) => `EXISTS (
     WHERE sf."id" = ${face} AND sf."personGroupId" = ${group}
       AND sf."deletedAt" IS NULL AND sf."isVisible" IS TRUE
       AND sa."deletedAt" IS NULL AND sa."visibility" IN ('timeline', 'archive')
+      -- the kind rule (a copy of the server's isPetGroup: a pet's picture is a pet's face, a person's a person's)
+      AND (sf."sourceType"::text = 'pet') = EXISTS (
+        SELECT 1 FROM "family_person" kp
+        WHERE kp."personGroupId" = sf."personGroupId"
+          AND (kp."kind" = 'pet' OR (kp."kind" IS NULL
+            AND EXISTS (SELECT 1 FROM "asset_face" kf WHERE kf."personGroupId" = kp."personGroupId"
+              AND kf."deletedAt" IS NULL AND kf."sourceType"::text = 'pet')
+            AND NOT EXISTS (SELECT 1 FROM "asset_face" kf WHERE kf."personGroupId" = kp."personGroupId"
+              AND kf."deletedAt" IS NULL AND kf."sourceType"::text <> 'pet')))
+      )
   )`;
 
 export async function up(db: Kysely<any>): Promise<void> {
@@ -112,9 +122,16 @@ export async function up(db: Kysely<any>): Promise<void> {
       ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
       ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
 
-    // a record made when the account joined the family (a stock server being switched: the family is created after
-    // the first start stopped here) has no name yet: it takes the best copy's name and birth date, so nothing the
-    // accounts named before the switch is lost
+    // A record that already exists (a stock server being switched: the family was set up after the first start
+    // stopped here, and every person got an empty record then) takes the best copy's name, birth date and hidden
+    // flag, so nothing the accounts set before the switch is lost. Only a record nothing has edited yet is touched:
+    // every edit stamps `updatedById`, so a name a member cleared on purpose stays empty, and so does anything
+    // that carries a detail, a link to an account, a color, or a relation.
+    const untouched = sql`
+      fp."familyId" = ${familyRow.id}::uuid AND fp."updatedById" IS NULL AND fp."bio" IS NULL
+      AND fp."linkedUserId" IS NULL AND fp."kind" IS NULL AND fp."deathDate" IS NULL AND fp."gender" IS NULL
+      AND fp."color" IS NULL AND NOT EXISTS (SELECT 1 FROM "family_relation" r
+        WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId")`;
     await sql`
       UPDATE "family_person" fp
       SET "name" = best."name", "birthDate" = coalesce(fp."birthDate", best."birthDate")
@@ -126,7 +143,11 @@ export async function up(db: Kysely<any>): Promise<void> {
         WHERE p."name" <> ''
         ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
       ) best
-      WHERE fp."personGroupId" = best."personGroupId" AND fp."familyId" = ${familyRow.id}::uuid AND fp."name" = ''`.execute(
+      WHERE fp."personGroupId" = best."personGroupId" AND fp."name" = '' AND ${untouched}`.execute(db);
+    await sql`
+      UPDATE "family_person" fp SET "isHidden" = true
+      WHERE NOT fp."isHidden" AND ${untouched}
+        AND coalesce((SELECT bool_and(h."isHidden") FROM "person" h WHERE h."personGroupId" = fp."personGroupId"), false)`.execute(
       db,
     );
   }
@@ -169,7 +190,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   // no relations (the copies left by B265) folds into an equal one even without a birth date. Every other pair
   // of people with the same name is written to the report for a human to look at, none is skipped silently.
   await sql`CREATE TEMP TABLE "_fp_stats" AS
-    SELECT fp."personGroupId", fp."name", fp."birthDate", fp."deathDate", fp."gender", fp."kind", fp."bio",
+    SELECT fp."personGroupId", fp."name", fp."birthDate", fp."deathDate", fp."gender", fp."kind", fp."bio", fp."color",
       fp."isHidden", fp."linkedUserId", fp."thumbnailPath", fp."createdAt",
       (fp."birthDate" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$') AS "fullDate",
       (SELECT count(*) FROM "asset_face" f WHERE f."personGroupId" = fp."personGroupId") AS "faces",
@@ -202,7 +223,11 @@ export async function up(db: Kysely<any>): Promise<void> {
       AND (r."kind" IS NULL OR r."kind" = s."kind")
       AND (r."bio" IS NULL OR btrim(r."bio") = '' OR r."bio" = s."bio")
       AND r."isHidden" = s."isHidden"
-      AND r."isPet" = s."isPet"`.execute(db);
+      AND r."isPet" = s."isPet"
+      -- a color is never dropped: a sole color moves to the survivor, two different ones are left for a person
+      AND (r."color" IS NULL OR r."color" = coalesce(s."color", (
+        SELECT c."color" FROM "_fp_ranked" c
+        WHERE c."survivorId" = s."personGroupId" AND c."color" IS NOT NULL ORDER BY c."rank" LIMIT 1)))`.execute(db);
 
   await sql`INSERT INTO "family_person_fold_report"
       ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
@@ -226,6 +251,13 @@ export async function up(db: Kysely<any>): Promise<void> {
       WHERE NOT EXISTS (SELECT 1 FROM "_fp_fold" f WHERE f."removedId" = s."personGroupId")
     ) b ON b."name" = a."name" AND b."n" > a."n"`.execute(db);
 
+  await sql`UPDATE "family_person" fp SET "color" = c."color"
+    FROM (
+      SELECT DISTINCT ON (f."keptId") f."keptId", r."color"
+      FROM "_fp_fold" f JOIN "_fp_ranked" r ON r."personGroupId" = f."removedId"
+      WHERE r."color" IS NOT NULL ORDER BY f."keptId", r."rank"
+    ) c
+    WHERE fp."personGroupId" = c."keptId" AND fp."color" IS NULL`.execute(db);
   await sql`INSERT INTO "family_person_favorite" ("userId", "personGroupId")
     SELECT fav."userId", f."keptId" FROM "family_person_favorite" fav JOIN "_fp_fold" f ON f."removedId" = fav."personGroupId"
     ON CONFLICT DO NOTHING`.execute(db);

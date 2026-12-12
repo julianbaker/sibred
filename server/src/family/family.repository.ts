@@ -1822,6 +1822,24 @@ export class FamilyRepository {
     return new Set(rows.map(({ userId }) => userId));
   }
 
+  /** Motion files that readers can't read (trashed, or Locked), with their uploader: their ids stay with the uploader. */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async getUnreadableMotionFiles(assetIds: string[]): Promise<Map<string, string>> {
+    if (assetIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await this.db
+      .selectFrom('asset')
+      .select(['asset.id', 'asset.ownerId'])
+      .where('asset.id', '=', anyUuid(assetIds))
+      .where((eb) =>
+        eb.or([eb('asset.deletedAt', 'is not', null), eb('asset.visibility', '=', AssetVisibility.Locked)]),
+      )
+      .execute();
+    return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
+  }
+
   /** Personal favorites: which of these photos this user has marked. */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   async getFavoriteAssetIds(userId: string, assetIds: string[]): Promise<Set<string>> {
@@ -2485,23 +2503,29 @@ export class FamilyRepository {
     }
     return this.db.transaction().execute(async (trx) => {
       await this.lockGraph(trx, familyId);
-      const sources = await trx
+      // every row the merge touches is locked, in id order (as a cover repair and a delete lock theirs), before any
+      // path is read: a picture job that replaces a path meanwhile either finished (we read the new one) or waits
+      const locked = await trx
         .selectFrom('family_person')
         .select(['personGroupId', 'faceAssetId', 'thumbnailPath'])
         .where('familyId', '=', familyId)
-        .where('personGroupId', '=', anyUuid(sourceIds))
-        .where('personGroupId', '!=', targetId)
+        .where('personGroupId', '=', anyUuid([targetId, ...sourceIds]))
+        .orderBy('personGroupId')
+        .forUpdate()
         .execute();
+      // in the order the caller asked for
+      const sources = [...new Set(sourceIds)]
+        .filter((id) => id !== targetId)
+        .map((id) => locked.find((row) => row.personGroupId === id))
+        .filter((row): row is NonNullable<typeof row> => !!row);
       const mergedIds = sources.map((source) => source.personGroupId);
       if (mergedIds.length === 0) {
         return { mergedIds: [], files: [] };
       }
-      const target = await trx
-        .selectFrom('family_person')
-        .select(['faceAssetId', 'thumbnailPath'])
-        .where('familyId', '=', familyId)
-        .where('personGroupId', '=', targetId)
-        .executeTakeFirstOrThrow();
+      const target = locked.find((row) => row.personGroupId === targetId);
+      if (!target) {
+        throw new Error('The person to keep was not found');
+      }
       const [people, relations] = await Promise.all([
         this.getFamilyPeople(familyId, trx),
         this.getRelations(familyId, trx),
@@ -2516,7 +2540,7 @@ export class FamilyRepository {
         .where('personGroupId', '=', anyUuid(mergedIds))
         .execute();
       // the target keeps its own cover; with none it takes the first source's, picture file and all
-      const adopted = target.faceAssetId ? undefined : sources.find((source) => source.faceAssetId);
+      const adopted = target.faceAssetId ? undefined : sources.find((source) => !!source.faceAssetId);
       const values: Updateable<FamilyPersonTable> = {
         ...built.values,
         ...(adopted && { faceAssetId: adopted.faceAssetId, thumbnailPath: adopted.thumbnailPath }),
@@ -2985,6 +3009,7 @@ export class FamilyRepository {
           and not ${shareableFace(familyId, sql.ref('p.faceAssetId'), sql.ref('p.personGroupId'))}
         -- lock the row first: after waiting for a picture job's write, the path read (and so reported for deletion)
         -- is the one that is cleared, not the one before the write
+        order by p."personGroupId"
         for update of p
       ), cleared as (
         update "family_person" set "faceAssetId" = null, "thumbnailPath" = ''
@@ -3088,13 +3113,29 @@ export class FamilyRepository {
     return found;
   }
 
-  /** Sets the person's cover face; its picture is cut again by the thumbnail job. */
-  setPersonCover(personGroupId: string, faceId: string) {
-    return this.db
-      .updateTable('family_person')
-      .set({ faceAssetId: faceId })
-      .where('family_person.personGroupId', '=', personGroupId)
-      .execute();
+  /**
+  Sets the person's cover face. A picture belongs to the face it was cut from, so a new face clears the stored
+  picture in the same statement (the thumbnail job cuts the new one, and nothing is served in between). Returns the
+  picture file that was retired, which the caller deletes ('' when there was none or the face did not change).
+  */
+  setPersonCover(personGroupId: string, faceId: string): Promise<string> {
+    return this.db.transaction().execute(async (trx) => {
+      const current = await trx
+        .selectFrom('family_person')
+        .select(['family_person.faceAssetId', 'family_person.thumbnailPath'])
+        .where('family_person.personGroupId', '=', personGroupId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!current || current.faceAssetId === faceId) {
+        return '';
+      }
+      await trx
+        .updateTable('family_person')
+        .set({ faceAssetId: faceId, thumbnailPath: '' })
+        .where('family_person.personGroupId', '=', personGroupId)
+        .execute();
+      return current.thumbnailPath;
+    });
   }
 
   // pets (family/pets)

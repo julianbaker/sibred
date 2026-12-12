@@ -422,7 +422,7 @@ select
 from
   "asset"
 where
-  "asset"."id" in ($1)
+  "asset"."id" = any ($1::uuid[])
   and "asset"."deletedAt" is null
   and "asset"."visibility" in ($2, $3)
 

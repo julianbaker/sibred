@@ -8,7 +8,7 @@ import { AlbumUserCreateDto, MapAlbumDto } from 'src/dtos/album.dto.js';
 import { AlbumUserRole, AssetVisibility } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumTable } from 'src/schema/tables/album.table.js';
-import { asUuid, dummy, withDefaultVisibility } from 'src/utils/database.js';
+import { anyUuid, asUuid, dummy, withDefaultVisibility } from 'src/utils/database.js';
 
 export interface AlbumAssetCount {
   albumId: string;
@@ -306,7 +306,7 @@ export class AlbumRepository {
     const rows = await this.db
       .selectFrom('asset')
       .select('asset.id')
-      .where('asset.id', 'in', assetIds)
+      .where('asset.id', '=', anyUuid(assetIds))
       .where('asset.deletedAt', 'is', null)
       .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
       .execute();

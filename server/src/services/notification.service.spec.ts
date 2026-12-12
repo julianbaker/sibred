@@ -291,6 +291,13 @@ describe(NotificationService.name, () => {
   });
 
   describe('handleAlbumInvite', () => {
+    beforeEach(() => {
+      // the recipient is still on the album when the job runs
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+      mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
+      mocks.access.family.checkPublishedAlbumAccess.mockImplementation((_, ids) => Promise.resolve(ids));
+    });
+
     it('should skip if album could not be found', async () => {
       await expect(sut.handleAlbumInvite({ id: '', recipientId: '', senderName: 'foo' })).resolves.toBe(
         JobStatus.Skipped,
@@ -395,7 +402,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
+          albumId: album.id,
         }),
       });
     });
@@ -429,7 +436,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
+          albumId: album.id,
         }),
       });
     });
@@ -465,7 +472,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumCover: { albumId: album.id, assetId: album.albumThumbnailAssetId },
+          albumId: album.id,
         }),
       });
     });
@@ -632,14 +639,14 @@ describe(NotificationService.name, () => {
       expect(mocks.email.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ replyTo: 'demo@immich.app' }));
     });
 
-    describe('an album mail with a cover', () => {
+    describe('an album mail', () => {
       const job = {
         recipientId: 'r',
         html: '',
         subject: '',
         text: '',
         to: '',
-        albumCover: { albumId: 'a', assetId: 'c' },
+        albumId: 'a',
       };
       const smtp = () => {
         mocks.systemMetadata.get.mockResolvedValue({
@@ -651,6 +658,9 @@ describe(NotificationService.name, () => {
         mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
         mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
         mocks.access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set(published ? ['a'] : []));
+        mocks.album.getById.mockResolvedValue(
+          getForAlbum(AlbumFactory.create({ id: 'a', albumThumbnailAssetId: 'c' })),
+        );
       };
 
       it('is dropped when the album stopped being the recipient’s while the mail waited', async () => {
@@ -678,6 +688,7 @@ describe(NotificationService.name, () => {
         mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([file]);
 
         await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Success);
+        // the cover is read from the album now, not from the job
         expect(mocks.assetJob.getAlbumThumbnailFiles).toHaveBeenCalledWith('c', AssetFileType.Thumbnail);
         expect(mocks.email.sendEmail).toHaveBeenCalledWith(
           expect.objectContaining({ imageAttachments: [expect.objectContaining({ path: file.path })] }),
@@ -692,6 +703,90 @@ describe(NotificationService.name, () => {
         await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Success);
         expect(mocks.email.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ imageAttachments: undefined }));
       });
+
+      it('is dropped for a coverless album that went private while it waited', async () => {
+        smtp();
+        access(false);
+        mocks.album.getById.mockResolvedValue(
+          getForAlbum(AlbumFactory.create({ id: 'a', albumThumbnailAssetId: null })),
+        );
+
+        await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+        expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+      });
+
+      it('discards a legacy mail that stored an attachment path', async () => {
+        smtp();
+        access(true);
+
+        await expect(
+          sut.handleSendEmail({
+            ...job,
+            imageAttachments: [{ filename: 'album-thumbnail.jpg', path: '/thumbs/x.jpg', cid: 'album-thumbnail' }],
+          }),
+        ).resolves.toBe(JobStatus.Skipped);
+        expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+      });
+
+      it('resolves the current cover, not the one at writing time', async () => {
+        smtp();
+        access(true);
+        mocks.album.getById.mockResolvedValue(
+          getForAlbum(AlbumFactory.create({ id: 'a', albumThumbnailAssetId: 'new' })),
+        );
+        mocks.assetJob.getAlbumThumbnailFiles.mockResolvedValue([]);
+
+        await sut.handleSendEmail(job);
+        expect(mocks.assetJob.getAlbumThumbnailFiles).toHaveBeenCalledWith('new', AssetFileType.Thumbnail);
+      });
+
+      it('does not store or broadcast an invitation revoked while the job waited', async () => {
+        mocks.album.getById.mockResolvedValue(getForAlbum(AlbumFactory.create({ id: 'a' })));
+        mocks.user.get.mockResolvedValue(userStub.user1);
+        mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+        mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set());
+        mocks.access.family.checkPublishedAlbumAccess.mockResolvedValue(new Set());
+
+        await expect(sut.handleAlbumInvite({ id: 'a', recipientId: 'r', senderName: 'x' })).resolves.toBe(
+          JobStatus.Skipped,
+        );
+        expect(mocks.notification.create).not.toHaveBeenCalled();
+        expect(mocks.websocket.clientSend).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing of the album for a removed member who still holds an Editor row, on every path', async () => {
+        smtp();
+        const album = getForAlbum(AlbumFactory.create({ id: 'a' }));
+        mocks.album.getById.mockResolvedValue(album);
+        mocks.user.get.mockResolvedValue(userStub.user1);
+        mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set());
+        mocks.access.album.checkSharedAlbumAccess.mockResolvedValue(new Set(['a']));
+        mocks.family.isSignInLocked.mockResolvedValue(true);
+
+        await expect(sut.handleAlbumInvite({ id: 'a', recipientId: 'r', senderName: 'x' })).resolves.toBe(
+          JobStatus.Skipped,
+        );
+        await expect(sut.handleAlbumUpdate({ id: 'a', recipientId: 'r' })).resolves.toBe(JobStatus.Skipped);
+        await expect(sut.handleSendEmail(job)).resolves.toBe(JobStatus.Skipped);
+        expect(mocks.access.album.checkSharedAlbumAccess).not.toHaveBeenCalled();
+        expect(mocks.notification.create).not.toHaveBeenCalled();
+        expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+      });
+    });
+  });
+  describe('onAssetMetadataExtracted', () => {
+    it('should not name a motion file its readers can not read in the update sent to the tabs', async () => {
+      const asset = AssetFactory.create({ livePhotoVideoId: 'motion-1' });
+      mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+      mocks.family.getUnreadableMotionFiles.mockResolvedValue(new Map([['motion-1', 'someone-else']]));
+
+      await sut.onAssetMetadataExtracted({ assetId: asset.id, userId: 'user-1', source: 'sidecar-write' });
+
+      expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
+        'on_asset_update',
+        'user-1',
+        expect.objectContaining({ id: asset.id, livePhotoVideoId: null }),
+      );
     });
   });
 });

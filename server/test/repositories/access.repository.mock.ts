@@ -71,6 +71,7 @@ export const newAccessRepositoryMock = (): IAccessRepositoryMock => {
 
     family: {
       isViewer: vitest.fn().mockResolvedValue(false),
+      isRemoved: vitest.fn().mockResolvedValue(false),
       checkAssetReadAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetEditAccess: vitest.fn().mockResolvedValue(new Set()),
       checkAssetTrashAccess: vitest.fn().mockResolvedValue(new Set()),

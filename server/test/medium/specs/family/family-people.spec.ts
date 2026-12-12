@@ -52,6 +52,7 @@ const setup = () => {
     mock: [LoggingRepository, EventRepository, StorageRepository, JobRepository],
   });
   stockPeople.ctx.getMock(StorageRepository).unlink.mockResolvedValue();
+  stockPeople.ctx.getMock(StorageRepository).crawl.mockResolvedValue([]);
   stockPeople.ctx.getMock(JobRepository).queue.mockResolvedValue();
   return {
     sut: people.sut,

@@ -1,3 +1,4 @@
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely, sql } from 'kysely';
 import { FileMigrationProvider, Migrator } from 'kysely/migration';
 import { randomUUID } from 'node:crypto';
@@ -68,6 +69,11 @@ describe('cutover of a stock server that has named people', () => {
     await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "birthDate", "isFavorite") VALUES (${admin}, ${group}, 'Mom', '1960-01-01', true)`.execute(
       db,
     );
+    const hiddenGroup = randomUUID();
+    await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${hiddenGroup}, ${scope})`.execute(db);
+    await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isHidden") VALUES (${admin}, ${hiddenGroup}, 'Shy', true)`.execute(
+      db,
+    );
 
     // step 5 of the cutover: the first start stops at the people migration, with a message that says what to do
     const stopped = await migrator().migrateToLatest();
@@ -92,9 +98,61 @@ describe('cutover of a stock server that has named people', () => {
     // step 8: the next start finishes, and the person is the family's, with its name
     const finished = await migrator().migrateToLatest();
     expect(finished.error).toBeUndefined();
-    expect(await db.selectFrom('family_person').select(['name', 'birthDate']).execute()).toEqual([
-      { name: 'Mom', birthDate: '1960-01-01' },
+    expect(
+      await db.selectFrom('family_person').select(['name', 'birthDate', 'isHidden']).orderBy('name').execute(),
+    ).toEqual([
+      { name: 'Mom', birthDate: '1960-01-01', isHidden: false },
+      { name: 'Shy', birthDate: null, isHidden: true },
     ]);
     expect(await db.selectFrom('family_person_favorite').select('userId').execute()).toEqual([{ userId: admin }]);
   }, 120_000);
+});
+
+describe('a family that already exists when the people migration runs', () => {
+  it('fills only records nothing has edited, so a name a member cleared stays empty', async () => {
+    // a new database, so no connection holds types of the one dropped
+    await db.destroy();
+    db = await getKyselyDB();
+    await sql`DROP SCHEMA public CASCADE`.execute(db).catch(() => {});
+    await sql`CREATE SCHEMA public`.execute(db);
+    expect((await migrator().migrateTo(BEFORE_PEOPLE)).error).toBeUndefined();
+    const scope = randomUUID();
+    const admin = randomUUID();
+    const family = randomUUID();
+    const [dad, gran, edited] = [randomUUID(), randomUUID(), randomUUID()];
+    await sql`INSERT INTO "cluster_group" ("id") VALUES (${scope})`.execute(db);
+    await sql`INSERT INTO "user" ("id", "email", "name", "isAdmin", "clusterGroupId") VALUES (${admin}, 'a@test.com', 'Admin', true, ${scope})`.execute(
+      db,
+    );
+    await sql`INSERT INTO "family" ("id", "clusterGroupId") VALUES (${family}, ${scope})`.execute(db);
+    await sql`INSERT INTO "family_member" ("userId", "familyId", "role") VALUES (${admin}, ${family}, 'admin')`.execute(
+      db,
+    );
+    for (const id of [dad, gran, edited]) {
+      await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${id}, ${scope})`.execute(db);
+    }
+    await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "isHidden") VALUES
+      (${admin}, ${dad}, 'Dad', false), (${admin}, ${gran}, 'Gran', true), (${admin}, ${edited}, 'Old Name', false)`.execute(
+      db,
+    );
+    // the records the family setup made: empty. One of them was then edited by a member who cleared the name.
+    await sql`INSERT INTO "family_person" ("personGroupId", "familyId") VALUES (${dad}, ${family}), (${gran}, ${family}), (${edited}, ${family})`.execute(
+      db,
+    );
+    await sql`UPDATE "family_person" SET "name" = '', "updatedById" = ${admin} WHERE "personGroupId" = ${edited}`.execute(
+      db,
+    );
+
+    expect((await migrator().migrateToLatest()).error).toBeUndefined();
+
+    const rows = await db.selectFrom('family_person').select(['personGroupId', 'name', 'isHidden']).execute();
+    const byId = new Map(rows.map((row) => [row.personGroupId, row]));
+    expect(byId.get(dad)).toEqual(expect.objectContaining({ name: 'Dad', isHidden: false }));
+    expect(byId.get(gran)).toEqual(expect.objectContaining({ name: 'Gran', isHidden: true }));
+    expect(byId.get(edited)).toEqual(expect.objectContaining({ name: '', isHidden: false }));
+  }, 120_000);
+});
+
+afterAll(async () => {
+  await db?.destroy();
 });

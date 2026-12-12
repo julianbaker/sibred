@@ -449,7 +449,6 @@ export const columns = {
     'asset.deletedAt',
     'asset.visibility',
     'asset.duration',
-    'asset.livePhotoVideoId',
     'asset.stackId',
     'asset.libraryId',
     'asset.width',

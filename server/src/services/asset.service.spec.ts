@@ -211,6 +211,24 @@ describe(AssetService.name, () => {
       );
     });
 
+    it('should not echo the id of a motion file its readers can not read', async () => {
+      const asset = AssetFactory.create({ livePhotoVideoId: 'motion-1' });
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
+      mocks.asset.getById.mockResolvedValue(getForAsset(asset));
+      mocks.asset.update.mockResolvedValue(getForAsset(asset));
+      mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set());
+      // the motion file is trashed, and uploaded by someone else
+      mocks.family.getUnreadableMotionFiles.mockResolvedValue(new Map([['motion-1', 'someone-else']]));
+
+      await sut.update(authStub.admin, asset.id, { visibility: AssetVisibility.Archive });
+
+      expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
+        'on_asset_update',
+        authStub.admin.user.id,
+        expect.objectContaining({ id: asset.id, livePhotoVideoId: null }),
+      );
+    });
+
     describe('family history', () => {
       const familyId = 'family-1';
       beforeEach(() => {

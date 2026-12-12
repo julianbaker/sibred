@@ -214,12 +214,21 @@ class AlbumSync extends BaseSync {
   }
 }
 
+/** family fork: a still names its motion file only while it is live and not Locked, unless the motion file is yours. */
+const readableMotionId = (userId: string) =>
+  sql<
+    string | null
+  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${userId}))`.as(
+    'livePhotoVideoId',
+  );
+
 class AlbumAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
   getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
     return this.backfillQuery('album_asset', options)
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
@@ -233,6 +242,7 @@ class AlbumAssetSync extends BaseSync {
     return this.upsertQuery('asset', options)
       .innerJoin('album_asset', 'album_asset.assetId', 'asset.id')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .select('asset.updateId')
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send updates for assets that the client already knows about
@@ -249,6 +259,7 @@ class AlbumAssetSync extends BaseSync {
       .select('album_asset.updateId')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
+      .select(readableMotionId(userId))
       .select((eb) => albumAssetFavorite(eb, userId).as('isFavorite'))
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
@@ -520,10 +531,24 @@ const liveMemoryAsset = (eb: ExpressionBuilder<DB, 'memory_asset'>) =>
 class MemoryToAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getDeletes(options: SyncQueryOptions) {
-    return this.auditQuery('memory_asset_audit', options)
-      .select(['id', 'memoryId', 'assetId'])
-      .where('memoryId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
-      .stream();
+    return (
+      this.auditQuery('memory_asset_audit', options)
+        .select(['id', 'memoryId', 'assetId'])
+        // family fork: only ids of photos still live and listed (Timeline, Archive); the id of another member's
+        // trashed or hidden photo is never sent. A client drops an association with the photo itself.
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset.id', '=', 'memory_asset_audit.assetId')
+              .where('asset.deletedAt', 'is', null)
+              .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline]),
+          ),
+        )
+        .where('memoryId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
+        .stream()
+    );
   }
 
   cleanupAuditTable(daysAgo: number) {

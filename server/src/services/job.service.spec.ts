@@ -150,38 +150,58 @@ describe(JobService.name, () => {
     }
 
     describe('upload notifications', () => {
-      const run = async (deletedAt: Date | null) => {
-        const asset = AssetFactory.from({ deletedAt }).exif().build();
+      type Options = { deletedAt?: Date | null; trashedMeanwhile?: boolean; motion?: 'live' | 'trashed' };
+      const run = async ({ deletedAt = null, trashedMeanwhile = false, motion }: Options = {}) => {
+        const motionAsset = motion
+          ? AssetFactory.from({ deletedAt: motion === 'trashed' ? new Date() : null }).build()
+          : undefined;
+        const asset = AssetFactory.from({ deletedAt, livePhotoVideoId: motionAsset?.id ?? null })
+          .exif()
+          .build();
         mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        // read again right before sending: the photo may have been trashed since
+        mocks.asset.getByIds.mockImplementation((ids) =>
+          Promise.resolve(
+            ids.map((id) =>
+              id === asset.id ? { ...asset, deletedAt: trashedMeanwhile ? new Date() : asset.deletedAt } : motionAsset,
+            ) as never,
+          ),
+        );
         mocks.family.getMemberIds.mockResolvedValue([asset.ownerId]);
         mocks.job.run.mockResolvedValue(JobStatus.Success);
         await sut.onJobRun(QueueName.BackgroundTask, {
           name: JobName.AssetGenerateThumbnails,
           data: { id: asset.id, source: 'upload' },
         });
+        return asset;
       };
+      const sent = (event: string) =>
+        mocks.websocket.clientSend.mock.calls.filter(([name]) => name === event).map((call) => call[2] as any);
 
       it('announces a live upload', async () => {
-        await run(null);
-        expect(mocks.websocket.clientSend).toHaveBeenCalledWith(
-          'on_upload_success',
-          expect.anything(),
-          expect.anything(),
-        );
+        await run();
+        expect(sent('on_upload_success')).toHaveLength(1);
       });
 
-      it('announces nothing for a photo trashed meanwhile', async () => {
-        await run(new Date());
-        expect(mocks.websocket.clientSend).not.toHaveBeenCalledWith(
-          'on_upload_success',
-          expect.anything(),
-          expect.anything(),
-        );
-        expect(mocks.websocket.clientSend).not.toHaveBeenCalledWith(
-          'AssetUploadReadyV2',
-          expect.anything(),
-          expect.anything(),
-        );
+      it('announces nothing for a photo trashed before the worker ran', async () => {
+        await run({ deletedAt: new Date() });
+        expect(sent('on_upload_success')).toHaveLength(0);
+        expect(sent('AssetUploadReadyV2')).toHaveLength(0);
+      });
+
+      it('announces nothing for a photo trashed while the worker waited on queueing and recipients', async () => {
+        await run({ trashedMeanwhile: true });
+        expect(sent('on_upload_success')).toHaveLength(0);
+        expect(sent('AssetUploadReadyV2')).toHaveLength(0);
+      });
+
+      it('names a live motion file and leaves out a trashed one', async () => {
+        await run({ motion: 'live' });
+        expect(sent('on_upload_success')[0].livePhotoVideoId).not.toBeNull();
+        mocks.websocket.clientSend.mockClear();
+        await run({ motion: 'trashed' });
+        expect(sent('on_upload_success')[0].livePhotoVideoId).toBeNull();
+        expect(sent('AssetUploadReadyV2')[0]?.asset.livePhotoVideoId ?? null).toBeNull();
       });
     });
   });

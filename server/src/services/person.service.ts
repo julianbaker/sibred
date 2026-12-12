@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Insertable } from 'kysely';
-import { Chunked, OnJob } from 'src/decorators.js';
+import { OnJob } from 'src/decorators.js';
 import { BulkIdErrorReason, BulkIdResponseDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import {
@@ -264,7 +264,7 @@ export class PersonService extends BaseService {
       if (!face) {
         throw new BadRequestException('Invalid assetId for feature face or asset is offline');
       }
-      await this.personRepository.update(personGroupId, { faceAssetId: face.id });
+      await BaseService.create(FamilyPeopleService, this).changeCover(personGroupId, face.id);
       await this.jobRepository.queue({ name: JobName.PersonGenerateThumbnail, data: { personGroupId } });
     }
 
@@ -316,24 +316,36 @@ export class PersonService extends BaseService {
     await this.removeAllPeople(ids);
   }
 
-  @Chunked()
-  private async removeAllPeople(personGroupIds: string[]) {
+  private async removeAllPeople(personGroupIds: string[], options?: { onlyUnneeded?: boolean }) {
     if (personGroupIds.length === 0) {
-      return;
+      return [];
     }
 
-    const people = await this.personRepository.delete(personGroupIds);
+    const people: { personGroupId: string; thumbnailPath: string }[] = [];
+    for (let index = 0; index < personGroupIds.length; index += 5000) {
+      const chunk = personGroupIds.slice(index, index + 5000);
+      people.push(
+        ...(await (options ? this.personRepository.delete(chunk, options) : this.personRepository.delete(chunk))),
+      );
+    }
     await Promise.all(people.map((person) => this.storageRepository.unlink(person.thumbnailPath)));
-    this.logger.debug(`Deleted ${personGroupIds.length} people`);
+    this.logger.debug(`Deleted ${people.length} people`);
+    return people;
   }
 
   @OnJob({ name: JobName.PersonCleanup, queue: QueueName.BackgroundTask })
   async handlePersonCleanup(): Promise<JobStatus> {
     // a person nobody has written anything down about goes when their faces do; named people, ancestors and anyone
     // in the family tree stay, with their relations
-    const people = await this.personRepository.getAllWithoutFaces();
-    await this.removeAllPeople(people.map((person) => person.personGroupId));
+    // the repository checks each one again under lock, so a person edited meanwhile is kept
+    const candidates = await this.personRepository.getAllWithoutFaces();
+    const people = await this.removeAllPeople(
+      candidates.map((person) => person.personGroupId),
+      { onlyUnneeded: true },
+    );
     this.logger.debug(`Deleted ${people.length} people without faces`);
+    // and the person pictures nothing points to any more (a crop that was never stored)
+    await BaseService.create(FamilyPeopleService, this).deleteOrphanPictures();
 
     return JobStatus.Success;
   }

@@ -80,6 +80,18 @@ export class FamilyAccess {
     return !!row;
   }
 
+  /** A removed member: sign-in is locked, and nothing is written (comments, likes, deletes) in their name. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isRemoved(userId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('family_member')
+      .select('family_member.userId')
+      .where('family_member.userId', '=', userId)
+      .where('family_member.removedAt', 'is not', null)
+      .executeTakeFirst();
+    return !!row;
+  }
+
   /**
   Reading, viewing and downloading the family's photos, including a Live Photo's video half: every current member,
   whatever their role.

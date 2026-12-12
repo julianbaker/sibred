@@ -22,6 +22,7 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
+import { familyMaskMotionIds } from 'src/family/family-favorites.js';
 import { isSignInLocked } from 'src/family/family-membership.js';
 import { EmailTemplate } from 'src/repositories/email.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
@@ -187,13 +188,15 @@ export class NotificationService extends BaseService {
     }
 
     const [asset] = await this.assetRepository.getByIdsWithAllRelationsButStacks([assetId], userId);
-    if (asset) {
-      this.websocketRepository.clientSend(
-        'on_asset_update',
-        userId,
-        mapAsset(asset, { auth: { user: { id: userId } } as AuthDto }),
-      );
+    if (!asset) {
+      return;
     }
+
+    // family fork: a motion file that can't be read is not named
+    const auth = { user: { id: userId } } as AuthDto;
+    const updated = mapAsset(asset, { auth });
+    await familyMaskMotionIds({ family: this.familyRepository }, auth, updated);
+    this.websocketRepository.clientSend('on_asset_update', userId, updated);
   }
 
   @OnEvent({ name: 'AssetRestoreAll' })
@@ -350,6 +353,11 @@ export class NotificationService extends BaseService {
       return JobStatus.Skipped;
     }
 
+    // family fork: an invitation revoked while the job waited tells the recipient nothing, not even in the app
+    if (!(await this.isOnAlbum(recipientId, id))) {
+      return JobStatus.Skipped;
+    }
+
     await this.sendAlbumLocalNotification(album, recipientId, NotificationType.AlbumInvite, senderName);
 
     const { emailNotifications } = getPreferences(recipient.metadata);
@@ -382,9 +390,7 @@ export class NotificationService extends BaseService {
         subject: `You have been added to a shared album - ${album.albumName}`,
         html,
         text,
-        albumCover: album.albumThumbnailAssetId
-          ? { albumId: album.id, assetId: album.albumThumbnailAssetId }
-          : undefined,
+        albumId: album.id,
       },
     });
 
@@ -449,9 +455,7 @@ export class NotificationService extends BaseService {
         subject: `New media has been added to an album - ${album.albumName}`,
         html,
         text,
-        albumCover: album.albumThumbnailAssetId
-          ? { albumId: album.id, assetId: album.albumThumbnailAssetId }
-          : undefined,
+        albumId: album.id,
       },
     });
 
@@ -470,14 +474,25 @@ export class NotificationService extends BaseService {
       return JobStatus.Skipped;
     }
 
+    // family fork: a mail that stored its attachment's file path was written before covers were resolved at sending
+    // time: it can't be authorized, so it is discarded
+    if (data.imageAttachments) {
+      return JobStatus.Skipped;
+    }
+
     // family fork: the mail waits in the queue; an album made private, a member removed or a cover trashed since is
     // settled now, not when the mail was written
-    let imageAttachments = data.imageAttachments;
-    if (data.albumCover) {
-      if (!data.recipientId || !(await this.isOnAlbum(data.recipientId, data.albumCover.albumId))) {
+    let imageAttachments: EmailImageAttachment[] | undefined;
+    if (data.albumId) {
+      if (!data.recipientId || !(await this.isOnAlbum(data.recipientId, data.albumId))) {
         return JobStatus.Skipped;
       }
-      const attachment = await this.getAlbumThumbnailAttachment({ albumThumbnailAssetId: data.albumCover.assetId });
+      await this.albumRepository.updateThumbnails();
+      const album = await this.albumRepository.getById(data.albumId);
+      if (!album) {
+        return JobStatus.Skipped;
+      }
+      const attachment = await this.getAlbumThumbnailAttachment(album);
       imageAttachments = attachment ? [attachment] : undefined;
     }
 

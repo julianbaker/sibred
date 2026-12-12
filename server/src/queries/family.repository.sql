@@ -441,6 +441,19 @@ where
   and "member"."removedAt" is null
   and "member"."userId" = any ($3::uuid[])
 
+-- FamilyRepository.getUnreadableMotionFiles
+select
+  "asset"."id",
+  "asset"."ownerId"
+from
+  "asset"
+where
+  "asset"."id" = any ($1::uuid[])
+  and (
+    "asset"."deletedAt" is not null
+    or "asset"."visibility" = $2
+  )
+
 -- FamilyRepository.getFavoriteAssetIds
 select
   "assetId"
@@ -1254,6 +1267,8 @@ with
       )
       -- lock the row first: after waiting for a picture job's write, the path read (and so reported for deletion)
       -- is the one that is cleared, not the one before the write
+    order by
+      p."personGroupId"
     for update of
       p
   ),
