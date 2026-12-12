@@ -272,22 +272,26 @@ with
           "user"."id"
         from
           "user"
+          inner join "family_member" on "family_member"."userId" = "user"."id"
         where
           "user"."clusterGroupId" = $2
       )
       and "asset"."deletedAt" is null
-      and "asset_face"."sourceType" != $3
+      and "asset"."visibility" in ($3, $4)
+      and "asset_face"."deletedAt" is null
+      and "asset_face"."isVisible" = $5
+      and "asset_face"."sourceType" != $6
     order by
       "distance"
     limit
-      $4
+      $7
   )
 select
   *
 from
   "cte"
 where
-  "cte"."distance" <= $5
+  "cte"."distance" <= $8
 rollback
 
 -- SearchRepository.searchPlaces

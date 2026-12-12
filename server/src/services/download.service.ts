@@ -23,7 +23,7 @@ export class DownloadService extends BaseService {
     if (dto.assetIds) {
       const assetIds = dto.assetIds;
       await this.requireAccess({ auth, permission: Permission.AssetDownload, ids: assetIds });
-      assets = this.downloadRepository.downloadAssetIds(assetIds);
+      assets = this.downloadRepository.downloadAssetIds(assetIds, auth.user.id);
     } else if (dto.albumId) {
       const albumId = dto.albumId;
       await this.requireAccess({ auth, permission: Permission.AlbumDownload, ids: [albumId] });
@@ -31,7 +31,7 @@ export class DownloadService extends BaseService {
     } else if (dto.userId) {
       const userId = dto.userId;
       await this.requireAccess({ auth, permission: Permission.TimelineDownload, ids: [userId] });
-      assets = this.downloadRepository.downloadUserId(userId);
+      assets = this.downloadRepository.downloadUserId(userId, auth.user.id);
     } else {
       throw new BadRequestException('assetIds, albumId, or userId is required');
     }
@@ -65,7 +65,7 @@ export class DownloadService extends BaseService {
     }
 
     if (motionIds.size > 0) {
-      const motionAssets = this.downloadRepository.downloadMotionAssetIds([...motionIds]);
+      const motionAssets = this.downloadRepository.downloadMotionAssetIds([...motionIds], auth.user.id);
       for await (const motionAsset of motionAssets) {
         if (StorageCore.isAndroidMotionPath(motionAsset.originalPath) && !preferences.download.includeEmbeddedVideos) {
           continue;

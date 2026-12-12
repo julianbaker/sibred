@@ -406,6 +406,27 @@ describe('changing a cover', () => {
     expect(await family.setPersonCover(id, a.faceId)).toBe('');
     expect(await person(id)).toEqual({ faceAssetId: a.faceId, thumbnailPath: '/a.jpeg' });
   });
+
+  it('a repair fills an empty cover but never replaces one a member picked meanwhile', async () => {
+    const { ctx } = setup(FamilyPeopleService as never);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const family = ctx.get(FamilyRepository);
+    const id = await repo.createPerson(familyId, { name: 'Amy' });
+    const a = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+    const b = await addFace(ctx, { ownerId: admin.id, personGroupId: id });
+
+    // the repair found no cover; by the time it writes, a member has picked A
+    await family.setPersonCover(id, a.faceId);
+    await repo.update(id, { thumbnailPath: '/a.jpeg' });
+    expect(await family.setPersonCover(id, b.faceId, { onlyIfEmpty: true })).toBe('');
+    expect(await person(id)).toEqual({ faceAssetId: a.faceId, thumbnailPath: '/a.jpeg' });
+
+    // with no cover it does fill one
+    const empty = await repo.createPerson(familyId, { name: 'Bo' });
+    expect(await family.setPersonCover(empty, b.faceId, { onlyIfEmpty: true })).toBe('');
+    expect(await person(empty)).toEqual({ faceAssetId: b.faceId, thumbnailPath: '' });
+  });
 });
 
 describe('merge, delete and repair against a picture job', () => {
@@ -602,5 +623,37 @@ describe('a forced rebuild against a concurrent edit', () => {
     );
     expect(left).toEqual(expect.arrayContaining([named, starred]));
     expect(left).not.toContain(plain);
+  });
+  it('waits for a star that is being added and then keeps the person', async () => {
+    const { ctx } = setup(PersonService);
+    const { familyId, admin } = await newFamily(ctx);
+    const repo = ctx.get(PersonRepository);
+    const person = await repo.createPerson(familyId, {});
+
+    // the star is written but not yet committed when the cleanup starts
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let written!: () => void;
+    const inserted = new Promise<void>((resolve) => (written = resolve));
+    const starring = db.transaction().execute(async (trx) => {
+      await trx.insertInto('family_person_favorite').values({ userId: admin.id, personGroupId: person }).execute();
+      written();
+      await gate;
+    });
+    await inserted;
+
+    const cleaning = repo.delete([person], { onlyUnneeded: true });
+    // the cleanup is blocked on the star's lock; give it time to get there, then let the star commit
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await starring;
+
+    expect(await cleaning).toEqual([]);
+    const left = await db
+      .selectFrom('family_person')
+      .select('personGroupId')
+      .where('personGroupId', '=', person)
+      .executeTakeFirst();
+    expect(left).toBeDefined();
   });
 });

@@ -411,6 +411,7 @@ export const getMocks = () => {
   mocks.family.hasFamily.mockResolvedValue(false);
   mocks.family.hasUploads.mockResolvedValue(false);
   mocks.family.unclaimDeletion.mockResolvedValue();
+  mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set());
   mocks.family.startAdministrationDelete.mockResolvedValue('started');
   mocks.family.insertUploadChecked.mockImplementation(async (_userId, _checksum, _size, insert) => ({
     result: 'created',

@@ -1,4 +1,4 @@
-/* eslint-disable unicorn/no-await-expression-member, unicorn/consistent-function-scoping */
+/* eslint-disable unicorn/no-await-expression-member */
 import { Kysely } from 'kysely';
 import { AssetVisibility, JobName, SourceType } from 'src/enum.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
@@ -78,6 +78,7 @@ const newFamily = async ({ ctx, family }: Setup) => {
   await family.addMember(adminAuth, { userId: viewer.id, role: FamilyRole.Viewer });
   return {
     admin,
+    viewer,
     member,
     adminAuth,
     memberAuth: factory.auth({ user: member }),
@@ -122,6 +123,47 @@ beforeEach(async () => {
   await defaultDatabase.deleteFrom('family').execute();
   await defaultDatabase.deleteFrom('person_group').execute();
   await defaultDatabase.deleteFrom('partner').execute();
+});
+
+// two people who are both already "this is me" for an account, one of them with details and relations
+const newLinkedPair = async (setupResult: Setup) => {
+  const { ctx, sut } = setupResult;
+  const base = await newFamily(setupResult);
+  const { admin, member, memberAuth, amyId } = base;
+  const twin = await sut.create(memberAuth, { name: 'Amy B', bio: 'Loved the sea.', deathDate: '2020-01-01' });
+  const kid = await sut.create(memberAuth, { name: 'Kid' });
+  await sut.createRelation(memberAuth, { personId: twin.id, relatedPersonId: kid.id, type: RelationType.Parent });
+  const { asset } = await ctx.newAsset({ ownerId: admin.id });
+  await ctx.newAssetFace({ assetId: asset.id, personGroupId: twin.id });
+  await ctx.database
+    .updateTable('family_person')
+    .set({ linkedUserId: admin.id })
+    .where('personGroupId', '=', amyId)
+    .execute();
+  await ctx.database
+    .updateTable('family_person')
+    .set({ linkedUserId: member.id })
+    .where('personGroupId', '=', twin.id)
+    .execute();
+  return { ...base, twin, kid };
+};
+
+const familyState = async (ctx: Setup['ctx']) => ({
+  people: await ctx.database
+    .selectFrom('family_person')
+    .select(['personGroupId', 'name', 'bio', 'deathDate', 'birthDate', 'linkedUserId', 'updatedById'])
+    .orderBy('personGroupId')
+    .execute(),
+  relations: await ctx.database
+    .selectFrom('family_relation')
+    .select(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
+    .orderBy('id')
+    .execute(),
+  history: await ctx.database
+    .selectFrom('family_history')
+    .select('action')
+    .where('action', '=', 'person.merge')
+    .execute(),
 });
 
 describe(FamilyPeopleService.name, () => {
@@ -195,6 +237,46 @@ describe(FamilyPeopleService.name, () => {
       await expect(setupResult.sut.getAll(viewerAuth)).resolves.toHaveLength(1);
       await expect(setupResult.sut.update(viewerAuth, amyId, { bio: 'hello' })).rejects.toThrow('Viewers can look');
       await expect(setupResult.sut.create(viewerAuth, { name: 'Someone' })).rejects.toThrow('Viewers can look');
+    });
+
+    it('refuses a viewer every person and face change, even on their own photo, before anything changes', async () => {
+      const setupResult = setup();
+      const { ctx, stockPeople } = setupResult;
+      const { viewerAuth, viewer, amyId, adminAuth } = await newFamily(setupResult);
+      const other = await setupResult.sut.create(adminAuth, { name: 'Other' });
+      const { asset } = await ctx.newAsset({ ownerId: viewer.id });
+      const {
+        assetFace: { id: faceId },
+      } = await ctx.newAssetFace({ assetId: asset.id, personGroupId: amyId });
+      const refused = 'Viewers can look';
+
+      await expect(
+        stockPeople.createFace(viewerAuth, {
+          assetId: asset.id,
+          personId: amyId,
+          imageWidth: 100,
+          imageHeight: 100,
+          x: 1,
+          y: 1,
+          width: 10,
+          height: 10,
+        }),
+      ).rejects.toThrow(refused);
+      await expect(stockPeople.deleteFace(viewerAuth, faceId, { force: false })).rejects.toThrow(refused);
+      await expect(stockPeople.reassignFacesById(viewerAuth, other.id, { id: faceId })).rejects.toThrow(refused);
+      await expect(stockPeople.mergePeople(viewerAuth, { ids: [amyId, other.id] })).rejects.toThrow(refused);
+      await expect(stockPeople.deleteAll(viewerAuth, { ids: [other.id] })).rejects.toThrow(refused);
+      for (const dto of [{ name: 'x' }, { isHidden: true }, { birthDate: '2000-01-01' }, { color: '#ffffff' }]) {
+        await expect(stockPeople.update(viewerAuth, amyId, dto)).rejects.toThrow(refused);
+      }
+
+      const face = await ctx.database
+        .selectFrom('asset_face')
+        .select(['personGroupId', 'deletedAt'])
+        .where('id', '=', faceId)
+        .executeTakeFirstOrThrow();
+      expect(face).toEqual({ personGroupId: amyId, deletedAt: null });
+      expect(await getName(ctx, other.id)).toBe('Other');
     });
   });
 
@@ -627,48 +709,7 @@ describe(FamilyPeopleService.name, () => {
       expect(history).toEqual([expect.objectContaining({ entityId: amyId })]);
     });
 
-    // two people who are both already "this is me" for an account, one of them with details and relations
-    const newLinkedPair = async (setupResult: Setup) => {
-      const { ctx, sut } = setupResult;
-      const base = await newFamily(setupResult);
-      const { admin, member, memberAuth, amyId } = base;
-      const twin = await sut.create(memberAuth, { name: 'Amy B', bio: 'Loved the sea.', deathDate: '2020-01-01' });
-      const kid = await sut.create(memberAuth, { name: 'Kid' });
-      await sut.createRelation(memberAuth, { personId: twin.id, relatedPersonId: kid.id, type: RelationType.Parent });
-      const { asset } = await ctx.newAsset({ ownerId: admin.id });
-      await ctx.newAssetFace({ assetId: asset.id, personGroupId: twin.id });
-      await ctx.database
-        .updateTable('family_person')
-        .set({ linkedUserId: admin.id })
-        .where('personGroupId', '=', amyId)
-        .execute();
-      await ctx.database
-        .updateTable('family_person')
-        .set({ linkedUserId: member.id })
-        .where('personGroupId', '=', twin.id)
-        .execute();
-      return { ...base, twin, kid };
-    };
-
-    const familyState = async (ctx: Setup['ctx']) => ({
-      people: await ctx.database
-        .selectFrom('family_person')
-        .select(['personGroupId', 'name', 'bio', 'deathDate', 'birthDate', 'linkedUserId', 'updatedById'])
-        .orderBy('personGroupId')
-        .execute(),
-      relations: await ctx.database
-        .selectFrom('family_relation')
-        .select(['id', 'personGroupId', 'relatedPersonGroupId', 'type'])
-        .orderBy('id')
-        .execute(),
-      history: await ctx.database
-        .selectFrom('family_history')
-        .select('action')
-        .where('action', '=', 'person.merge')
-        .execute(),
-    });
-
-    it('leaves the family’s details, links, relations and history alone when the merge is refused', async () => {
+    it('leaves the family’s details, links, relations and history alone when the stock merge fails', async () => {
       const setupResult = setup();
       const { ctx, sut, stockPeople } = setupResult;
       const { adminAuth, memberAuth, amyId, twin, kid } = await newLinkedPair(setupResult);
@@ -703,7 +744,8 @@ describe(FamilyPeopleService.name, () => {
         expect.objectContaining({ personGroupId: amyId, relatedPersonGroupId: kid.id, type: RelationType.Parent }),
       ]);
       expect(state.history).toHaveLength(1);
-      expect((await sut.getAll(memberAuth)).map((person) => person.name).sort()).toEqual(['Amy', 'Kid']);
+      const remaining = await sut.getAll(memberAuth);
+      expect(remaining.map((person) => person.name).sort()).toEqual(['Amy', 'Kid']);
     });
 
     it('moves a merged person’s account link to a target that has none', async () => {

@@ -294,6 +294,27 @@ describe(FamilyPeopleService.name, () => {
       expect(values).toEqual(expect.objectContaining({ name: 'Zoe' }));
     });
 
+    it("keeps a color only a source has: the first in request order, and never over the target's own", async () => {
+      const [amy, zoe] = [newUuid(), newUuid()];
+      const run = async (targetColor: string | null) => {
+        const people = [
+          { ...(row(target) as object), name: 'T', color: targetColor },
+          { ...(row(amy) as object), name: 'Amy', color: '#111111' },
+          { ...(row(zoe) as object), name: 'Zoe', color: '#222222' },
+        ] as never[];
+        let values: unknown;
+        mocks.family.mergeFamilyPeople.mockImplementationOnce((_family, _target, _sources, build) => {
+          values = build(people as never, [], [amy, zoe]).values;
+          return Promise.resolve({ mergedIds: [amy, zoe], files: [] });
+        });
+        await sut.merge(auth, target, [zoe, amy]);
+        return values;
+      };
+
+      expect(await run(null)).toEqual(expect.objectContaining({ color: '#222222' }));
+      expect(await run('#abcdef')).not.toHaveProperty('color');
+    });
+
     it('records no merge when no source merged', async () => {
       mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [], files: [] });
       await expect(sut.merge(auth, target, [source])).resolves.toEqual([]);

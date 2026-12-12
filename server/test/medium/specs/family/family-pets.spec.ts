@@ -121,6 +121,54 @@ describe('pet faces and human faces', () => {
   });
 });
 
+describe('face matching only uses shared faces', () => {
+  it('never lets a Locked photo, a soft-deleted face or a hidden box be the nearest match', async () => {
+    const setupResult = setup();
+    const { ctx } = setupResult;
+    const { admin, clusterGroupId } = await newFamily(setupResult);
+    const embedding = newEmbedding();
+    const { asset: shared } = await ctx.newAsset({ ownerId: admin.id });
+    const { asset: locked } = await ctx.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Locked });
+    const { asset: trashed } = await ctx.newAsset({ ownerId: admin.id, deletedAt: new Date() });
+    const { asset: outsider } = await ctx.newUser().then(({ user }) => ctx.newAsset({ ownerId: user.id }));
+    const sharedFace = await addFace(ctx, shared.id, SourceType.MachineLearning, embedding);
+    const lockedFace = await addFace(ctx, locked.id, SourceType.MachineLearning, embedding);
+    const trashedFace = await addFace(ctx, trashed.id, SourceType.MachineLearning, embedding);
+    const outsiderFace = await addFace(ctx, outsider.id, SourceType.MachineLearning, embedding);
+    const deletedFace = await addFace(ctx, shared.id, SourceType.MachineLearning, embedding);
+    const hiddenFace = await addFace(ctx, shared.id, SourceType.MachineLearning, embedding);
+    await ctx.database.updateTable('asset_face').set({ deletedAt: new Date() }).where('id', '=', deletedFace).execute();
+    await ctx.database.updateTable('asset_face').set({ isVisible: false }).where('id', '=', hiddenFace).execute();
+
+    const found = await ctx
+      .get(SearchRepository)
+      .searchFaces({ clusterGroupId, embedding, maxDistance: 0.5, numResults: 10 });
+
+    expect(found.map((face) => face.id)).toEqual([sharedFace]);
+    expect([lockedFace, trashedFace, outsiderFace]).not.toContain(found[0]?.id);
+  });
+
+  it('skips a Locked pet face as a pet input and never lists it as ungrouped', async () => {
+    const setupResult = setup();
+    const { ctx } = setupResult;
+    const { admin, familyId } = await newFamily(setupResult);
+    const { asset: locked } = await ctx.newAsset({ ownerId: admin.id, visibility: AssetVisibility.Locked });
+    const { asset: shared } = await ctx.newAsset({ ownerId: admin.id });
+    const embedding = newEmbedding();
+    const lockedFace = await addFace(ctx, locked.id, SourceType.Pet, embedding);
+    const sharedFace = await addFace(ctx, shared.id, SourceType.Pet, embedding);
+    const repository = ctx.get(FamilyRepository);
+
+    const sharedInput = await repository.getPetFaceForGrouping(sharedFace);
+    const ungrouped = await repository.getUngroupedPetFaceIds(familyId);
+    expect(await repository.getPetFaceForGrouping(lockedFace)).toBeUndefined();
+    expect(sharedInput?.id).toBe(sharedFace);
+    expect(ungrouped.map((face) => face.id)).toEqual([sharedFace]);
+    // the database is shared between tests: leave no private pet face behind for the sweep's count
+    await ctx.database.deleteFrom('asset_face').where('id', 'in', [lockedFace, sharedFace]).execute();
+  });
+});
+
 describe('pets and private photos', () => {
   it('never scans a Locked photo, and removes pet faces from photos that became private', async () => {
     const setupResult = setup();

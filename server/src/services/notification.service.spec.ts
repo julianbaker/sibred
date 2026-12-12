@@ -402,7 +402,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumId: album.id,
+          albumMail: { kind: 'album-invite', version: 2, albumId: album.id },
         }),
       });
     });
@@ -436,7 +436,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumId: album.id,
+          albumMail: { kind: 'album-invite', version: 2, albumId: album.id },
         }),
       });
     });
@@ -472,7 +472,7 @@ describe(NotificationService.name, () => {
         name: JobName.SendMail,
         data: expect.objectContaining({
           subject: expect.stringContaining('You have been added to a shared album'),
-          albumId: album.id,
+          albumMail: { kind: 'album-invite', version: 2, albumId: album.id },
         }),
       });
     });
@@ -646,7 +646,7 @@ describe(NotificationService.name, () => {
         subject: '',
         text: '',
         to: '',
-        albumId: 'a',
+        albumMail: { kind: 'album-update' as const, version: 2 as const, albumId: 'a' },
       };
       const smtp = () => {
         mocks.systemMetadata.get.mockResolvedValue({
@@ -726,6 +726,31 @@ describe(NotificationService.name, () => {
           }),
         ).resolves.toBe(JobStatus.Skipped);
         expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+      });
+
+      it('discards album mail written by an older build, tagged or not, and still sends signup mail', async () => {
+        smtp();
+        access(true);
+        const legacy = { recipientId: 'r', html: '', text: '', to: '' };
+
+        for (const old of [
+          { ...legacy, subject: 'New media has been added to an album - Trip' },
+          { ...legacy, subject: 'You have been added to a shared album - Trip' },
+          { ...legacy, subject: 'x', albumCover: { albumId: 'a', assetId: 'c' } },
+          { ...legacy, subject: 'x', albumId: 'a' },
+          { ...legacy, subject: 'x', imageAttachments: [{ filename: 'f.jpg', path: '/p.jpg', cid: 'c' }] },
+          {
+            ...legacy,
+            subject: 'New media has been added to an album - Trip',
+            albumMail: { kind: 'album-update', version: 1, albumId: 'a' },
+          },
+        ]) {
+          await expect(sut.handleSendEmail(old as never)).resolves.toBe(JobStatus.Skipped);
+        }
+        expect(mocks.email.sendEmail).not.toHaveBeenCalled();
+
+        await expect(sut.handleSendEmail({ ...legacy, subject: 'Welcome to sibred' })).resolves.toBe(JobStatus.Success);
+        expect(mocks.email.sendEmail).toHaveBeenCalledTimes(1);
       });
 
       it('resolves the current cover, not the one at writing time', async () => {

@@ -1854,6 +1854,27 @@ export class FamilyRepository {
     return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
   }
 
+  /** Stack primaries readers can't read (trashed, Hidden or Locked), with their uploader. */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async getUnreadableStackPrimaries(assetIds: string[]): Promise<Map<string, string>> {
+    if (assetIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await this.db
+      .selectFrom('asset')
+      .select(['asset.id', 'asset.ownerId'])
+      .where('asset.id', '=', anyUuid(assetIds))
+      .where((eb) =>
+        eb.or([
+          eb('asset.deletedAt', 'is not', null),
+          eb('asset.visibility', 'in', [AssetVisibility.Locked, AssetVisibility.Hidden]),
+        ]),
+      )
+      .execute();
+    return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
+  }
+
   /** Personal favorites: which of these photos this user has marked. */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   async getFavoriteAssetIds(userId: string, assetIds: string[]): Promise<Set<string>> {
@@ -1876,19 +1897,19 @@ export class FamilyRepository {
   in its own table and would otherwise leave the photo's change record where it was.
   */
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID], true] })
-  async setFavorites(userId: string, assetIds: string[], isFavorite: boolean): Promise<void> {
+  async setFavorites(userId: string, assetIds: string[], isFavorite: boolean, db: Kysely<DB> = this.db): Promise<void> {
     if (assetIds.length === 0) {
       return;
     }
 
     const changed = isFavorite
-      ? await this.db
+      ? await db
           .insertInto('family_asset_favorite')
           .values(assetIds.map((assetId) => ({ userId, assetId })))
           .onConflict((oc) => oc.doNothing())
           .returning('assetId')
           .execute()
-      : await this.db
+      : await db
           .deleteFrom('family_asset_favorite')
           .where('userId', '=', userId)
           .where('assetId', '=', anyUuid(assetIds))
@@ -1897,7 +1918,7 @@ export class FamilyRepository {
 
     if (changed.length > 0) {
       // the asset's update trigger moves updatedAt and updateId; the values themselves are not changed
-      await this.db
+      await db
         .updateTable('asset')
         .set({ updatedAt: sql`now()` })
         .where('id', '=', anyUuid(changed.map(({ assetId }) => assetId)))
@@ -1962,24 +1983,30 @@ export class FamilyRepository {
 
   /**
   The family-wide feed. Entries about a photo the family no longer shares (trashed, Locked, hidden, or its
-  owner left) are left out: they carry its description, date and place.
+  owner left) are left out: they carry its description, date and place. So are entries that only name one: a
+  deleted comment keeps its text and photo id, a new cover keeps its photo id.
   */
   @GenerateSql({ params: [DummyValue.UUID, { take: 50, skip: 0 }] })
   getHistory(familyId: string, { take, skip }: { take: number; skip: number }) {
+    // the photo an entry is about or names: the entity itself, a comment's photo, a cover's photo
+    const photo = sql<string | null>`coalesce(
+      case when "family_history"."entityType" = 'asset' then "family_history"."entityId" end,
+      ("family_history"."before"->>'assetId')::uuid,
+      ("family_history"."after"->>'cover')::uuid
+    )`;
     return this.db
       .selectFrom('family_history')
       .selectAll()
       .where('familyId', '=', familyId)
       .where((eb) =>
         eb.or([
-          eb('entityType', '!=', 'asset'),
-          eb('entityId', 'is', null),
+          eb(photo, 'is', null),
           eb.exists(
             eb
               .selectFrom('asset')
               .innerJoin('family_member', 'family_member.userId', 'asset.ownerId')
               .select(sql`1`.as('one'))
-              .whereRef('asset.id', '=', 'family_history.entityId')
+              .where(sql`"asset"."id"`, '=', photo)
               .where('family_member.familyId', '=', familyId)
               .where('asset.deletedAt', 'is', null)
               .where('asset.visibility', 'in', [sql.lit(AssetVisibility.Timeline), sql.lit(AssetVisibility.Archive)]),
@@ -3131,8 +3158,10 @@ export class FamilyRepository {
   Sets the person's cover face. A picture belongs to the face it was cut from, so a new face clears the stored
   picture in the same statement (the thumbnail job cuts the new one, and nothing is served in between). Returns the
   picture file that was retired, which the caller deletes ('' when there was none or the face did not change).
+  With `onlyIfEmpty` the cover is set only while the person still has none, so a repair never replaces a face a
+  member picked after the repair looked.
   */
-  setPersonCover(personGroupId: string, faceId: string): Promise<string> {
+  setPersonCover(personGroupId: string, faceId: string, { onlyIfEmpty = false } = {}): Promise<string> {
     return this.db.transaction().execute(async (trx) => {
       const current = await trx
         .selectFrom('family_person')
@@ -3140,7 +3169,7 @@ export class FamilyRepository {
         .where('family_person.personGroupId', '=', personGroupId)
         .forUpdate()
         .executeTakeFirst();
-      if (!current || current.faceAssetId === faceId) {
+      if (!current || current.faceAssetId === faceId || (onlyIfEmpty && current.faceAssetId)) {
         return '';
       }
       await trx
@@ -3311,6 +3340,9 @@ export class FamilyRepository {
       .where('asset_face.id', '=', faceId)
       .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
       .where('asset_face.deletedAt', 'is', null)
+      .where('asset_face.isVisible', '=', true)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
       .executeTakeFirst();
   }
 
@@ -3327,7 +3359,9 @@ export class FamilyRepository {
       .where('asset_face.sourceType', '=', sql.lit(SourceType.Pet))
       .where('asset_face.personGroupId', 'is', null)
       .where('asset_face.deletedAt', 'is', null)
+      .where('asset_face.isVisible', '=', true)
       .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Timeline, AssetVisibility.Archive])
       .orderBy('asset.fileCreatedAt', 'asc')
       .execute();
   }

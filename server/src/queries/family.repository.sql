@@ -454,6 +454,19 @@ where
     or "asset"."visibility" = $2
   )
 
+-- FamilyRepository.getUnreadableStackPrimaries
+select
+  "asset"."id",
+  "asset"."ownerId"
+from
+  "asset"
+where
+  "asset"."id" = any ($1::uuid[])
+  and (
+    "asset"."deletedAt" is not null
+    or "asset"."visibility" in ($2, $3)
+  )
+
 -- FamilyRepository.getFavoriteAssetIds
 select
   "assetId"
@@ -511,8 +524,13 @@ from
 where
   "familyId" = $1
   and (
-    "entityType" != $2
-    or "entityId" is null
+    coalesce(
+      case
+        when "family_history"."entityType" = 'asset' then "family_history"."entityId"
+      end,
+      ("family_history"."before" ->> 'assetId')::uuid,
+      ("family_history"."after" ->> 'cover')::uuid
+    ) is null
     or exists (
       select
         1 as "one"
@@ -520,8 +538,14 @@ where
         "asset"
         inner join "family_member" on "family_member"."userId" = "asset"."ownerId"
       where
-        "asset"."id" = "family_history"."entityId"
-        and "family_member"."familyId" = $3
+        "asset"."id" = coalesce(
+          case
+            when "family_history"."entityType" = 'asset' then "family_history"."entityId"
+          end,
+          ("family_history"."before" ->> 'assetId')::uuid,
+          ("family_history"."after" ->> 'cover')::uuid
+        )
+        and "family_member"."familyId" = $2
         and "asset"."deletedAt" is null
         and "asset"."visibility" in ('timeline', 'archive')
     )
@@ -529,9 +553,9 @@ where
 order by
   "createdAt" desc
 limit
-  $4
+  $3
 offset
-  $5
+  $4
 
 -- FamilyRepository.getSharedAssetOwner
 select
@@ -1532,6 +1556,9 @@ where
   "asset_face"."id" = $1
   and "asset_face"."sourceType" = 'pet'
   and "asset_face"."deletedAt" is null
+  and "asset_face"."isVisible" = $2
+  and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
 
 -- FamilyRepository.getUngroupedPetFaceIds
 select
@@ -1545,6 +1572,8 @@ where
   "asset_face"."sourceType" = 'pet'
   and "asset_face"."personGroupId" is null
   and "asset_face"."deletedAt" is null
+  and "asset_face"."isVisible" = $2
   and "asset"."deletedAt" is null
+  and "asset"."visibility" in ($3, $4)
 order by
   "asset"."fileCreatedAt" asc

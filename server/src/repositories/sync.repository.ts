@@ -4,10 +4,10 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility, MemoryType } from 'src/enum.js';
-import { familyReadablePhoto } from 'src/family/family-access.js';
+import { albumReadable } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
 import type { SyncAck } from 'src/types.js';
-import { isFavoriteOf } from 'src/utils/database.js';
+import { isFavoriteOf, readableMotionId } from 'src/utils/database.js';
 
 export type SyncBackfillOptions = {
   nowId: string;
@@ -89,17 +89,6 @@ export class SyncRepository {
     this.userMetadata = new UserMetadataSync(this.db);
   }
 }
-
-/**
-Family fork: an album shares the photos in it with its members, but not what the family rule withholds: another
-member's trashed photo, a Locked one, or a Hidden video half with no readable still. Only for queries that have
-`asset` in scope.
-*/
-const albumReadable = (userId: string) => (eb: ExpressionBuilder<DB, 'asset'>) =>
-  eb.and([
-    eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', userId)]),
-    familyReadablePhoto(userId)(eb),
-  ]);
 
 /**
 family fork: `isFavorite` in sync is the requester's own favorite (see isFavoriteOf), never the owner's old flag
@@ -214,14 +203,6 @@ class AlbumSync extends BaseSync {
   }
 }
 
-/** family fork: a still names its motion file only while it is live and not Locked, unless the motion file is yours. */
-const readableMotionId = (userId: string) =>
-  sql<
-    string | null
-  >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and ((v."deletedAt" is null and v.visibility != 'locked') or v."ownerId" = ${userId}))`.as(
-    'livePhotoVideoId',
-  );
-
 class AlbumAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
   getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
@@ -326,16 +307,40 @@ class AlbumToAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getDeletes(options: SyncQueryOptions) {
     const userId = options.userId;
-    return this.auditQuery('album_asset_audit', options)
-      .select(['id', 'assetId', 'albumId'])
-      .where((eb) =>
-        eb(
-          'albumId',
-          'in',
-          eb.selectFrom('album_user').select(['album_user.albumId as id']).where('album_user.userId', '=', userId),
-        ),
-      )
-      .stream();
+    return (
+      this.auditQuery('album_asset_audit', options)
+        .select(['id', 'assetId', 'albumId'])
+        // family fork: only ids of photos the member can still read; another member's trashed, Locked or orphaned
+        // Hidden photo's id is never sent. A client drops an association with the photo itself.
+        .where((eb) =>
+          eb.or([
+            // a photo that is gone for good has nothing left to protect
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('asset')
+                  .select(sql.lit(1).as('one'))
+                  .whereRef('asset.id', '=', 'album_asset_audit.assetId'),
+              ),
+            ),
+            eb.exists(
+              eb
+                .selectFrom('asset')
+                .select(sql.lit(1).as('one'))
+                .whereRef('asset.id', '=', 'album_asset_audit.assetId')
+                .where(albumReadable(userId)),
+            ),
+          ]),
+        )
+        .where((eb) =>
+          eb(
+            'albumId',
+            'in',
+            eb.selectFrom('album_user').select(['album_user.albumId as id']).where('album_user.userId', '=', userId),
+          ),
+        )
+        .stream()
+    );
   }
 
   cleanupAuditTable(daysAgo: number) {
@@ -421,6 +426,7 @@ class AssetSync extends BaseSync {
   getUpserts(options: SyncQueryOptions) {
     return this.upsertQuery('asset', options)
       .select(columns.syncAsset)
+      .select(readableMotionId(options.userId))
       .select((eb) => isFavoriteOf(eb, options.userId).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', '=', options.userId)
@@ -537,14 +543,25 @@ class MemoryToAssetSync extends BaseSync {
         // family fork: only ids of photos still live and listed (Timeline, Archive); the id of another member's
         // trashed or hidden photo is never sent. A client drops an association with the photo itself.
         .where((eb) =>
-          eb.exists(
-            eb
-              .selectFrom('asset')
-              .select(sql.lit(1).as('one'))
-              .whereRef('asset.id', '=', 'memory_asset_audit.assetId')
-              .where('asset.deletedAt', 'is', null)
-              .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline]),
-          ),
+          eb.or([
+            // a photo that is gone for good has nothing left to protect
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('asset')
+                  .select(sql.lit(1).as('one'))
+                  .whereRef('asset.id', '=', 'memory_asset_audit.assetId'),
+              ),
+            ),
+            eb.exists(
+              eb
+                .selectFrom('asset')
+                .select(sql.lit(1).as('one'))
+                .whereRef('asset.id', '=', 'memory_asset_audit.assetId')
+                .where('asset.deletedAt', 'is', null)
+                .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline]),
+            ),
+          ]),
         )
         .where('memoryId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
         .stream()

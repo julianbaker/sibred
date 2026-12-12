@@ -279,10 +279,14 @@ export interface IEmailJob {
   text: string;
   imageAttachments?: EmailImageAttachment[];
   /**
-  family fork: set on every album mail. The recipient's access to the album is rechecked and the current cover is
-  resolved when the mail is sent, never when it was written.
+  family fork: set on every album mail (version 2). The recipient's access to the album is rechecked and the
+  current cover is resolved when the mail is sent, never when it was written. An album mail without this tag was
+  queued by an older build and is discarded.
   */
-  albumId?: string;
+  albumMail?: { kind: 'album-invite' | 'album-update'; version: 2; albumId: string };
+  /** Older builds: the cover or its file path was stored in the job. Never sent. */
+  albumCover?: unknown;
+  albumId?: unknown;
 }
 
 export interface INotifySignupJob extends IEntityJob {

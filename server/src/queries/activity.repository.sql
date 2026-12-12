@@ -26,6 +26,42 @@ from
 where
   "activity"."albumId" = $1
   and "asset"."deletedAt" is null
+  and (
+    "asset"."id" is null
+    or (
+      (
+        "asset"."deletedAt" is null
+        or "asset"."ownerId" = $2
+      )
+      and (
+        "asset"."ownerId" = $3
+        or not exists (
+          select
+            1 as "one"
+          from
+            "family_member" as "uploader"
+          where
+            "uploader"."userId" = "asset"."ownerId"
+        )
+        or (
+          "asset"."visibility" in ($4, $5)
+          or (
+            "asset"."visibility" = $6
+            and exists (
+              select
+                1 as "one"
+              from
+                "asset" as "still"
+              where
+                "still"."livePhotoVideoId" = "asset"."id"
+                and "still"."deletedAt" is null
+                and "still"."visibility" in ($7, $8)
+            )
+          )
+        )
+      )
+    )
+  )
 order by
   "activity"."createdAt" asc
 
@@ -84,4 +120,40 @@ where
       and "asset"."visibility" != 'locked'
     )
     or "asset"."id" is null
+  )
+  and (
+    "asset"."id" is null
+    or (
+      (
+        "asset"."deletedAt" is null
+        or "asset"."ownerId" = $5
+      )
+      and (
+        "asset"."ownerId" = $6
+        or not exists (
+          select
+            1 as "one"
+          from
+            "family_member" as "uploader"
+          where
+            "uploader"."userId" = "asset"."ownerId"
+        )
+        or (
+          "asset"."visibility" in ($7, $8)
+          or (
+            "asset"."visibility" = $9
+            and exists (
+              select
+                1 as "one"
+              from
+                "asset" as "still"
+              where
+                "still"."livePhotoVideoId" = "asset"."id"
+                and "still"."deletedAt" is null
+                and "still"."visibility" in ($10, $11)
+            )
+          )
+        )
+      )
+    )
   )

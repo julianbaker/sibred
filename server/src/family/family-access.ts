@@ -60,6 +60,17 @@ export const familyReadablePhoto = (viewerId: string) => (eb: ExpressionBuilder<
   ]);
 
 /**
+Family fork: an album shares the photos in it with its members, but not what the family rule withholds: another
+member's trashed photo, a Locked one, or a Hidden video half with no readable still. Only for queries that have
+`asset` in scope.
+*/
+export const albumReadable = (userId: string) => (eb: ExpressionBuilder<DB, 'asset'>) =>
+  eb.and([
+    eb.or([eb('asset.deletedAt', 'is', null), eb('asset.ownerId', '=', userId)]),
+    familyReadablePhoto(userId)(eb),
+  ]);
+
+/**
 Access checks that let family members act on each other's photos. `asset.ownerId` means "uploaded by": it no
 longer decides who can SEE a photo. Every current member reads every live, non-Locked photo uploaded by anyone in
 the family (the uploader may be a removed member); writes go by role. Stock checks still grant the uploader.

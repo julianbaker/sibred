@@ -150,22 +150,13 @@ describe(JobService.name, () => {
     }
 
     describe('upload notifications', () => {
-      type Options = { deletedAt?: Date | null; trashedMeanwhile?: boolean; motion?: 'live' | 'trashed' };
-      const run = async ({ deletedAt = null, trashedMeanwhile = false, motion }: Options = {}) => {
-        const motionAsset = motion
-          ? AssetFactory.from({ deletedAt: motion === 'trashed' ? new Date() : null }).build()
-          : undefined;
-        const asset = AssetFactory.from({ deletedAt, livePhotoVideoId: motionAsset?.id ?? null })
-          .exif()
-          .build();
+      type Options = { deletedAt?: Date | null; trashedMeanwhile?: boolean };
+      const run = async ({ deletedAt = null, trashedMeanwhile = false }: Options = {}) => {
+        const asset = AssetFactory.from({ deletedAt }).exif().build();
         mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
-        // read again right before sending: the photo may have been trashed since
-        mocks.asset.getByIds.mockImplementation((ids) =>
-          Promise.resolve(
-            ids.map((id) =>
-              id === asset.id ? { ...asset, deletedAt: trashedMeanwhile ? new Date() : asset.deletedAt } : motionAsset,
-            ) as never,
-          ),
+        // the one final read right before sending: nothing once the photo was trashed
+        mocks.asset.getForUploadEvent.mockResolvedValue(
+          (trashedMeanwhile || deletedAt ? undefined : { ...asset, livePhotoVideoId: null }) as never,
         );
         mocks.family.getMemberIds.mockResolvedValue([asset.ownerId]);
         mocks.job.run.mockResolvedValue(JobStatus.Success);
@@ -178,9 +169,11 @@ describe(JobService.name, () => {
       const sent = (event: string) =>
         mocks.websocket.clientSend.mock.calls.filter(([name]) => name === event).map((call) => call[2] as any);
 
-      it('announces a live upload', async () => {
-        await run();
+      it('announces a live upload, both events from the one final read', async () => {
+        const asset = await run();
         expect(sent('on_upload_success')).toHaveLength(1);
+        expect(sent('AssetUploadReadyV2')).toHaveLength(1);
+        expect(mocks.asset.getForUploadEvent).toHaveBeenCalledWith(asset.id);
       });
 
       it('announces nothing for a photo trashed before the worker ran', async () => {
@@ -195,13 +188,92 @@ describe(JobService.name, () => {
         expect(sent('AssetUploadReadyV2')).toHaveLength(0);
       });
 
-      it('names a live motion file and leaves out a trashed one', async () => {
-        await run({ motion: 'live' });
-        expect(sent('on_upload_success')[0].livePhotoVideoId).not.toBeNull();
-        mocks.websocket.clientSend.mockClear();
-        await run({ motion: 'trashed' });
-        expect(sent('on_upload_success')[0].livePhotoVideoId).toBeNull();
-        expect(sent('AssetUploadReadyV2')[0]?.asset.livePhotoVideoId ?? null).toBeNull();
+      it('sends the metadata as it is at the final read, not as the worker first saw it', async () => {
+        const asset = AssetFactory.from().exif().build();
+        mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        mocks.asset.getForUploadEvent.mockResolvedValue({ ...asset, originalFileName: 'renamed.jpg' } as never);
+        mocks.family.getMemberIds.mockResolvedValue([asset.ownerId]);
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetGenerateThumbnails,
+          data: { id: asset.id, source: 'upload' },
+        });
+        expect(sent('on_upload_success')[0].originalFileName).toBe('renamed.jpg');
+        expect(sent('AssetUploadReadyV2')[0].asset.originalFileName).toBe('renamed.jpg');
+      });
+    });
+
+    describe('upload notifications and favorites in a family', () => {
+      const upload = async (rawFlag: boolean, bookmarked: boolean) => {
+        const asset = AssetFactory.from({ isFavorite: rawFlag }).exif().build();
+        mocks.asset.getByIdsWithAllRelationsButStacks.mockResolvedValue([asset] as never);
+        mocks.asset.getForUploadEvent.mockResolvedValue({ ...asset, livePhotoVideoId: null } as never);
+        mocks.family.getMembership.mockResolvedValue({ familyId: 'f', clusterGroupId: 'cg', role: 'member' } as never);
+        mocks.family.getMemberIds.mockResolvedValue([asset.ownerId, 'peer-id']);
+        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set(bookmarked ? [asset.id] : []));
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetGenerateThumbnails,
+          data: { id: asset.id, source: 'upload' },
+        });
+        const ready = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'AssetUploadReadyV2');
+        const upload = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'on_upload_success');
+        return { asset, ready, upload };
+      };
+
+      it('sends the uploader their own bookmark and everyone else false', async () => {
+        const { asset, ready } = await upload(false, true);
+        const toOwner = ready.find(([, to]) => to === asset.ownerId);
+        const toPeers = ready.find(([, to]) => Array.isArray(to));
+        expect((toOwner?.[2] as any).asset.isFavorite).toBe(true);
+        expect(toPeers?.[1]).toEqual(['peer-id']);
+        expect((toPeers?.[2] as any).asset.isFavorite).toBe(false);
+      });
+
+      it('never sends the flag on the photo itself', async () => {
+        const { ready, upload: legacy } = await upload(true, false);
+        expect(ready.map((call) => (call[2] as any).asset.isFavorite)).toEqual([false, false]);
+        expect(legacy.map((call) => (call[2] as any).isFavorite)).toEqual([false]);
+      });
+    });
+
+    describe('edit notifications favorites in a family', () => {
+      it('sends the owner their own bookmark, not the flag on the photo', async () => {
+        const asset = AssetFactory.from({ isFavorite: true }).build();
+        mocks.asset.getById.mockResolvedValue(asset as never);
+        mocks.asset.getByIds.mockResolvedValue([] as never);
+        mocks.assetEdit.getWithSyncInfo.mockResolvedValue([]);
+        mocks.family.getFavoriteAssetIds.mockResolvedValue(new Set());
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetEditThumbnailGeneration,
+          data: { id: asset.id },
+        });
+
+        const sentEdit = mocks.websocket.clientSend.mock.calls.filter(([name]) => name === 'AssetEditReadyV2');
+        expect(sentEdit).toHaveLength(1);
+        expect((sentEdit[0][2] as any).asset.isFavorite).toBe(false);
+        expect(mocks.family.getFavoriteAssetIds).toHaveBeenCalledWith(asset.ownerId, [asset.id]);
+      });
+    });
+
+    describe('edit notifications', () => {
+      it('leaves out a motion file another uploader’s still can not read', async () => {
+        const motion = AssetFactory.from({ deletedAt: new Date() }).build();
+        const asset = AssetFactory.from({ livePhotoVideoId: motion.id }).build();
+        mocks.asset.getById.mockResolvedValue(asset as never);
+        mocks.asset.getByIds.mockResolvedValue([motion] as never);
+        mocks.assetEdit.getWithSyncInfo.mockResolvedValue([]);
+        mocks.job.run.mockResolvedValue(JobStatus.Success);
+
+        await sut.onJobRun(QueueName.BackgroundTask, {
+          name: JobName.AssetEditThumbnailGeneration,
+          data: { id: asset.id },
+        });
+
+        const call = mocks.websocket.clientSend.mock.calls.find(([name]) => name === 'AssetEditReadyV2')!;
+        expect((call[2] as any).asset.livePhotoVideoId).toBeNull();
       });
     });
   });

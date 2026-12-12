@@ -242,6 +242,57 @@ describe('an upload is finished when it becomes visible', () => {
     expect(await usageOf(first.id)).toBe(4000);
   });
 
+  it('commits the uploader’s favorite with the photo, and the upload event reads the finished photo', async () => {
+    const s = setup();
+    const { firstAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+
+    const created = await s.sut.uploadAsset(
+      firstAuth,
+      { fileModifiedAt: new Date(), fileCreatedAt: new Date(), assetData: Buffer.from('x'), isFavorite: true },
+      mediumFactory.uploadFile({ checksum, size: 900 }),
+    );
+
+    const row = await defaultDatabase
+      .selectFrom('asset')
+      .select('isFavorite')
+      .where('id', '=', created.id)
+      .executeTakeFirstOrThrow();
+    expect(row.isFavorite).toBe(false);
+    const bookmarks = await defaultDatabase
+      .selectFrom('family_asset_favorite')
+      .select('userId')
+      .where('assetId', '=', created.id)
+      .execute();
+    expect(bookmarks).toEqual([{ userId: first.id }]);
+    // the event read is of the finished photo: size and all
+    const event = await s.ctx.get(AssetRepository).getForUploadEvent(created.id);
+    expect(Number(event?.exifInfo?.fileSizeInByte)).toBe(900);
+  });
+
+  it('leaves no bookmark behind either when the insert fails', async () => {
+    const s = setup();
+    const { firstAuth, first } = await newFamily(s);
+    const checksum = randomBytes(20);
+    vi.spyOn(s.ctx.get(AssetRepository), 'upsertExif').mockRejectedValueOnce(new Error('disk full'));
+
+    await expect(
+      s.sut.uploadAsset(
+        firstAuth,
+        { fileModifiedAt: new Date(), fileCreatedAt: new Date(), assetData: Buffer.from('x'), isFavorite: true },
+        mediumFactory.uploadFile({ checksum, size: 900 }),
+      ),
+    ).rejects.toThrow('disk full');
+
+    expect(
+      await defaultDatabase
+        .selectFrom('family_asset_favorite')
+        .select('assetId')
+        .where('userId', '=', first.id)
+        .execute(),
+    ).toEqual([]);
+  });
+
   it('leaves no photo behind, so nobody is pointed at one, when a step of the insert fails', async () => {
     const s = setup();
     const { firstAuth, secondAuth, first, second } = await newFamily(s);

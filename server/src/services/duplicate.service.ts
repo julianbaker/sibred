@@ -211,7 +211,13 @@ export class DuplicateService extends BaseService {
         await this.jobRepository.queueAll(idsToKeep.map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
       }
 
-      await this.assetRepository.updateAll(idsToKeep, { duplicateId: null, ...assetUpdate });
+      // family fork: favorites are personal bookmarks; the keeper takes the caller's bookmark from any in the group
+      const { isFavorite: _, ...others } = assetUpdate;
+      const marked = await this.familyRepository.getFavoriteAssetIds(auth.user.id, [...groupAssetIds]);
+      if (marked.size > 0) {
+        await this.familyRepository.setFavorites(auth.user.id, idsToKeep, true);
+      }
+      await this.assetRepository.updateAll(idsToKeep, { duplicateId: null, ...others });
     } else if (idsToKeep.length > 0) {
       await this.assetRepository.updateAll(idsToKeep, { duplicateId: null });
     }

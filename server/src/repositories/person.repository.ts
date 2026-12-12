@@ -217,9 +217,10 @@ export class PersonRepository {
 
   /**
   Deletes people (their person group, relations and stars go with them); returns the picture files to remove. Their
-  rows are locked in id order first (the same order a merge and a cover repair use), so the path returned is the one
-  stored at the moment of deletion, not the one before a picture job replaced it. With `onlyUnneeded` the rows are
-  checked again once locked, so a person someone just named, starred or hid is never deleted.
+  rows are locked in id order first (the same order a merge and a cover repair use), then their person_group rows, so
+  the path returned is the one stored at the moment of deletion, not the one before a picture job replaced it. With
+  `onlyUnneeded` eligibility is checked in a fresh statement once both locks are held, so a person someone just
+  named, starred or hid is never deleted.
   */
   @GenerateSql({ params: [[DummyValue.UUID]] })
   delete(
@@ -231,13 +232,33 @@ export class PersonRepository {
     }
 
     return this.db.transaction().execute(async (trx) => {
-      const locked = trx
+      // lock in the order a merge does: the family_person rows by id, then their person_group rows. A star or a
+      // relation being added takes a share lock on the person_group row, so once it is ours nothing new can land.
+      const rows = await trx
         .selectFrom('family_person')
-        .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+        .select('family_person.personGroupId')
         .where('family_person.personGroupId', 'in', personGroupIds)
         .orderBy('family_person.personGroupId')
-        .forUpdate();
-      const people = await (onlyUnneeded ? withoutFaces(locked) : locked).execute();
+        .forUpdate()
+        .execute();
+      if (rows.length === 0) {
+        return [];
+      }
+      const ids = rows.map((row) => row.personGroupId);
+      await trx
+        .selectFrom('person_group')
+        .select('person_group.id')
+        .where('person_group.id', 'in', ids)
+        .orderBy('person_group.id')
+        .forUpdate()
+        .execute();
+
+      // a fresh statement, so it sees everything committed while we waited for the locks
+      const selected = trx
+        .selectFrom('family_person')
+        .select(['family_person.personGroupId', 'family_person.thumbnailPath'])
+        .where('family_person.personGroupId', 'in', ids);
+      const people = await (onlyUnneeded ? withoutFaces(selected) : selected).execute();
       if (people.length > 0) {
         await trx
           .deleteFrom('person_group')
@@ -492,7 +513,7 @@ export class PersonRepository {
   getFaceForFacialRecognitionJob(id: string) {
     return this.db
       .selectFrom('asset_face')
-      .select(['asset_face.id', 'asset_face.personGroupId', 'asset_face.sourceType'])
+      .select(['asset_face.id', 'asset_face.personGroupId', 'asset_face.sourceType', 'asset_face.isVisible'])
       .select((eb) =>
         jsonObjectFrom(
           eb

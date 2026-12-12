@@ -37,7 +37,12 @@ import {
   Permission,
   QueueName,
 } from 'src/enum.js';
-import { familyApplyFavorites, familyMaskMotionIds, familySetFavorite } from 'src/family/family-favorites.js';
+import {
+  familyApplyFavorites,
+  familyMaskMotionIds,
+  familyMaskStackSummaries,
+  familySetFavorite,
+} from 'src/family/family-favorites.js';
 import { requireNotLocked } from 'src/family/family-membership.js';
 import { familyBeforeAssetUpdate, familySplitAssetDelete } from 'src/family/family-owner-fields.js';
 import { FamilyPeopleService } from 'src/family/family-people.service.js';
@@ -91,6 +96,7 @@ export class AssetService extends BaseService {
     const dto = mapAsset(asset, { withStack: true, auth });
     // family fork: a motion file that can't be read is not named
     await familyMaskMotionIds({ family: this.familyRepository }, auth, dto);
+    await familyMaskStackSummaries({ family: this.familyRepository }, auth, dto);
     return dto;
   }
 
@@ -303,7 +309,10 @@ export class AssetService extends BaseService {
     }
 
     if (favorite) {
-      await this.assetRepository.update({ id: targetId, isFavorite: sourceAsset.isFavorite });
+      // family fork: the caller's own bookmark carries over, not a shared flag
+      const bookmarks = await this.familyRepository.getFavoriteAssetIds(auth.user.id, [sourceId]);
+      const marked = bookmarks.has(sourceId);
+      await this.familyRepository.setFavorites(auth.user.id, [targetId], marked);
     }
 
     if (sidecar) {

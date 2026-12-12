@@ -2,7 +2,7 @@
 import { Kysely, sql } from 'kysely';
 import request from 'supertest';
 import { ReactionType } from 'src/dtos/activity.dto.js';
-import { AlbumUserRole, Permission } from 'src/enum.js';
+import { AlbumUserRole, AssetVisibility, Permission } from 'src/enum.js';
 import { FamilyAlbumController } from 'src/family/family-album.controller.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { FamilyFeedService } from 'src/family/family-feed.service.js';
@@ -450,6 +450,27 @@ describe('albums in a family', () => {
           [third, f.ann.id],
         ]),
       );
+    });
+
+    it("doesn't list a photo an editor added once its uploader has locked it", async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const first = await photo(s, f.ann.id);
+      const albumId = await createAlbum(s, f.annAuth, [first]);
+      await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
+      const annsLater = await photo(s, f.ann.id);
+      const bobs = await photo(s, f.bob.id);
+      await s.albums.addAssets(f.bobAuth, albumId, { ids: [annsLater, bobs] });
+      expect((await s.familyAlbums.get(f.bobAuth, albumId)).removableAssetIds.toSorted()).toEqual(
+        [annsLater, bobs].toSorted(),
+      );
+
+      await defaultDatabase
+        .updateTable('asset')
+        .set({ visibility: AssetVisibility.Locked })
+        .where('id', '=', annsLater)
+        .execute();
+      expect((await s.familyAlbums.get(f.bobAuth, albumId)).removableAssetIds).toEqual([bobs]);
     });
 
     it('an editor removes only the photos they added; the owner removes any', async () => {

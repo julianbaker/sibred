@@ -380,8 +380,13 @@ describe(DuplicateService.name, () => {
         const { user } = await ctx.newUser();
         const duplicateId = factory.uuid();
 
-        const keeper = await newDuplicateAsset(ctx, { ownerId: user.id, duplicateId, isFavorite: false });
-        const trashed = await newDuplicateAsset(ctx, { ownerId: user.id, duplicateId, isFavorite: true });
+        const keeper = await newDuplicateAsset(ctx, { ownerId: user.id, duplicateId });
+        const trashed = await newDuplicateAsset(ctx, { ownerId: user.id, duplicateId });
+        // family fork: favorites are the member's own bookmarks, not a flag on the photo
+        await ctx.database
+          .insertInto('family_asset_favorite')
+          .values({ userId: user.id, assetId: trashed.id })
+          .execute();
 
         const auth = factory.auth({ user: { id: user.id } });
         expectSuccess(
@@ -391,10 +396,14 @@ describe(DuplicateService.name, () => {
           duplicateId,
         );
 
-        await expect(ctx.get(AssetRepository).getById(keeper.id)).resolves.toMatchObject({
-          isFavorite: true,
-          duplicateId: null,
-        });
+        await expect(ctx.get(AssetRepository).getById(keeper.id)).resolves.toMatchObject({ duplicateId: null });
+        const bookmark = await ctx.database
+          .selectFrom('family_asset_favorite')
+          .select('assetId')
+          .where('userId', '=', user.id)
+          .where('assetId', '=', keeper.id)
+          .executeTakeFirst();
+        expect(bookmark).toBeDefined();
       });
 
       it('should merge the most restrictive visibility into the keeper', async () => {

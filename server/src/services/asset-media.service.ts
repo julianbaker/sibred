@@ -241,7 +241,8 @@ export class AssetMediaService extends BaseService {
               localDateTime: dto.fileCreatedAt,
 
               type: mimeTypes.assetType(file.originalPath),
-              isFavorite: dto.isFavorite,
+              // family fork: favorites are personal, kept apart from the photo (below), never on the shared flag
+              isFavorite: false,
               duration: dto.duration || null,
               visibility: dto.visibility ?? AssetVisibility.Timeline,
               livePhotoVideoId: dto.livePhotoVideoId,
@@ -249,6 +250,10 @@ export class AssetMediaService extends BaseService {
             },
             trx,
           );
+          // family fork: the uploader's favorite is their own bookmark, committed with the photo
+          if (dto.isFavorite) {
+            await this.familyRepository.setFavorites(auth.user.id, [created.id], true, trx);
+          }
           if (dto.metadata?.length) {
             await this.assetRepository.upsertMetadata(created.id, dto.metadata, trx);
           }

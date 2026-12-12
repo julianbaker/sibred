@@ -192,8 +192,13 @@ describe(AssetService.name, () => {
       const assetRepo = ctx.get(AssetRepository);
 
       const { user } = await ctx.newUser();
-      const { asset: oldAsset } = await ctx.newAsset({ ownerId: user.id, isFavorite: true });
+      const { asset: oldAsset } = await ctx.newAsset({ ownerId: user.id });
       const { asset: newAsset } = await ctx.newAsset({ ownerId: user.id });
+      // family fork: favorites are the member's own bookmarks, not a flag on the photo
+      await ctx.database
+        .insertInto('family_asset_favorite')
+        .values({ userId: user.id, assetId: oldAsset.id })
+        .execute();
 
       await ctx.newExif({ assetId: oldAsset.id, description: 'foo' });
       await ctx.newExif({ assetId: newAsset.id, description: 'bar' });
@@ -201,7 +206,13 @@ describe(AssetService.name, () => {
       const auth = factory.auth({ user: { id: user.id } });
       await sut.copy(auth, { sourceId: oldAsset.id, targetId: newAsset.id });
 
-      await expect(assetRepo.getById(newAsset.id)).resolves.toEqual(expect.objectContaining({ isFavorite: true }));
+      const bookmarks = await ctx.database
+        .selectFrom('family_asset_favorite')
+        .select('assetId')
+        .where('userId', '=', user.id)
+        .execute();
+      expect(bookmarks.map(({ assetId }) => assetId).sort()).toEqual([oldAsset.id, newAsset.id].sort());
+      await expect(assetRepo.getById(newAsset.id)).resolves.toEqual(expect.objectContaining({ isFavorite: false }));
     });
 
     it('should copy sidecar file', async () => {

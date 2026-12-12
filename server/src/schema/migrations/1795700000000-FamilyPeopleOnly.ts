@@ -41,13 +41,17 @@ export async function up(db: Kysely<any>): Promise<void> {
   const family = await sql<{ id: string; clusterGroupId: string }>`
     SELECT "id", "clusterGroupId" FROM "family" ORDER BY "createdAt", "id" LIMIT 1`.execute(db);
   const familyRow = family.rows[0];
-  const { rows: held } = await sql<{ count: string }>`
-    SELECT count(*) AS "count" FROM "person"
-    WHERE "name" <> '' OR "birthDate" IS NOT NULL OR "isFavorite" OR "isHidden"`.execute(db);
+  // The people become the family's, so there has to be a family to take them: set it up on the previous version first
+  // (`immich-admin family-setup`, then `family-add-member`; see family/cutover.md). This refuses before anything is
+  // changed. All pending migrations run in one transaction, so the refusal also undoes the family tables the same
+  // start would have created, which is why the family has to exist before the upgrade, not after it fails. Any
+  // person row counts (named or not: covers, colors, and stars are theirs too); a fresh server has none.
+  const { rows: held } = await sql<{ count: string }>`SELECT count(*) AS "count" FROM "person"`.execute(db);
   if (!familyRow && Number(held[0]?.count ?? 0) > 0) {
     throw new Error(
-      'This server has named, hidden or starred people but no family yet. Set the family up first (the first ' +
-        'administrator creates it), then upgrade, so no name is lost.',
+      'This server has people but no family yet. Upgrade to the version before this one, set the family up there ' +
+        '(immich-admin family-setup, then family-add-member for each existing account), then upgrade to this version. ' +
+        'See family/cutover.md.',
     );
   }
 

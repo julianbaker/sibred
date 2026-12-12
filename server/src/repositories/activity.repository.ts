@@ -5,6 +5,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetVisibility } from 'src/enum.js';
+import { albumReadable } from 'src/family/family-access.js';
 import { DB } from 'src/schema/index.js';
 import { ActivityTable } from 'src/schema/tables/activity.table.js';
 import { asUuid, dummy } from 'src/utils/database.js';
@@ -14,36 +15,44 @@ export interface ActivitySearch {
   assetId?: string | null;
   userId?: string;
   isLiked?: boolean;
+  /** family fork: whose eyes: an activity on a photo they can't read is not theirs to see */
+  viewerId?: string;
 }
 
 @Injectable()
 export class ActivityRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
-  @GenerateSql({ params: [{ albumId: DummyValue.UUID }] })
+  @GenerateSql({ params: [{ albumId: DummyValue.UUID, viewerId: DummyValue.UUID }] })
   search(options: ActivitySearch) {
-    const { userId, assetId, albumId, isLiked } = options;
+    const { userId, assetId, albumId, isLiked, viewerId } = options;
 
-    return this.db
-      .selectFrom('activity')
-      .selectAll('activity')
-      .innerJoin('user as user2', (join) =>
-        join.onRef('user2.id', '=', 'activity.userId').on('user2.deletedAt', 'is', null),
-      )
-      .innerJoinLateral(
-        (eb) => eb.selectFrom(dummy).select(columns.user2).as('user'),
-        (join) => join.onTrue(),
-      )
-      .select((eb) => eb.fn.toJson('user').as('user'))
-      .leftJoin('asset', 'asset.id', 'activity.assetId')
-      .$if(!!userId, (qb) => qb.where('activity.userId', '=', userId!))
-      .$if(assetId === null, (qb) => qb.where('assetId', 'is', null))
-      .$if(!!assetId, (qb) => qb.where('activity.assetId', '=', assetId!))
-      .$if(!!albumId, (qb) => qb.where('activity.albumId', '=', albumId!))
-      .$if(isLiked !== undefined, (qb) => qb.where('activity.isLiked', '=', isLiked!))
-      .where('asset.deletedAt', 'is', null)
-      .orderBy('activity.createdAt', 'asc')
-      .execute();
+    return (
+      this.db
+        .selectFrom('activity')
+        .selectAll('activity')
+        .innerJoin('user as user2', (join) =>
+          join.onRef('user2.id', '=', 'activity.userId').on('user2.deletedAt', 'is', null),
+        )
+        .innerJoinLateral(
+          (eb) => eb.selectFrom(dummy).select(columns.user2).as('user'),
+          (join) => join.onTrue(),
+        )
+        .select((eb) => eb.fn.toJson('user').as('user'))
+        .leftJoin('asset', 'asset.id', 'activity.assetId')
+        .$if(!!userId, (qb) => qb.where('activity.userId', '=', userId!))
+        .$if(assetId === null, (qb) => qb.where('assetId', 'is', null))
+        .$if(!!assetId, (qb) => qb.where('activity.assetId', '=', assetId!))
+        .$if(!!albumId, (qb) => qb.where('activity.albumId', '=', albumId!))
+        .$if(isLiked !== undefined, (qb) => qb.where('activity.isLiked', '=', isLiked!))
+        .where('asset.deletedAt', 'is', null)
+        // family fork: a photo that became Hidden, Locked or the uploader's alone keeps no activity visible to others
+        .$if(!!viewerId, (qb) =>
+          qb.where((eb) => eb.or([eb('asset.id', 'is', null), albumReadable(viewerId!)(eb as never)])),
+        )
+        .orderBy('activity.createdAt', 'asc')
+        .execute()
+    );
   }
 
   @GenerateSql({ params: [{ albumId: DummyValue.UUID, userId: DummyValue.UUID }] })
@@ -66,13 +75,15 @@ export class ActivityRepository {
     await this.db.deleteFrom('activity').where('id', '=', asUuid(id)).execute();
   }
 
-  @GenerateSql({ params: [{ albumId: DummyValue.UUID, assetId: DummyValue.UUID }] })
+  @GenerateSql({ params: [{ albumId: DummyValue.UUID, assetId: DummyValue.UUID, viewerId: DummyValue.UUID }] })
   async getStatistics({
     albumId,
     assetId,
+    viewerId,
   }: {
     albumId: string;
     assetId?: string;
+    viewerId?: string;
   }): Promise<{ comments: number; likes: number }> {
     const result = await this.db
       .selectFrom('activity')
@@ -89,6 +100,9 @@ export class ActivityRepository {
           and([eb('asset.deletedAt', 'is', null), eb('asset.visibility', '!=', sql.lit(AssetVisibility.Locked))]),
           eb('asset.id', 'is', null),
         ]),
+      )
+      .$if(!!viewerId, (qb) =>
+        qb.where((eb) => eb.or([eb('asset.id', 'is', null), albumReadable(viewerId!)(eb as never)])),
       )
       .executeTakeFirstOrThrow();
 
