@@ -568,6 +568,62 @@ describe('an account that belongs to no family', () => {
   });
 });
 
+describe('an account with uploads whose family join was cut short and whose deletion is pending', () => {
+  it('joins the family as a removed member, closes the normal way, and keeps its uploads', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { user: loner } = await s.ctx.newUser({ name: 'Cut Short' });
+    const { asset } = await s.ctx.newAsset({ ownerId: loner.id });
+    await s.ctx.newExif({ assetId: asset.id, fileSizeInByte: 500 });
+    await defaultDatabase
+      .updateTable('user')
+      .set({ deletedAt: new Date(Date.now() - 10 * DAY), status: UserStatus.Removing })
+      .where('id', '=', loner.id)
+      .execute();
+
+    await s.users.handleUserDelete({ id: loner.id, force: true });
+
+    // closed, not purged: the row stays as a former member, sign-in refused, the photo still the family's
+    const row = await account(loner.id);
+    expect(row.status).toBe(UserStatus.Closed);
+    expect(row.name).toBe('Former member');
+    const member = await defaultDatabase
+      .selectFrom('family_member')
+      .select(['familyId', 'removedAt'])
+      .where('userId', '=', loner.id)
+      .executeTakeFirstOrThrow();
+    expect(member.familyId).toBe(f.familyId);
+    expect(member.removedAt).not.toBeNull();
+    expect(await s.familyRepository.isLoginRefused(loner.id)).toBe(true);
+    expect(await canRead(s, f.otherAuth, asset.id)).toBe(true);
+    const photo = await defaultDatabase
+      .selectFrom('asset')
+      .select('deletedAt')
+      .where('id', '=', asset.id)
+      .executeTakeFirstOrThrow();
+    expect(photo.deletedAt).toBeNull();
+
+    // running it again changes nothing (the nightly retry finds a closed account)
+    await s.users.handleUserDelete({ id: loner.id, force: true });
+    expect((await account(loner.id)).status).toBe(UserStatus.Closed);
+  });
+
+  it('is still purged the stock way when it has no uploads', async () => {
+    const s = setup();
+    await newFamily(s);
+    const { user: loner } = await s.ctx.newUser();
+    await defaultDatabase
+      .updateTable('user')
+      .set({ deletedAt: new Date(), status: UserStatus.Removing })
+      .where('id', '=', loner.id)
+      .execute();
+
+    await s.users.handleUserDelete({ id: loner.id, force: true });
+
+    expect(await defaultDatabase.selectFrom('user').select('id').where('id', '=', loner.id).execute()).toEqual([]);
+  });
+});
+
 const stranger = async (s: Setup) => {
   const { user } = await s.ctx.newUser({ isAdmin: true });
   return factory.auth({ user: { ...user, isAdmin: true } });
@@ -941,7 +997,7 @@ describe('review round: races and interrupted closing', () => {
     expect((await account(f.leaver.id)).profileImagePath).toBe('');
   });
 
-  it('never purges an account without a membership row while a family exists and it has uploads', async () => {
+  it('never purges an account without a membership row while a family exists and it has uploads: it is closed instead', async () => {
     const s = setup();
     const f = await newFamily(s);
     const { user: lost } = await s.ctx.newUser();
@@ -957,8 +1013,9 @@ describe('review round: races and interrupted closing', () => {
 
     expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', asset.id).execute()).toHaveLength(1);
     expect(await defaultDatabase.selectFrom('user').select('id').where('id', '=', lost.id).execute()).toHaveLength(1);
-    expect(s.storage.unlinkDir).not.toHaveBeenCalled();
-    expect((await account(lost.id)).status).toBe(UserStatus.Deleted);
+    // closed (only its profile folder goes), never purged, and not left waiting to be retried forever
+    expect((await account(lost.id)).status).toBe(UserStatus.Closed);
+    expect(s.storage.unlinkDir).toHaveBeenCalledTimes(1);
   });
 });
 

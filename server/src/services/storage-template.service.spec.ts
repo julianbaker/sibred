@@ -110,6 +110,29 @@ describe(StorageTemplateService.name, () => {
       expect(mocks.storage.stat).not.toHaveBeenCalled();
     });
 
+    it('should leave a motion video owned by another member to its owner’s own run (single)', async () => {
+      const motionAsset = AssetFactory.from({ type: AssetType.Video }).exif().build();
+      const stillAsset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).exif().build();
+      mocks.user.get.mockResolvedValue(userStub.user1);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(stillAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: 'someone-else',
+      });
+      mocks.move.create.mockResolvedValue({
+        id: '1',
+        entityId: stillAsset.id,
+        pathType: AssetPathType.Original,
+        oldPath: stillAsset.originalPath,
+        newPath: '/data/library/x/still.jpg',
+      });
+
+      await expect(sut.handleMigrationSingle({ id: stillAsset.id })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ id: motionAsset.id }));
+      expect(mocks.move.create).not.toHaveBeenCalledWith(expect.objectContaining({ entityId: motionAsset.id }));
+    });
+
     it('should migrate single moving picture', async () => {
       const motionAsset = AssetFactory.from({
         type: AssetType.Video,
@@ -127,11 +150,14 @@ describe(StorageTemplateService.name, () => {
         .build();
 
       mocks.user.get.mockResolvedValue(userStub.user1);
-      const newMotionPicturePath = `/data/library/${motionAsset.ownerId}/2022/2022-06-19/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
+      const newMotionPicturePath = `/data/library/${stillAsset.ownerId}/2022/2022-06-19/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
       const newStillPicturePath = `/data/library/${stillAsset.ownerId}/2022/2022-06-19/${stillAsset.originalFileName}`;
 
       mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(stillAsset));
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: stillAsset.ownerId,
+      });
 
       mocks.move.create.mockResolvedValueOnce({
         id: '123',
@@ -179,11 +205,14 @@ describe(StorageTemplateService.name, () => {
 
       mocks.user.get.mockResolvedValue(userStub.user1);
 
-      const newMotionPicturePath = `/data/library/${motionAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
+      const newMotionPicturePath = `/data/library/${stillAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
       const newStillPicturePath = `/data/library/${stillAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName}`;
 
       mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(stillAsset));
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: stillAsset.ownerId,
+      });
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({
@@ -849,6 +878,29 @@ describe(StorageTemplateService.name, () => {
       expect(mocks.asset.update).not.toHaveBeenCalled();
     });
 
+    it('should leave a motion video owned by another member to its owner’s own run (all)', async () => {
+      const motionAsset = AssetFactory.from({ type: AssetType.Video }).exif().build();
+      const stillAsset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).exif().build();
+      mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(stillAsset)]));
+      mocks.user.getList.mockResolvedValue([userStub.user1]);
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: 'someone-else',
+      });
+      mocks.move.create.mockResolvedValue({
+        id: '1',
+        entityId: stillAsset.id,
+        pathType: AssetPathType.Original,
+        oldPath: stillAsset.originalPath,
+        newPath: '/data/library/x/still.jpg',
+      });
+
+      await sut.handleMigration();
+
+      expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ id: motionAsset.id }));
+      expect(mocks.move.create).not.toHaveBeenCalledWith(expect.objectContaining({ entityId: motionAsset.id }));
+    });
+
     it('should migrate live photo motion video alongside the still image', async () => {
       const motionAsset = AssetFactory.from({
         type: AssetType.Video,
@@ -869,12 +921,15 @@ describe(StorageTemplateService.name, () => {
       config.storageTemplate.template = '{{y}}/{{#if album}}{{album}}{{else}}other/{{MM}}{{/if}}/{{filename}}';
       sut.onConfigInit({ newConfig: config });
 
-      const newMotionPicturePath = `/data/library/${motionAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
+      const newMotionPicturePath = `/data/library/${stillAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName.slice(0, -4)}.mp4`;
       const newStillPicturePath = `/data/library/${stillAsset.ownerId}/2022/${album.albumName}/${stillAsset.originalFileName}`;
 
       mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(stillAsset)]));
       mocks.user.getList.mockResolvedValue([userStub.user1]);
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: stillAsset.ownerId,
+      });
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({
@@ -913,7 +968,10 @@ describe(StorageTemplateService.name, () => {
 
       mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(stillAsset)]));
       mocks.user.getList.mockResolvedValue([user]);
-      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce(getForStorageTemplate(motionAsset));
+      mocks.assetJob.getForStorageTemplateJob.mockResolvedValueOnce({
+        ...getForStorageTemplate(motionAsset),
+        ownerId: stillAsset.ownerId,
+      });
       mocks.album.getByAssetId.mockResolvedValue([getForAlbum(album)]);
 
       mocks.move.create.mockResolvedValueOnce({

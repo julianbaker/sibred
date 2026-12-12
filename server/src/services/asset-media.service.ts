@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import sanitize from 'sanitize-filename';
 import { StorageCore } from 'src/cores/storage.core.js';
-import { Asset, AuthSharedLink } from 'src/database.js';
+import { AuthSharedLink } from 'src/database.js';
 import {
   AssetBulkUploadCheckResponseDto,
   AssetMediaResponseDto,
@@ -155,7 +155,8 @@ export class AssetMediaService extends BaseService {
     file: UploadFile,
     sidecarFile?: UploadFile,
   ): Promise<AssetMediaResponseDto> {
-    let asset: Asset | undefined;
+    // set once the insert transaction has committed: from then on the photo is kept whatever else fails
+    let committed = false;
     try {
       await this.requireAccess({
         auth,
@@ -187,6 +188,8 @@ export class AssetMediaService extends BaseService {
       this.requireQuota(auth, file.size);
       await requireNotLocked(this.familyRepository, auth, dto.visibility);
 
+      // family fork: the video half of another member's Live Photo (checked again under the video's lock below)
+      let foreignMotion = false;
       if (dto.livePhotoVideoId) {
         if (auth.sharedLink) {
           const ids = new Set([dto.livePhotoVideoId]);
@@ -198,7 +201,9 @@ export class AssetMediaService extends BaseService {
           if (!assetIds1.intersection(assetIds2).has(dto.livePhotoVideoId)) {
             throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
           }
-        } else if (!(await this.familyRepository.isFamilyMotionVideo(auth.user.id, dto.livePhotoVideoId))) {
+        } else if (await this.familyRepository.isFamilyMotionVideo(auth.user.id, dto.livePhotoVideoId)) {
+          foreignMotion = true;
+        } else {
           await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [dto.livePhotoVideoId] });
         }
         // family fork: the video half of the same Live Photo that another member already uploaded is linked as it
@@ -227,6 +232,15 @@ export class AssetMediaService extends BaseService {
           const hidden = dto.livePhotoVideoId
             ? await this.assetRepository.hideMotionForLink(dto.livePhotoVideoId, trx)
             : false;
+          // the eligibility of another member's video is decided again now that its row is locked: the stills that
+          // made it theirs to share may have gone since the check above
+          if (
+            foreignMotion &&
+            dto.livePhotoVideoId &&
+            !(await this.familyRepository.isFamilyMotionVideo(auth.user.id, dto.livePhotoVideoId, trx))
+          ) {
+            throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
+          }
           const created = await this.assetRepository.create(
             {
               ownerId: auth.user.id,
@@ -296,40 +310,44 @@ export class AssetMediaService extends BaseService {
           break;
         }
       }
-      asset = stored.value.created;
-      if (stored.value.hidden && dto.livePhotoVideoId) {
-        await this.eventRepository.emit('AssetHide', { assetId: dto.livePhotoVideoId, userId: auth.user.id });
-      }
+      // the insert has committed: the photo is complete and stays whatever happens from here
+      committed = true;
+      const asset = stored.value.created;
 
-      await this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id: asset.id, source: 'upload' } });
+      // none of the work below undoes the upload. A failure is logged, and what is missing is picked up later: the
+      // nightly job queues metadata extraction for photos that never had it, and a retry of the upload is answered as
+      // the duplicate of this photo (which also adds it to the shared link)
+      await this.afterUpload('announce the new photo', async () => {
+        if (stored.value.hidden && dto.livePhotoVideoId) {
+          await this.eventRepository.emit('AssetHide', { assetId: dto.livePhotoVideoId, userId: auth.user.id });
+        }
+      });
+      await this.afterUpload('queue metadata extraction (the nightly job will pick it up)', () =>
+        this.jobRepository.queue({ name: JobName.AssetExtractMetadata, data: { id: asset.id, source: 'upload' } }),
+      );
 
       if (auth.sharedLink) {
+        // not swallowed: the client must retry, and the retry adds the photo to the link as a duplicate
         await this.addToSharedLink(auth.sharedLink, asset.id);
       }
 
       // the size was charged to the uploader when the photo was stored (see insertUploadChecked)
-      await this.eventRepository.emit('AssetCreate', { asset });
+      await this.afterUpload('announce the new photo', () => this.eventRepository.emit('AssetCreate', { asset }));
 
       return { id: asset.id, status: AssetMediaStatus.CREATED };
     } catch (error: any) {
-      // family fork: a photo that was already stored is taken back first, in one transaction with its quota refund and
-      // with its files recorded for removal; only then are any jobs queued, so a failure in between leaves a record
-      // the nightly job acts on, never a stored photo whose files are gone
-      if (asset) {
-        try {
-          await this.assetRepository.remove(
-            { id: asset.id },
-            {
-              files: [file.originalPath, sidecarFile?.originalPath].filter((path): path is string => !!path),
-              refund: { userId: auth.user.id, bytes: file.size },
-            },
-          );
-        } catch (compensationError: any) {
-          this.logger.error(`Unable to take back the failed upload ${asset.id}: ${compensationError}`);
-        }
+      if (committed) {
+        // the photo is stored and keeps its files; the client may retry (and is then answered as a duplicate)
+        this.logger.error(`Error after storing the upload ${file.originalPath}: ${error}`, error?.stack);
+        throw error;
       }
 
-      // clean up files
+      // nothing was stored (the insert rolled back or never ran): its files go. If the outcome of the insert is
+      // uncertain (the commit may have gone through before the error), or cannot be told, the files are kept
+      if (await this.mayBeStored(file.originalPath)) {
+        this.logger.error(`Error uploading file ${error}; keeping the files, the photo may have been stored`);
+        throw error;
+      }
       await this.jobRepository.queue({
         name: JobName.FileDelete,
         data: { files: [file.originalPath, sidecarFile?.originalPath] },
@@ -353,6 +371,24 @@ export class AssetMediaService extends BaseService {
 
       this.logger.error(`Error uploading file ${error}`, error?.stack);
       throw error;
+    }
+  }
+
+  /** Runs work that comes after the photo is stored: a failure is logged, never undoes the upload. */
+  private async afterUpload(what: string, work: () => Promise<unknown>) {
+    try {
+      await work();
+    } catch (error: any) {
+      this.logger.error(`Could not ${what} after an upload: ${error}`, error?.stack);
+    }
+  }
+
+  /** True when a photo is stored at this path, or when that cannot be told (then the file must be kept). */
+  private async mayBeStored(path: string): Promise<boolean> {
+    try {
+      return await this.assetRepository.isFileReferenced(path);
+    } catch {
+      return true;
     }
   }
 

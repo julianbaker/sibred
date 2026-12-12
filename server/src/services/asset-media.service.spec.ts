@@ -486,36 +486,59 @@ describe(AssetMediaService.name, () => {
       expect(mocks.asset.update).not.toHaveBeenCalled();
     });
 
-    it('should take a stored photo back in one transaction, before queueing anything, when a later step fails', async () => {
+    it('should keep a stored photo and its files when queueing metadata extraction fails afterward', async () => {
       const asset = AssetFactory.create();
       mocks.asset.create.mockResolvedValueOnce(asset);
-      const order: string[] = [];
-      mocks.asset.remove.mockImplementation(() => {
-        order.push('remove');
-        return Promise.resolve(true);
+      mocks.job.queue.mockImplementation((job) =>
+        job.name === JobName.AssetExtractMetadata ? Promise.reject(new Error('queue is down')) : Promise.resolve(),
+      );
+
+      await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.livePhotoStill)).resolves.toEqual({
+        status: AssetMediaStatus.CREATED,
+        id: asset.id,
       });
-      mocks.job.queue.mockImplementation((job) => {
-        order.push(`queue:${job.name}`);
-        if (job.name === JobName.AssetExtractMetadata) {
-          return Promise.reject(new Error('queue is down'));
-        }
-        return Promise.resolve();
-      });
+
+      // the answer names a photo that exists: nothing is taken back, no file is queued for deletion
+      expect(mocks.asset.remove).not.toHaveBeenCalled();
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
+    });
+
+    it('should keep a stored photo and its files when adding it to the shared link fails', async () => {
+      const asset = AssetFactory.create();
+      const auth = AuthFactory.from(authStub.user1.user).sharedLink({ allowUpload: true }).build();
+      mocks.asset.create.mockResolvedValueOnce(asset);
+      mocks.sharedLink.addAssets.mockRejectedValue(new Error('link is down'));
+
+      await expect(sut.uploadAsset(auth, createDto, fileStub.livePhotoStill)).rejects.toThrow();
+
+      expect(mocks.asset.remove).not.toHaveBeenCalled();
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
+    });
+
+    it('should keep the files when the insert fails but the photo may have been stored', async () => {
+      mocks.asset.create.mockRejectedValueOnce(new Error('connection lost'));
+      mocks.asset.isFileReferenced.mockResolvedValueOnce(true);
 
       await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.livePhotoStill)).rejects.toThrow(
-        'queue is down',
+        'connection lost',
       );
 
-      // delete, refund and the file records are one repository call; the files go to the queue only afterward
-      expect(mocks.asset.remove).toHaveBeenCalledWith(
-        { id: asset.id },
-        {
-          files: [fileStub.livePhotoStill.originalPath],
-          refund: { userId: authStub.user1.user.id, bytes: fileStub.livePhotoStill.size },
-        },
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
+    });
+
+    it('should delete the files when the insert failed and nothing is stored at that path', async () => {
+      mocks.asset.create.mockRejectedValueOnce(new Error('insert failed'));
+      mocks.asset.isFileReferenced.mockResolvedValueOnce(false);
+
+      await expect(sut.uploadAsset(authStub.user1, createDto, fileStub.livePhotoStill)).rejects.toThrow(
+        'insert failed',
       );
-      expect(order).toEqual([`queue:${JobName.AssetExtractMetadata}`, 'remove', `queue:${JobName.FileDelete}`]);
-      expect(mocks.user.updateUsage).not.toHaveBeenCalled();
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.FileDelete,
+        data: { files: [fileStub.livePhotoStill.originalPath, undefined] },
+      });
     });
 
     it('should store the metadata, sidecar and size in the insert transaction', async () => {

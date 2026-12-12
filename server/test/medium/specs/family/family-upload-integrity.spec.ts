@@ -311,33 +311,26 @@ describe('an upload is finished when it becomes visible', () => {
     expect(await usageOf(second.id)).toBe(5000);
   });
 
-  it('is taken back with its quota in one step when something after the insert fails, and its files are recorded first', async () => {
+  it('stays stored, charged and with its files when something after the insert fails, and a retry is answered as its duplicate', async () => {
     const s = setup();
     const { firstAuth, first } = await newFamily(s);
     const checksum = randomBytes(20);
-    const order: string[] = [];
-    s.mediaJobs.queue.mockImplementation(async (job: { name: JobName }) => {
-      order.push(`queue:${job.name}`);
-      if (job.name === JobName.AssetExtractMetadata) {
-        // the photo is stored, charged and recorded by now; and it is still taken back in one step
-        expect(await assetRows(checksum)).toHaveLength(1);
-        expect(await usageOf(first.id)).toBe(7000);
-        throw new Error('queue is down');
-      }
-      if (job.name !== JobName.FileDelete) {
-        return;
-      }
-      // by the time the files are queued, the photo is gone, the quota is refunded and the paths are recorded
-      expect(await assetRows(checksum)).toEqual([]);
-      expect(await usageOf(first.id)).toBe(0);
-      expect(await pendingPaths()).toEqual(['/path/to/lost.jpg']);
-    });
+    s.mediaJobs.queue.mockImplementation((job: { name: JobName }) =>
+      job.name === JobName.AssetExtractMetadata ? Promise.reject(new Error('queue is down')) : Promise.resolve(),
+    );
 
-    await expect(upload(s, firstAuth, checksum, 7000, '/path/to/lost.jpg')).rejects.toThrow('queue is down');
+    // the answer names a photo that exists
+    const created = await upload(s, firstAuth, checksum, 7000, '/path/to/kept.jpg');
+    expect(created.status).toBe(AssetMediaStatus.CREATED);
+    expect(await assetRows(checksum)).toHaveLength(1);
+    expect(await usageOf(first.id)).toBe(7000);
+    expect(await pendingPaths()).toEqual([]);
+    expect(s.mediaJobs.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.FileDelete }));
 
-    expect(order).toEqual([`queue:${JobName.AssetExtractMetadata}`, `queue:${JobName.FileDelete}`]);
-    expect(await assetRows(checksum)).toEqual([]);
-    expect(await usageOf(first.id)).toBe(0);
+    // a retry finds it and is not charged again
+    const again = await upload(s, firstAuth, checksum, 7000, '/path/to/kept-again.jpg');
+    expect(again).toEqual({ status: AssetMediaStatus.DUPLICATE, id: created.id });
+    expect(await usageOf(first.id)).toBe(7000);
   });
 
   it('keeps the quota right when a usage recount and an upload overlap: the recount waits for the account lock', async () => {
@@ -447,6 +440,49 @@ describe('the files of a permanently deleted photo', () => {
   });
 });
 
+describe('a recorded file deletion that is retried after a new photo took the path', () => {
+  it.each([
+    { how: 'as its original', use: 'original' },
+    { how: 'as one of its files (a thumbnail)', use: 'file' },
+  ])('does not delete the new photo’s file when it uses the path $how, and drops the record', async ({ use }) => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    const unlink = s.storageCtx.getMock(StorageRepository).unlink;
+    unlink.mockResolvedValue();
+
+    // a deleted photo left its record; a new photo was then given the very same path
+    const { asset: gone } = await s.ctx.newAsset({ ownerId: first.id, originalPath: '/data/upload/reused.jpg' });
+    await s.ctx.get(AssetRepository).remove(gone, { files: ['/data/upload/reused.jpg', '/data/thumbs/other.webp'] });
+    expect(await pendingPaths()).toEqual(['/data/thumbs/other.webp', '/data/upload/reused.jpg']);
+    if (use === 'original') {
+      await s.ctx.newAsset({ ownerId: first.id, originalPath: '/data/upload/reused.jpg' });
+    } else {
+      const { asset } = await s.ctx.newAsset({ ownerId: first.id });
+      await s.ctx.newAssetFile({
+        assetId: asset.id,
+        type: AssetFileType.Thumbnail,
+        path: '/data/upload/reused.jpg',
+      });
+    }
+
+    await s.storage.handleDeleteFiles({ files: ['/data/upload/reused.jpg', '/data/thumbs/other.webp'] });
+
+    // the live file is untouched and its record is gone; the unreferenced one is removed as before
+    expect(unlink).not.toHaveBeenCalledWith('/data/upload/reused.jpg');
+    expect(unlink).toHaveBeenCalledWith('/data/thumbs/other.webp');
+    expect(await pendingPaths()).toEqual([]);
+  });
+
+  it('records the id of the photo each path belonged to', async () => {
+    const s = setup();
+    const { first } = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: first.id });
+    await s.ctx.get(AssetRepository).remove(asset, { files: ['/data/a.jpg'] });
+    const rows = await defaultDatabase.selectFrom('family_pending_file_deletion').select('assetId').execute();
+    expect(rows).toEqual([{ assetId: asset.id }]);
+  });
+});
+
 describe('a Live Photo video that two stills share', () => {
   it('is not trashed when another still links to it while the last one lets go (the link waits for the decision, or the decision for the link)', async () => {
     const s = setup();
@@ -463,14 +499,16 @@ describe('a Live Photo video that two stills share', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    await repo.remove({ id: deleted.id });
-    const decision = repo.releaseOrphanMotion(motion.id, first.id);
+    const decision = repo.remove(
+      { id: deleted.id },
+      { releaseMotion: { motionId: motion.id, stillOwnerId: first.id } },
+    );
     expect(await settledAfterWaiting(decision)).toBe(false);
     release();
     await linking;
 
     // counted again under the lock, it sees the new still and leaves the video alone
-    await expect(decision).resolves.toEqual({ fate: 'keep' });
+    await expect(decision).resolves.toEqual({ removed: true, motion: { fate: 'keep' } });
     const row = await defaultDatabase
       .selectFrom('asset')
       .select(['deletedAt', 'visibility'])
@@ -486,11 +524,9 @@ describe('a Live Photo video that two stills share', () => {
     const family = await newFamily(s);
     for (let index = 0; index < 8; index++) {
       const { motion, deleted, other, first } = await newShared(s, family);
-      await repo.remove({ id: deleted.id });
-
       const [linked, decision] = await Promise.allSettled([
         repo.linkMotion({ id: other.id, livePhotoVideoId: motion.id }, motion.id),
-        repo.releaseOrphanMotion(motion.id, first.id),
+        repo.remove({ id: deleted.id }, { releaseMotion: { motionId: motion.id, stillOwnerId: first.id } }),
       ]);
 
       const row = await defaultDatabase
@@ -509,7 +545,7 @@ describe('a Live Photo video that two stills share', () => {
         expect(row.deletedAt).toBeNull();
       } else {
         // the decision came first and trashed it: the link was refused and links to nothing
-        expect(decision.status === 'fulfilled' && decision.value.fate).toBe('trashed');
+        expect(decision.status === 'fulfilled' && decision.value.motion?.fate).toBe('trashed');
         expect(still.livePhotoVideoId).toBeNull();
         expect(row.status).toBe(AssetStatus.Trashed);
       }
@@ -520,8 +556,9 @@ describe('a Live Photo video that two stills share', () => {
     const s = setup();
     const { motion, deleted, other, first } = await newShared(s);
     const repo = s.ctx.get(AssetRepository);
-    await repo.remove({ id: deleted.id });
-    await expect(repo.releaseOrphanMotion(motion.id, first.id)).resolves.toMatchObject({ fate: 'trashed' });
+    await expect(
+      repo.remove({ id: deleted.id }, { releaseMotion: { motionId: motion.id, stillOwnerId: first.id } }),
+    ).resolves.toMatchObject({ removed: true, motion: { fate: 'trashed' } });
 
     await expect(repo.linkMotion({ id: other.id, livePhotoVideoId: motion.id }, motion.id)).rejects.toThrow(
       'Live photo video not found',
@@ -539,11 +576,148 @@ describe('a Live Photo video that two stills share', () => {
 
     await expect(
       s.ctx.get(AssetRepository).remove({ id: motion.id }, { files: ['/data/m.mov'], onlyIfUnreferenced: true }),
-    ).resolves.toBe(false);
+    ).resolves.toMatchObject({ removed: false });
     expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', motion.id).execute()).toHaveLength(
       1,
     );
     expect(await pendingPaths()).toEqual([]);
+  });
+});
+
+const owned = async (s: Setup, family: Awaited<ReturnType<typeof newFamily>>, ownerKey: 'first' | 'second') => {
+  const { asset: motion } = await s.ctx.newAsset({
+    ownerId: family[ownerKey].id,
+    type: AssetType.Video,
+    visibility: AssetVisibility.Hidden,
+  });
+  const { asset: still } = await s.ctx.newAsset({ ownerId: family.first.id, livePhotoVideoId: motion.id });
+  return { motion, still };
+};
+const row = (id: string) =>
+  defaultDatabase
+    .selectFrom('asset')
+    .select(['visibility', 'deletedAt', 'status'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+describe('a Live Photo video that a still lets go of', () => {
+  it('is shown again when the still’s owner uploaded it, and goes to its owner’s trash when another member did', async () => {
+    const s = setup();
+    const repo = s.ctx.get(AssetRepository);
+    const family = await newFamily(s);
+    const own = await owned(s, family, 'first');
+    const theirs = await owned(s, family, 'second');
+
+    const ownResult = await repo.updateWithMotion(
+      { id: own.still.id, livePhotoVideoId: null },
+      { previousMotionId: own.motion.id, stillOwnerId: family.first.id, restoreVisibility: AssetVisibility.Timeline },
+    );
+    const theirResult = await repo.updateWithMotion(
+      { id: theirs.still.id, livePhotoVideoId: null },
+      {
+        previousMotionId: theirs.motion.id,
+        stillOwnerId: family.first.id,
+        restoreVisibility: AssetVisibility.Timeline,
+      },
+    );
+
+    expect(ownResult.orphan?.fate).toBe('shown');
+    expect(await row(own.motion.id)).toMatchObject({ visibility: AssetVisibility.Timeline, deletedAt: null });
+    expect(theirResult.orphan?.fate).toBe('trashed');
+    expect(await row(theirs.motion.id)).toMatchObject({ status: AssetStatus.Trashed });
+  });
+
+  it('is decided once when two stills let go of it at the same moment: the last one decides, the other leaves it alone', async () => {
+    const s = setup();
+    const repo = s.ctx.get(AssetRepository);
+    const family = await newFamily(s);
+    for (let index = 0; index < 6; index++) {
+      const { motion, still } = await owned(s, family, 'second');
+      const { asset: other } = await s.ctx.newAsset({ ownerId: family.admin.id, livePhotoVideoId: motion.id });
+
+      const results = await Promise.all(
+        [still, other].map((photo) =>
+          repo.updateWithMotion(
+            { id: photo.id, livePhotoVideoId: null },
+            {
+              previousMotionId: motion.id,
+              stillOwnerId: photo.ownerId,
+              restoreVisibility: AssetVisibility.Timeline,
+            },
+          ),
+        ),
+      );
+
+      const fates = results.map(({ orphan }) => orphan?.fate).toSorted((a, b) => String(a).localeCompare(String(b)));
+      expect(fates).toEqual(['keep', 'trashed']);
+      expect(await row(motion.id)).toMatchObject({ status: AssetStatus.Trashed });
+    }
+  });
+
+  it('is decided for the old video, and the new one hidden, when a still is linked to a different video', async () => {
+    const s = setup();
+    const repo = s.ctx.get(AssetRepository);
+    const family = await newFamily(s);
+    const { motion, still } = await owned(s, family, 'first');
+    const { asset: next } = await s.ctx.newAsset({ ownerId: family.first.id, type: AssetType.Video });
+
+    const result = await repo.updateWithMotion(
+      { id: still.id, livePhotoVideoId: next.id },
+      {
+        motionId: next.id,
+        previousMotionId: motion.id,
+        stillOwnerId: family.first.id,
+        restoreVisibility: AssetVisibility.Timeline,
+      },
+    );
+
+    expect(result.hidden).toBe(true);
+    expect(result.orphan?.fate).toBe('shown');
+    expect(await row(next.id)).toMatchObject({ visibility: AssetVisibility.Hidden });
+    expect(await row(motion.id)).toMatchObject({ visibility: AssetVisibility.Timeline });
+  });
+});
+
+describe('an upload that links another member’s Live Photo video', () => {
+  it('is refused when the video stopped being shareable between the first check and its row lock, and stores nothing', async () => {
+    const s = setup();
+    const { first, second, secondAuth } = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({
+      ownerId: first.id,
+      type: AssetType.Video,
+      visibility: AssetVisibility.Hidden,
+    });
+    await s.ctx.newAsset({ ownerId: first.id, livePhotoVideoId: video.id });
+    const checksum = randomBytes(20);
+
+    // the video's row is held while its owner leaves the family: the upload passed the first check already
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const changing = defaultDatabase.transaction().execute(async (tx) => {
+      await tx.selectFrom('asset').select('id').where('id', '=', video.id).forUpdate().execute();
+      await tx.deleteFrom('family_member').where('userId', '=', first.id).execute();
+      await held;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const uploading = s.sut.uploadAsset(
+      secondAuth,
+      {
+        fileModifiedAt: new Date(),
+        fileCreatedAt: new Date(),
+        assetData: Buffer.from('some data'),
+        livePhotoVideoId: video.id,
+      },
+      mediumFactory.uploadFile({ checksum, size: 100 }),
+    );
+    const settled = uploading.then(() => 'ok').catch((error: Error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await changing;
+
+    expect(await settled).toMatch(/asset\.update/);
+    expect(await assetRows(checksum)).toEqual([]);
+    expect(await usageOf(second.id)).toBe(0);
   });
 });
 
@@ -560,7 +734,7 @@ describe('a cascade delete of a Live Photo video and an upload of the same Live 
     const { asset: still } = await s.ctx.newAsset({ ownerId: first.id });
 
     // the upload's order: the uploader's row first, then the video it links to
-    let cascade!: Promise<boolean>;
+    let cascade!: ReturnType<AssetRepository['remove']>;
     const upload = defaultDatabase.transaction().execute(async (tx) => {
       await tx.selectFrom('user').select('id').where('id', '=', first.id).forUpdate().execute();
       // the cascade starts now, while the upload holds the owner's row
@@ -575,7 +749,7 @@ describe('a cascade delete of a Live Photo video and an upload of the same Live 
 
     // neither is chosen as a deadlock victim; the cascade, counting again after the link, leaves the video alone
     await expect(upload).resolves.toBeUndefined();
-    await expect(cascade).resolves.toBe(false);
+    await expect(cascade).resolves.toMatchObject({ removed: false });
     expect(await defaultDatabase.selectFrom('asset').select('id').where('id', '=', motion.id).execute()).toHaveLength(
       1,
     );
@@ -620,7 +794,7 @@ describe('a cascade delete of a Live Photo video and an upload of the same Live 
         }
       }
       const motionRows = await defaultDatabase.selectFrom('asset').select('id').where('id', '=', motion.id).execute();
-      if (removed.status === 'fulfilled' && removed.value) {
+      if (removed.status === 'fulfilled' && removed.value.removed) {
         // the video went first: the upload was refused and stored nothing
         expect(motionRows).toEqual([]);
         expect(uploaded.status).toBe('rejected');

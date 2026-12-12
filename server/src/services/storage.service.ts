@@ -126,8 +126,18 @@ export class StorageService extends BaseService {
     const removed: string[] = [];
     const failures: string[] = [];
     let failed = false;
+
+    // family fork: a recorded file that a live photo uses now (a crash after the delete left the record, and a new
+    // photo was given the same path since) is not deleted: only its record is dropped
+    const inUse = new Set(
+      await this.assetRepository.dropReferencedPendingFileDeletions(files.filter((file): file is string => !!file)),
+    );
     for (const file of files) {
       if (!file) {
+        continue;
+      }
+      if (inUse.has(file)) {
+        this.logger.warn(`Not removing ${file}: a photo uses it now`);
         continue;
       }
 

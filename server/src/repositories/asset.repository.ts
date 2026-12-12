@@ -60,6 +60,8 @@ import {
 /** After this many failed attempts a recorded file is no longer retried (its row stays for an admin to see). */
 export const MAX_FILE_DELETION_ATTEMPTS = 10;
 
+export type OrphanFate = { fate: 'keep' | 'cascade' | 'trashed' | 'shown'; ownerId?: string };
+
 export type AssetStats = Record<AssetType, number>;
 
 export interface BoundingBox {
@@ -698,7 +700,9 @@ export class AssetRepository {
   Deletes the photo row. With `files`, their paths are recorded in the same transaction (family fork: they stay
   in family_pending_file_deletion until the files are really gone, and the nightly job retries them), and with
   `refund` the owner's quota is credited in it too, so a crash never leaves a deleted row with its file or its
-  quota behind.
+  quota behind. With `releaseMotion` the fate of the video the photo linked to is decided in the same
+  transaction, under that video's row lock, so two photos letting go of it at once cannot both miss the other.
+  Returns whether the photo was deleted and what became of its video.
   */
   async remove(
     asset: { id: string },
@@ -707,34 +711,38 @@ export class AssetRepository {
       refund?: { userId: string; bytes: number };
       /** a motion video goes only if no still points at it, checked under the video's row lock (see lockMotion) */
       onlyIfUnreferenced?: boolean;
+      releaseMotion?: { motionId: string; stillOwnerId: string };
     },
-  ): Promise<boolean> {
+  ): Promise<{ removed: boolean; motion?: OrphanFate }> {
     const files = [...new Set((options?.files ?? []).filter(Boolean))];
     const refund = options?.refund;
-    if (files.length === 0 && !refund?.bytes && !options?.onlyIfUnreferenced) {
+    if (files.length === 0 && !refund?.bytes && !options?.onlyIfUnreferenced && !options?.releaseMotion) {
       await this.db.deleteFrom('asset').where('id', '=', asUuid(asset.id)).execute();
-      return true;
+      return { removed: true };
     }
 
     return this.db.transaction().execute(async (trx) => {
-      // every path takes the owner's row before a video's row (an upload does: the uploader's row, then the video
-      // it links to), so a cascade delete and an upload of the same Live Photo cannot deadlock. The owner's row is
-      // also locked before the photo goes, so a usage recount (UserRepository.syncUsage) sees the photo and the
-      // refund together or neither
+      // the lock order is always the owner's row, then the video's row (an upload takes the uploader's row, then
+      // the video it links to), so a cascade delete and an upload of the same Live Photo cannot deadlock. The
+      // owner's row is also locked before the photo goes, so a usage recount (UserRepository.syncUsage) sees the
+      // photo and the refund together or neither
       if (refund?.bytes) {
         await trx.selectFrom('user').select('id').where('id', '=', asUuid(refund.userId)).forUpdate().execute();
       }
       if (options?.onlyIfUnreferenced) {
         await this.lockMotion(asset.id, trx);
         if ((await this.getLivePhotoCount(asset.id, trx)) > 0) {
-          return false;
+          return { removed: false };
         }
+      }
+      if (options?.releaseMotion) {
+        await this.lockMotion(options.releaseMotion.motionId, trx);
       }
       const deleted = await trx.deleteFrom('asset').where('id', '=', asUuid(asset.id)).executeTakeFirst();
       if (files.length > 0) {
         await trx
           .insertInto('family_pending_file_deletion')
-          .values(files.map((path) => ({ path })))
+          .values(files.map((path) => ({ path, assetId: asset.id })))
           .onConflict((oc) => oc.column('path').doNothing())
           .execute();
       }
@@ -746,7 +754,10 @@ export class AssetRepository {
           .where('user.deletedAt', 'is', null)
           .execute();
       }
-      return true;
+      const motion = options?.releaseMotion
+        ? await this.orphanFate(trx, options.releaseMotion.motionId, options.releaseMotion.stillOwnerId, 'cascade')
+        : undefined;
+      return { removed: true, motion };
     });
   }
 
@@ -797,44 +808,71 @@ export class AssetRepository {
   }
 
   /**
-  The last photo let go of a video: under the video's lock and with the references counted again, say what
-  becomes of it. 'cascade' means it is the photo owner's own (delete it); 'trashed' means it is another member's and
-  now sits in their trash; 'keep' means a photo links to it again (or it is no longer a hidden half).
+  What becomes of a video that a photo just let go of (deleted, unlinked or linked elsewhere), decided in the
+  caller's transaction with the video's row locked and the references counted again. Nothing links to it any more:
+  the photo owner's own video is `cascade` (delete it, for a deleted photo) or `shown` again (for an unlink); another
+  member's goes to its owner's trash (`trashed`); `keep` means a photo still links to it, or it is not a hidden half.
   */
-  async releaseOrphanMotion(
+  private async orphanFate(
+    trx: Kysely<DB>,
     motionId: string,
     stillOwnerId: string,
-  ): Promise<{ fate: 'keep' | 'cascade' | 'trashed'; ownerId?: string }> {
-    return this.db.transaction().execute(async (trx) => {
-      const motion = await this.lockMotion(motionId, trx);
-      if ((await this.getLivePhotoCount(motionId, trx)) > 0) {
-        return { fate: 'keep' };
-      }
-      if (!motion || motion.ownerId === stillOwnerId) {
+    onOwn: 'cascade' | { show: AssetVisibility },
+  ): Promise<OrphanFate> {
+    const motion = await this.lockMotion(motionId, trx);
+    if ((await this.getLivePhotoCount(motionId, trx)) > 0) {
+      return { fate: 'keep' };
+    }
+    if (!motion) {
+      return onOwn === 'cascade' ? { fate: 'cascade' } : { fate: 'keep' };
+    }
+    if (motion.ownerId === stillOwnerId) {
+      if (onOwn === 'cascade') {
         return { fate: 'cascade' };
       }
-      if (motion.visibility !== AssetVisibility.Hidden || motion.deletedAt) {
-        return { fate: 'keep' };
-      }
-      // it goes to its owner's trash (visible there, so it can be restored, and purged on the normal schedule)
-      await trx
-        .updateTable('asset')
-        .set({ visibility: AssetVisibility.Timeline, deletedAt: new Date(), status: AssetStatus.Trashed })
-        .where('id', '=', asUuid(motionId))
-        .execute();
-      return { fate: 'trashed', ownerId: motion.ownerId };
-    });
+      await trx.updateTable('asset').set({ visibility: onOwn.show }).where('id', '=', asUuid(motionId)).execute();
+      return { fate: 'shown', ownerId: motion.ownerId };
+    }
+    if (motion.visibility !== AssetVisibility.Hidden || motion.deletedAt) {
+      return { fate: 'keep' };
+    }
+    // it goes to its owner's trash (visible there, so it can be restored, and purged on the normal schedule)
+    await trx
+      .updateTable('asset')
+      .set({ visibility: AssetVisibility.Timeline, deletedAt: new Date(), status: AssetStatus.Trashed })
+      .where('id', '=', asUuid(motionId))
+      .execute();
+    return { fate: 'trashed', ownerId: motion.ownerId };
   }
 
-  /** The last photo was unlinked from its own video: show the video again, if still nothing links to it. */
-  async showOrphanMotion(motionId: string, visibility: AssetVisibility): Promise<boolean> {
+  /**
+  Saves a photo whose Live Photo video changes (linked, unlinked or linked to another one), and decides the old
+  video's fate in the same transaction: both videos are locked in a fixed order, the new one is hidden, and an old
+  one nothing links to any more is shown again (the photo owner's) or goes to its owner's trash (another member's).
+  */
+  async updateWithMotion(
+    update: Updateable<AssetTable> & { id: string },
+    change: {
+      motionId?: string | null;
+      previousMotionId?: string | null;
+      stillOwnerId: string;
+      restoreVisibility: AssetVisibility;
+    },
+  ) {
     return this.db.transaction().execute(async (trx) => {
-      await this.lockMotion(motionId, trx);
-      if ((await this.getLivePhotoCount(motionId, trx)) > 0) {
-        return false;
+      const ids = [...new Set([change.motionId, change.previousMotionId].filter((id): id is string => !!id))].sort();
+      for (const id of ids) {
+        await this.lockMotion(id, trx);
       }
-      await trx.updateTable('asset').set({ visibility }).where('id', '=', asUuid(motionId)).execute();
-      return true;
+      const hidden = change.motionId ? await this.hideMotionForLink(change.motionId, trx) : false;
+      const asset = await this.update(update, trx);
+      const orphan =
+        change.previousMotionId && change.previousMotionId !== change.motionId
+          ? await this.orphanFate(trx, change.previousMotionId, change.stillOwnerId, {
+              show: change.restoreVisibility,
+            })
+          : undefined;
+      return { asset, hidden, orphan };
     });
   }
 
@@ -850,6 +888,50 @@ export class AssetRepository {
       .limit(limit)
       .execute();
     return rows.map(({ path }) => path);
+  }
+
+  /**
+  Records whose file a live photo now uses (a new photo took the same path after the old one was deleted) are
+  dropped without deleting anything; returns those paths.
+  */
+  async dropReferencedPendingFileDeletions(paths: string[]): Promise<string[]> {
+    if (paths.length === 0) {
+      return [];
+    }
+    const rows = await this.db
+      .deleteFrom('family_pending_file_deletion')
+      .where('path', 'in', paths)
+      .where((eb) =>
+        eb.or([
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset.originalPath', '=', 'family_pending_file_deletion.path'),
+          ),
+          eb.exists(
+            eb
+              .selectFrom('asset_file')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset_file.path', '=', 'family_pending_file_deletion.path'),
+          ),
+        ]),
+      )
+      .returning('path')
+      .execute();
+    return rows.map(({ path }) => path);
+  }
+
+  /** True when any photo's original or file (sidecar, thumbnail, encoded video) is at this path. */
+  async isFileReferenced(path: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.originalPath', '=', path)
+      .unionAll(this.db.selectFrom('asset_file').select('asset_file.assetId as id').where('asset_file.path', '=', path))
+      .limit(1)
+      .executeTakeFirst();
+    return !!row;
   }
 
   /** Forget files that are deleted from disk (or were never there). */

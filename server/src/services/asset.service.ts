@@ -50,14 +50,7 @@ import { getFamilyUploaderIds, isPersonalList } from 'src/family/family-scope.js
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
-import {
-  getAssetFiles,
-  getDimensions,
-  isPanorama,
-  onAfterUnlink,
-  onBeforeLink,
-  onBeforeUnlink,
-} from 'src/utils/asset.util.js';
+import { getAssetFiles, getDimensions, isPanorama, onBeforeLink, onBeforeUnlink } from 'src/utils/asset.util.js';
 import { updateLockedColumns } from 'src/utils/database.js';
 import { extractTimeZone } from 'src/utils/date.js';
 import { batched, findOrFail } from 'src/utils/misc.js';
@@ -125,39 +118,51 @@ export class AssetService extends BaseService {
     const repos = { asset: this.assetRepository, event: this.eventRepository };
 
     let previousMotion: { id: string; ownerId: string } | null = null;
+    let stillBefore: { ownerId: string; visibility: AssetVisibility } | undefined;
     if (rest.livePhotoVideoId) {
       await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [rest.livePhotoVideoId] });
       await onBeforeLink(repos, { livePhotoVideoId: rest.livePhotoVideoId });
-    } else if (rest.livePhotoVideoId === null) {
-      const asset = await this.findOrFail(id);
-      if (asset.livePhotoVideoId) {
-        previousMotion = await onBeforeUnlink(repos, { livePhotoVideoId: asset.livePhotoVideoId });
+    }
+    if (rest.livePhotoVideoId !== undefined) {
+      const current = await this.findOrFail(id);
+      stillBefore = { ownerId: current.ownerId, visibility: current.visibility };
+      // a video this photo leaves (unlinked, or replaced by another) is looked at below
+      if (current.livePhotoVideoId && current.livePhotoVideoId !== rest.livePhotoVideoId) {
+        previousMotion = await onBeforeUnlink(repos, { livePhotoVideoId: current.livePhotoVideoId });
       }
     }
 
     const wroteMetadata = await this.updateExif({ id, description, dateTimeOriginal, latitude, longitude, rating });
 
-    // family fork: linking hides the video under its row lock, so it cannot interleave with the last other still
-    // letting go of it
+    // family fork: linking hides the new video, and the video this photo lets go of is decided on, in the same
+    // transaction under both videos' row locks, so two photos letting go of one video at once, and a link racing
+    // the last unlink, cannot miss each other. The photo owner's own video is shown again; another member's goes to
+    // its owner's trash (it is theirs, and nothing links to it any more)
     let asset;
-    if (rest.livePhotoVideoId) {
-      const linked = await this.assetRepository.linkMotion({ id, ...rest }, rest.livePhotoVideoId);
-      asset = linked.asset;
-      if (linked.hidden) {
+    if (stillBefore) {
+      const changed = await this.assetRepository.updateWithMotion(
+        { id, ...rest },
+        {
+          motionId: rest.livePhotoVideoId,
+          previousMotionId: previousMotion?.id,
+          stillOwnerId: stillBefore.ownerId,
+          restoreVisibility: rest.visibility ?? stillBefore.visibility,
+        },
+      );
+      asset = changed.asset;
+      if (changed.hidden && rest.livePhotoVideoId) {
         await this.eventRepository.emit('AssetHide', { assetId: rest.livePhotoVideoId, userId: auth.user.id });
+      }
+      if (previousMotion && changed.orphan?.fate === 'shown') {
+        await this.eventRepository.emit('AssetShow', { assetId: previousMotion.id, userId: auth.user.id });
+      } else if (previousMotion && changed.orphan?.fate === 'trashed') {
+        await this.eventRepository.emit('AssetTrashAll', {
+          assetIds: [previousMotion.id],
+          userId: changed.orphan.ownerId!,
+        });
       }
     } else {
       asset = await this.assetRepository.update({ id, ...rest });
-    }
-
-    // family fork: the video half is shown again only when it is this photo's owner's and no other still points at
-    // it (a Live Photo that reached the family twice shares one video; unlinking one still must not change it)
-    if (previousMotion && asset && previousMotion.ownerId === asset.ownerId) {
-      await onAfterUnlink(repos, {
-        userId: auth.user.id,
-        livePhotoVideoId: previousMotion.id,
-        visibility: asset.visibility,
-      });
     }
 
     if (!asset) {
@@ -453,10 +458,16 @@ export class AssetService extends BaseService {
 
     // family fork: the row, the files to remove and the quota refund go in one transaction. The files stay recorded
     // until they are gone from disk, and the nightly job retries any a crash or a failed delete left behind
-    const removed = await this.assetRepository.remove(asset, {
+    const { removed, motion } = await this.assetRepository.remove(asset, {
       files: filePaths,
       onlyIfUnreferenced: !!motionCascade,
       refund: asset.libraryId ? undefined : { userId: asset.ownerId, bytes: asset.exifInfo?.fileSizeInByte || 0 },
+      // family fork: what becomes of the video this photo linked to is decided in the same transaction, under that
+      // video's row lock: only a video of the same owner goes with its still. Another member's video (the still
+      // was linked to it, see AssetMediaService) is theirs: it comes back in their trash instead
+      releaseMotion: asset.livePhotoVideoId
+        ? { motionId: asset.livePhotoVideoId, stillOwnerId: asset.ownerId }
+        : undefined,
     });
 
     if (!removed) {
@@ -466,23 +477,13 @@ export class AssetService extends BaseService {
 
     await this.eventRepository.emit('AssetDelete', { assetId: id, userId: asset.ownerId });
 
-    // delete the motion if it is not used by another asset
-    if (asset.livePhotoVideoId) {
-      // family fork: decided under the video's row lock with the references counted again. Only a video of the same
-      // owner goes with its still. Another member's video (the still was linked to it, see AssetMediaService) is
-      // theirs: it comes back in their trash instead
-      const { fate, ownerId: motionOwner } = await this.assetRepository.releaseOrphanMotion(
-        asset.livePhotoVideoId,
-        asset.ownerId,
-      );
-      if (fate === 'cascade') {
-        await this.jobRepository.queue({
-          name: JobName.AssetDelete,
-          data: { id: asset.livePhotoVideoId, deleteOnDisk, motionCascade: true },
-        });
-      } else if (fate === 'trashed') {
-        await this.eventRepository.emit('AssetTrashAll', { assetIds: [asset.livePhotoVideoId], userId: motionOwner! });
-      }
+    if (asset.livePhotoVideoId && motion?.fate === 'cascade') {
+      await this.jobRepository.queue({
+        name: JobName.AssetDelete,
+        data: { id: asset.livePhotoVideoId, deleteOnDisk, motionCascade: true },
+      });
+    } else if (asset.livePhotoVideoId && motion?.fate === 'trashed') {
+      await this.eventRepository.emit('AssetTrashAll', { assetIds: [asset.livePhotoVideoId], userId: motion.ownerId! });
     }
 
     await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: filePaths } });

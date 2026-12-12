@@ -6,6 +6,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`CREATE TABLE "family_pending_file_deletion" (
   "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
   "path" text NOT NULL,
+  "assetId" uuid,
   "attempts" integer NOT NULL DEFAULT 0,
   "lastAttemptAt" timestamp with time zone,
   "createdAt" timestamp with time zone NOT NULL DEFAULT now(),

@@ -491,15 +491,20 @@ describe(AssetService.name, () => {
         .mockResolvedValue(new Set([stillAsset.id]));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(stillAsset));
-      mocks.asset.linkMotion.mockResolvedValue({ asset: getForAsset(stillAsset), hidden: true });
+      mocks.asset.getById.mockResolvedValue(getForAsset(stillAsset));
+      mocks.asset.updateWithMotion.mockResolvedValue({
+        asset: getForAsset(stillAsset),
+        hidden: true,
+        orphan: undefined,
+      } as never);
       const auth = AuthFactory.from(motionAsset.owner).build();
 
       await sut.update(auth, stillAsset.id, { livePhotoVideoId: motionAsset.id });
 
       // the video is hidden and the still linked in one step, under the video's row lock
-      expect(mocks.asset.linkMotion).toHaveBeenCalledWith(
+      expect(mocks.asset.updateWithMotion).toHaveBeenCalledWith(
         { id: stillAsset.id, livePhotoVideoId: motionAsset.id },
-        motionAsset.id,
+        expect.objectContaining({ motionId: motionAsset.id }),
       );
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', { assetId: motionAsset.id, userId: auth.user.id });
     });
@@ -525,8 +530,14 @@ describe(AssetService.name, () => {
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(asset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(unlinkedAsset));
-      mocks.asset.update.mockResolvedValueOnce(getForAsset(unlinkedAsset));
-      mocks.asset.showOrphanMotion.mockResolvedValue(stillsLeft === 0);
+      // the repository decides under the video's lock: still linked, or another member's, so it stays as it is
+      mocks.asset.updateWithMotion.mockResolvedValueOnce({
+        asset: getForAsset(unlinkedAsset),
+        hidden: false,
+        orphan: ownedByOther
+          ? { fate: 'trashed', ownerId: motionAsset.ownerId }
+          : { fate: stillsLeft === 0 ? 'shown' : 'keep' },
+      } as never);
 
       await sut.update(auth, asset.id, { livePhotoVideoId: null });
 
@@ -545,15 +556,18 @@ describe(AssetService.name, () => {
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(asset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(motionAsset));
       mocks.asset.getById.mockResolvedValueOnce(getForAsset(unlinkedAsset));
-      mocks.asset.update.mockResolvedValueOnce(getForAsset(unlinkedAsset));
+      mocks.asset.updateWithMotion.mockResolvedValueOnce({
+        asset: getForAsset(unlinkedAsset),
+        hidden: false,
+        orphan: { fate: 'shown' },
+      } as never);
 
       await sut.update(auth, asset.id, { livePhotoVideoId: null });
 
-      expect(mocks.asset.update).toHaveBeenCalledWith({
-        id: asset.id,
-        livePhotoVideoId: null,
-      });
-      expect(mocks.asset.showOrphanMotion).toHaveBeenCalledWith(motionAsset.id, asset.visibility);
+      expect(mocks.asset.updateWithMotion).toHaveBeenCalledWith(
+        { id: asset.id, livePhotoVideoId: null },
+        expect.objectContaining({ previousMotionId: motionAsset.id, stillOwnerId: asset.ownerId }),
+      );
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetShow', {
         assetId: motionAsset.id,
         userId: auth.user.id,
@@ -873,7 +887,7 @@ describe(AssetService.name, () => {
     it('should skip a motion video that a still linked to between the check and the delete', async () => {
       const asset = AssetFactory.create();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.remove.mockResolvedValue(false);
+      mocks.asset.remove.mockResolvedValue({ removed: false });
 
       await expect(sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true, motionCascade: true })).resolves.toBe(
         JobStatus.Skipped,
@@ -931,12 +945,15 @@ describe(AssetService.name, () => {
       const motionAsset = AssetFactory.from({ type: AssetType.Video, visibility: AssetVisibility.Hidden }).build();
       const asset = AssetFactory.from({ livePhotoVideoId: motionAsset.id }).build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'trashed', ownerId: motionAsset.ownerId });
+      mocks.asset.remove.mockResolvedValue({ removed: true, motion: { fate: 'trashed', ownerId: motionAsset.ownerId } });
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
       expect(mocks.job.queue).not.toHaveBeenCalledWith(expect.objectContaining({ name: JobName.AssetDelete }));
-      expect(mocks.asset.releaseOrphanMotion).toHaveBeenCalledWith(motionAsset.id, asset.ownerId);
+      expect(mocks.asset.remove).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ releaseMotion: { motionId: motionAsset.id, stillOwnerId: asset.ownerId } }),
+      );
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetTrashAll', {
         assetIds: [motionAsset.id],
         userId: motionAsset.ownerId,
@@ -961,7 +978,7 @@ describe(AssetService.name, () => {
         .file({ type: AssetFileType.Sidecar })
         .build();
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
-      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'cascade' });
+      mocks.asset.remove.mockResolvedValue({ removed: true, motion: { fate: 'cascade' } });
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });
 
@@ -973,7 +990,7 @@ describe(AssetService.name, () => {
 
     it('should not delete a live motion part if it is being used by another asset', async () => {
       const asset = AssetFactory.create({ livePhotoVideoId: newUuid() });
-      mocks.asset.releaseOrphanMotion.mockResolvedValue({ fate: 'keep' });
+      mocks.asset.remove.mockResolvedValue({ removed: true, motion: { fate: 'keep' } });
       mocks.assetJob.getForAssetDeletion.mockResolvedValue(getForAssetDeletion(asset));
 
       await sut.handleAssetDeletion({ id: asset.id, deleteOnDisk: true });

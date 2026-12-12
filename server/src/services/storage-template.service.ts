@@ -166,6 +166,11 @@ export class StorageTemplateService extends BaseService {
       if (!livePhotoVideo) {
         return JobStatus.Failed;
       }
+      // family fork: a video another member uploaded is theirs: it moves with their own template run, under their
+      // storage label and the name they gave it, never named after this still
+      if (livePhotoVideo.ownerId !== asset.ownerId) {
+        return JobStatus.Success;
+      }
       const motionFilename = getLivePhotoMotionFilename(filename, livePhotoVideo.originalPath);
       await this.moveAsset(livePhotoVideo, { storageLabel, filename: motionFilename }, asset);
     }
@@ -202,6 +207,10 @@ export class StorageTemplateService extends BaseService {
         includeHidden: true,
       });
       if (!livePhotoVideo) {
+        continue;
+      }
+      // family fork: another member's video is theirs to move (see handleMigrationSingle)
+      if (livePhotoVideo.ownerId !== asset.ownerId) {
         continue;
       }
 

@@ -57,6 +57,22 @@ export class FamilyAccountService extends BaseService {
     await this.familyRepository.markClosedProfileCleaned(userId);
   }
 
+  /**
+  An account whose deletion is pending that belongs to no family but has uploads (its join was cut short): it
+  joins as a removed member and closes the normal way, so its uploads stay. False when there is nothing to do.
+  */
+  async closeUnattachedAccount(user: { id: string }): Promise<boolean> {
+    const family = await this.familyRepository.getAnyFamily();
+    if (!family || !(await this.familyRepository.hasUploads(user.id))) {
+      return false;
+    }
+    if (!(await this.familyRepository.addRemovedMember(family.id, family.clusterGroupId, user.id))) {
+      return false;
+    }
+    this.logger.warn(`Account ${user.id} belonged to no family but has uploads: joined as a removed member to close`);
+    return this.closeAccount(user);
+  }
+
   /** Finishes the cleanup of every closed account where it was cut short (called by the nightly user check). */
   async retryPendingCleanups(): Promise<void> {
     for (const userId of await this.familyRepository.getClosedAccountsPendingCleanup()) {

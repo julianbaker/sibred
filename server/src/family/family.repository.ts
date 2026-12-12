@@ -328,8 +328,8 @@ export class FamilyRepository {
   as its own motion part (the same Live Photo reached the family twice) without changing the other member's video.
   */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  async isFamilyMotionVideo(userId: string, videoId: string): Promise<boolean> {
-    const row = await this.db
+  async isFamilyMotionVideo(userId: string, videoId: string, db: Kysely<DB> = this.db): Promise<boolean> {
+    const row = await db
       .selectFrom('asset')
       .select('asset.id')
       .where('asset.id', '=', videoId)
@@ -1383,6 +1383,44 @@ export class FamilyRepository {
       .where('id', '=', userId)
       .where('status', '=', UserStatus.Removing)
       .execute();
+  }
+
+  /**
+  An account that is being deleted and belongs to no family, but has uploads (its family join was cut short, and the
+  startup repair skips accounts whose deletion is pending): it joins the family as a removed member, so it is
+  closed through the normal closure path and its uploads stay. Its sign-in stays refused (it is removed and its
+  account is deleted). False when it is already in a family.
+  */
+  async addRemovedMember(familyId: string, clusterGroupId: string, userId: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockFamily(trx, familyId);
+      const existing = await trx
+        .selectFrom('family_member')
+        .select('userId')
+        .where('userId', '=', userId)
+        .executeTakeFirst();
+      if (existing) {
+        return false;
+      }
+      await trx.updateTable('user').set({ clusterGroupId }).where('id', '=', userId).execute();
+      await trx
+        .insertInto('family_member')
+        .values({ userId, familyId, role: FamilyRole.Member, addedById: null, removedAt: new Date() })
+        .execute();
+      await trx
+        .insertInto('family_history')
+        .values({
+          familyId,
+          userId: null,
+          action: FamilyHistoryAction.MemberAdd,
+          entityType: 'user',
+          entityId: userId,
+          before: null,
+          after: { role: FamilyRole.Member, removed: true },
+        })
+        .execute();
+      return true;
+    });
   }
 
   /** True when the user owns photos or videos they uploaded (not library files). */

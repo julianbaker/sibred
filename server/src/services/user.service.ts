@@ -302,14 +302,20 @@ export class UserService extends BaseService {
       return;
     }
 
-    // family fork: an account without a membership row (a family join that was cut short) is not purged while a family
-    // exists and it has uploads: they may belong to the family. It goes back to waiting, and the nightly check tries
-    // again once startup has repaired the membership. (The family exists before the upgrade runs, so this no longer
-    // concerns a server with no family yet; it only protects an account whose join was interrupted.)
-    if ((await this.familyRepository.hasFamily()) && (await this.familyRepository.hasUploads(user.id))) {
-      this.logger.warn(`Not deleting user ${user.id}: it has uploads but belongs to no family; will retry`);
-      await this.familyRepository.unclaimDeletion(user.id);
-      return;
+    // family fork: an account without a membership row (a family join that was cut short) that has uploads is not
+    // purged while a family exists: they may belong to the family. Startup repair skips accounts whose deletion is
+    // pending, so it joins the family here as a removed member and closes the normal way (sign-in stays refused,
+    // the uploads stay). The family exists before the upgrade runs, so this only concerns an interrupted join.
+    if (await this.familyRepository.hasFamily()) {
+      if (await BaseService.create(FamilyAccountService, this).closeUnattachedAccount(user)) {
+        await this.eventRepository.emit('UserDelete', user);
+        return;
+      }
+      if (await this.familyRepository.hasUploads(user.id)) {
+        this.logger.warn(`Not deleting user ${user.id}: it has uploads but could not be closed; will retry`);
+        await this.familyRepository.unclaimDeletion(user.id);
+        return;
+      }
     }
 
     this.logger.log(`Deleting user: ${user.id}`);

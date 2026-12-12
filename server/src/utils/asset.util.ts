@@ -4,7 +4,7 @@ import { AssetFile } from 'src/database.js';
 import { BulkIdErrorReason, BulkIdResponseDto } from 'src/dtos/asset-ids.response.dto.js';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { AssetFileType, AssetType, AssetVisibility, Permission } from 'src/enum.js';
+import { AssetFileType, AssetType, Permission } from 'src/enum.js';
 import { AuthRequest } from 'src/middleware/auth.guard.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
@@ -149,16 +149,6 @@ export const onBeforeUnlink = async (
   }
 
   return motion;
-};
-
-export const onAfterUnlink = async (
-  { asset: assetRepository, event: eventRepository }: AssetHookRepositories,
-  { userId, livePhotoVideoId, visibility }: { userId: string; livePhotoVideoId: string; visibility: AssetVisibility },
-) => {
-  // family fork: shown again only if no other photo links to it, checked under the video's row lock
-  if (await assetRepository.showOrphanMotion(livePhotoVideoId, visibility)) {
-    await eventRepository.emit('AssetShow', { assetId: livePhotoVideoId, userId });
-  }
 };
 
 export function mapToUploadFile(file: ImmichFile): UploadFile {

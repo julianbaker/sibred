@@ -22,6 +22,10 @@ export class FamilyPendingFileDeletionTable {
   @Column({ type: 'text', unique: true })
   path!: string;
 
+  /** The photo the file belonged to (gone by now, so no foreign key). */
+  @Column({ type: 'uuid', nullable: true })
+  assetId!: string | null;
+
   /** Failed delete attempts. After ten the file is no longer retried (the row stays, so an admin can see it). */
   @Column({ type: 'integer', default: 0 })
   attempts!: Generated<number>;
