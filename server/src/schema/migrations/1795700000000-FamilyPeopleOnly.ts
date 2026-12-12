@@ -107,7 +107,12 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`DROP TABLE "_scope"`.execute(db);
 
   if (familyRow) {
-    // --- 2. a family record for every person group that has none (the best copy's name and birth date)
+    // --- 2. a family record for every person group that has none (the best copy's name and birth date). The best
+    // copy: one with a name, then the administrator's, then one with a birth date, then the lowest owner id (so the
+    // pick never depends on row order). The groups whose name comes from the copies are remembered for the report.
+    await sql`CREATE TEMP TABLE "_fp_named" AS
+      SELECT pg."id" AS "personGroupId" FROM "person_group" pg
+      WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")`.execute(db);
     await sql`
       INSERT INTO "family_person" ("personGroupId", "familyId", "name", "birthDate", "isHidden")
       SELECT DISTINCT ON (pg."id") pg."id", ${familyRow.id}::uuid, coalesce(p."name", ''),
@@ -119,7 +124,7 @@ export async function up(db: Kysely<any>): Promise<void> {
       LEFT JOIN "person" p ON p."personGroupId" = pg."id"
       LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
       WHERE NOT EXISTS (SELECT 1 FROM "family_person" fp WHERE fp."personGroupId" = pg."id")
-      ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
+      ORDER BY pg."id", p."name" = '', coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL, p."ownerId"
       ON CONFLICT ("personGroupId") DO NOTHING`.execute(db);
 
     // A record that already exists (a stock server being switched: the family was set up after the first start
@@ -133,23 +138,51 @@ export async function up(db: Kysely<any>): Promise<void> {
       AND fp."color" IS NULL AND NOT EXISTS (SELECT 1 FROM "family_relation" r
         WHERE r."personGroupId" = fp."personGroupId" OR r."relatedPersonGroupId" = fp."personGroupId")`;
     await sql`
-      UPDATE "family_person" fp
-      SET "name" = best."name", "birthDate" = coalesce(fp."birthDate", best."birthDate")
+      WITH filled AS (
+        UPDATE "family_person" fp SET "name" = best."name"
+        FROM (
+          SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."name"
+          FROM "person" p
+          LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
+          WHERE p."name" <> ''
+          ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL, p."ownerId"
+        ) best
+        WHERE fp."personGroupId" = best."personGroupId" AND fp."name" = '' AND ${untouched}
+        RETURNING fp."personGroupId"
+      )
+      INSERT INTO "_fp_named" SELECT "personGroupId" FROM filled`.execute(db);
+    // the birth date in its own pass: from the best copy that has one, whichever copy's name won, and never over a
+    // date the record already has
+    await sql`
+      UPDATE "family_person" fp SET "birthDate" = best."birthDate"
       FROM (
-        SELECT DISTINCT ON (p."personGroupId") p."personGroupId", p."name",
-          CASE WHEN p."birthDate" IS NOT NULL THEN to_char(p."birthDate", 'YYYY-MM-DD') END AS "birthDate"
+        SELECT DISTINCT ON (p."personGroupId") p."personGroupId", to_char(p."birthDate", 'YYYY-MM-DD') AS "birthDate"
         FROM "person" p
         LEFT JOIN "family_member" m ON m."userId" = p."ownerId"
-        WHERE p."name" <> ''
-        ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."birthDate" IS NULL
+        WHERE p."birthDate" IS NOT NULL
+        ORDER BY p."personGroupId", coalesce(m."role" = 'admin', false) DESC, p."ownerId"
       ) best
-      WHERE fp."personGroupId" = best."personGroupId" AND fp."name" = '' AND ${untouched}`.execute(db);
+      WHERE fp."personGroupId" = best."personGroupId" AND fp."birthDate" IS NULL AND ${untouched}`.execute(db);
     await sql`
       UPDATE "family_person" fp SET "isHidden" = true
       WHERE NOT fp."isHidden" AND ${untouched}
         AND coalesce((SELECT bool_and(h."isHidden") FROM "person" h WHERE h."personGroupId" = fp."personGroupId"), false)`.execute(
       db,
     );
+    // copies that disagree on the name: the pick above stands, and the owner can look at each one in the report
+    await sql`INSERT INTO "family_person_fold_report"
+        ("action", "keptPersonGroupId", "otherPersonGroupId", "name", "birthDate", "facesMoved", "detail")
+      SELECT 'name conflict', fp."personGroupId", fp."personGroupId", fp."name", fp."birthDate", 0,
+        'the copies carry different names, "' || fp."name" || '" was kept: ' || names."list"
+      FROM "family_person" fp
+      JOIN "_fp_named" n ON n."personGroupId" = fp."personGroupId"
+      JOIN LATERAL (
+        SELECT string_agg(format('"%s" (%s)', c."name", u."email"), ', ' ORDER BY c."name", u."email") AS "list",
+          count(DISTINCT c."name") AS "distinctNames"
+        FROM "person" c JOIN "user" u ON u."id" = c."ownerId"
+        WHERE c."personGroupId" = fp."personGroupId" AND c."name" <> ''
+      ) names ON names."distinctNames" > 1`.execute(db);
+    await sql`DROP TABLE "_fp_named"`.execute(db);
   }
 
   // --- 3. cover face and color, from the best copy: one whose face the family can still show (a live Timeline or
