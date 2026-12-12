@@ -8975,7 +8975,8 @@ export enum NotificationType {
 export enum UserStatus {
     Active = "active",
     Removing = "removing",
-    Deleted = "deleted"
+    Deleted = "deleted",
+    Closed = "closed"
 }
 export enum CalendarHeatmapType {
     Upload = "Upload",

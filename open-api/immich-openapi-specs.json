@@ -36794,7 +36794,8 @@
         "enum": [
           "active",
           "removing",
-          "deleted"
+          "deleted",
+          "closed"
         ],
         "type": "string"
       },

@@ -233,6 +233,7 @@ from
   "user"
 where
   "user"."deletedAt" < $1
+  and "user"."status" != $2
 
 -- UserRepository.getList (with deleted)
 select

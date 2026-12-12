@@ -58,6 +58,49 @@ where
   "me"."userId" = $1
   and "me"."removedAt" is null
 
+-- FamilyRepository.getFamilyUploadDuplicates
+select
+  "asset"."id",
+  "asset"."checksum",
+  "asset"."ownerId"
+from
+  "asset"
+where
+  "asset"."checksum" in ($1)
+  and "asset"."libraryId" is null
+  and "asset"."deletedAt" is null
+  and "asset"."ownerId" != $2
+  and (
+    "asset"."visibility" in ($3, $4)
+    or (
+      "asset"."visibility" = $5
+      and exists (
+        select
+          1 as "one"
+        from
+          "asset" as "still"
+        where
+          "still"."livePhotoVideoId" = "asset"."id"
+          and "still"."deletedAt" is null
+          and "still"."visibility" in ($6, $7)
+      )
+    )
+  )
+  and exists (
+    select
+      1 as "one"
+    from
+      "family_member" as "uploader"
+      inner join "family_member" as "me" on "me"."familyId" = "uploader"."familyId"
+    where
+      "uploader"."userId" = "asset"."ownerId"
+      and "me"."userId" = $8
+      and "me"."removedAt" is null
+  )
+order by
+  "asset"."createdAt" asc,
+  "asset"."id" asc
+
 -- FamilyRepository.isSignInLocked
 select
   "family_member"."userId"
@@ -180,6 +223,7 @@ from
 where
   "family_member"."familyId" = $1
   and "family_member"."removedAt" is not null
+  and "user"."status" != $2
 order by
   "family_member"."removedAt" desc
 
@@ -191,6 +235,19 @@ from
 where
   "familyId" = $1
   and "removedAt" is null
+
+-- FamilyRepository.isLastFamilyAdmin
+select
+  "admin"."userId"
+from
+  "family_member" as "me"
+  inner join "family_member" as "admin" on "admin"."familyId" = "me"."familyId"
+where
+  "me"."userId" = $1
+  and "me"."role" = $2
+  and "me"."removedAt" is null
+  and "admin"."role" = $3
+  and "admin"."removedAt" is null
 
 -- FamilyRepository.isSameFamily
 select
