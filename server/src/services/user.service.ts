@@ -12,6 +12,7 @@ import { UserPreferencesResponseDto, UserPreferencesUpdateDto, mapPreferences } 
 import { CreateProfileImageResponseDto } from 'src/dtos/user-profile.dto.js';
 import { UserAdminResponseDto, UserResponseDto, UserUpdateMeDto, mapUser, mapUserAdmin } from 'src/dtos/user.dto.js';
 import { CacheControl, JobName, JobStatus, QueueName, StorageFolder, UserMetadataKey } from 'src/enum.js';
+import { FamilyAccountService } from 'src/family/family-account.service.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { UserFindOptions } from 'src/repositories/user.repository.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
@@ -284,6 +285,13 @@ export class UserService extends BaseService {
         this.logger.warn(`Skipped user that was restored before deletion: id=${id}`);
         return;
       }
+    }
+
+    // family fork: a family member's account is closed, not purged: their uploads, files and faces stay with the
+    // family (the closing is one transaction and can be repeated if this job is retried)
+    if (await BaseService.create(FamilyAccountService, this).closeAccount(user)) {
+      await this.eventRepository.emit('UserDelete', user);
+      return;
     }
 
     this.logger.log(`Deleting user: ${user.id}`);

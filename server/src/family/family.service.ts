@@ -24,6 +24,8 @@ type Actor = { userId: string | null };
 
 const ACCOUNT_BEING_PURGED_MESSAGE = 'This account is being deleted and cannot be restored';
 
+const ACCOUNT_CLOSED_MESSAGE = 'This account was deleted and cannot be restored';
+
 const SERVER_ADMIN_MESSAGE =
   'A server admin cannot be removed from the family. Take away their admin rights in Administration first.';
 
@@ -183,6 +185,9 @@ export class FamilyService extends BaseService {
     if (result.result === 'purging') {
       throw new BadRequestException(ACCOUNT_BEING_PURGED_MESSAGE);
     }
+    if (result.result === 'closed') {
+      throw new BadRequestException(ACCOUNT_CLOSED_MESSAGE);
+    }
 
     if (result.accountRestored) {
       const restored = await this.userRepository.get(userId, { withDeleted: true });
@@ -215,6 +220,9 @@ export class FamilyService extends BaseService {
     }
     if (result.result === 'pending' || result.result === 'purging') {
       throw new BadRequestException('Deleting this account has already been started');
+    }
+    if (result.result === 'closed') {
+      throw new BadRequestException(ACCOUNT_CLOSED_MESSAGE);
     }
 
     const user = await this.userRepository.get(userId, { withDeleted: true });

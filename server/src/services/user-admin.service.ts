@@ -103,7 +103,12 @@ export class UserAdminService extends BaseService {
       throw new ForbiddenException('Cannot delete your own account');
     }
 
-    await this.albumRepository.softDeleteAll(id);
+    // family fork: the last family admin cannot be deleted (the family would have no admin), and albums published to
+    // the family stay readable while the deletion waits (only the private ones are hidden)
+    if (await this.familyRepository.isLastFamilyAdmin(id)) {
+      throw new BadRequestException('The family needs at least one admin');
+    }
+    await this.familyRepository.softDeleteUnpublishedAlbums(id);
 
     const status = force ? UserStatus.Removing : UserStatus.Deleted;
     const user = await this.userRepository.update(id, { status, deletedAt: new Date() });

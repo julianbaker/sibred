@@ -17,6 +17,8 @@ export enum FamilyHistoryAction {
   MemberRestore = 'member.restore',
   /** An admin started the delayed deletion of a removed member's account. */
   MemberDeleteAccount = 'member.delete-account',
+  /** After the server's delay, the account was closed: no sign-in or personal data, its photos stay with the family. */
+  MemberAccountClose = 'member.account-close',
   AssetUpdate = 'asset.update',
   /** A family edit put back to its earlier value. */
   AssetRevert = 'asset.revert',

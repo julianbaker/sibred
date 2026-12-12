@@ -24,6 +24,21 @@ import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js'
 import { DB } from 'src/schema/index.js';
 import { anyUuid } from 'src/utils/database.js';
 
+/** Albums published to the whole family (private ones have no row, or one without a publish time). */
+const publishedAlbum = (eb: ExpressionBuilder<DB, 'album'>) =>
+  eb.exists(
+    eb
+      .selectFrom('family_album')
+      .select(sql.lit(1).as('one'))
+      .whereRef('family_album.albumId', '=', 'album.id')
+      .where('family_album.publishedAt', 'is not', null),
+  );
+
+const unpublishedAlbum = (eb: ExpressionBuilder<DB, 'album'>) => eb.not(publishedAlbum(eb));
+
+/** What a closed account is called wherever the family shows who uploaded something. */
+export const FORMER_MEMBER_NAME = 'Former member';
+
 export type FamilyMembership = { familyId: string; clusterGroupId: string; role: FamilyRole };
 
 export type FamilyReport = {
@@ -342,23 +357,27 @@ export class FamilyRepository {
   */
   @GenerateSql({ params: [DummyValue.UUID] })
   getRemovedMembers(familyId: string) {
-    return this.db
-      .selectFrom('family_member')
-      .innerJoin('user', 'user.id', 'family_member.userId')
-      .select([
-        'family_member.userId',
-        'family_member.role',
-        'family_member.removedAt',
-        'user.name',
-        'user.email',
-        'user.deletedAt',
-        'user.isAdmin',
-        'user.status',
-      ])
-      .where('family_member.familyId', '=', familyId)
-      .where('family_member.removedAt', 'is not', null)
-      .orderBy('family_member.removedAt', 'desc')
-      .execute();
+    return (
+      this.db
+        .selectFrom('family_member')
+        .innerJoin('user', 'user.id', 'family_member.userId')
+        .select([
+          'family_member.userId',
+          'family_member.role',
+          'family_member.removedAt',
+          'user.name',
+          'user.email',
+          'user.deletedAt',
+          'user.isAdmin',
+          'user.status',
+        ])
+        .where('family_member.familyId', '=', familyId)
+        .where('family_member.removedAt', 'is not', null)
+        // a closed account is gone for good: it is no longer listed to restore or delete
+        .where('user.status', '!=', UserStatus.Closed)
+        .orderBy('family_member.removedAt', 'desc')
+        .execute()
+    );
   }
 
   /**
@@ -539,6 +558,82 @@ export class FamilyRepository {
   }
 
   /**
+  Ends what a member started for the family: invites they made stop working (and the link an admin made for a
+  request of theirs), requests they made are declined. Inside a transaction.
+  */
+  private async endInvitesOf(trx: Kysely<DB>, familyId: string, userId: string, actorId: string | null) {
+    // invites they made stop working; requests they made are declined (an approved link of theirs is revoked too)
+    const revokedInvites = await trx
+      .updateTable('family_invite')
+      .set({ revokedAt: new Date() })
+      .where('familyId', '=', familyId)
+      .where('revokedAt', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('createdById', '=', userId),
+          // the link an admin made for a request of theirs is theirs to give out: it goes with them
+          eb(
+            'id',
+            'in',
+            eb
+              .selectFrom('family_invite_request')
+              .select('inviteId as id')
+              .where('requestedById', '=', userId)
+              .where('status', '=', FamilyInviteRequestStatus.Approved)
+              .where('inviteId', 'is not', null),
+          ),
+        ]),
+      )
+      .returning('id')
+      .execute();
+    if (revokedInvites.length > 0) {
+      await trx
+        .updateTable('family_invite_request')
+        .set({ inviteToken: null })
+        .where('inviteId', '=', anyUuid(revokedInvites.map(({ id }) => id)))
+        .execute();
+    }
+    const declinedRequests = await trx
+      .updateTable('family_invite_request')
+      .set({ status: FamilyInviteRequestStatus.Declined, decidedById: actorId, decidedAt: new Date() })
+      .where('familyId', '=', familyId)
+      .where('requestedById', '=', userId)
+      .where('status', '=', FamilyInviteRequestStatus.Pending)
+      .returning('id')
+      .execute();
+
+    return { revokedInvites, declinedRequests };
+  }
+
+  private inviteEndHistory(
+    familyId: string,
+    actorId: string | null,
+    revokedInvites: Array<{ id: string }>,
+    declinedRequests: Array<{ id: string }>,
+  ) {
+    return [
+      ...revokedInvites.map(({ id }) => ({
+        familyId,
+        userId: actorId,
+        action: FamilyHistoryAction.InviteRevoke,
+        entityType: 'invite',
+        entityId: id,
+        before: null,
+        after: { reason: 'creator or requester removed' },
+      })),
+      ...declinedRequests.map(({ id }) => ({
+        familyId,
+        userId: actorId,
+        action: FamilyHistoryAction.InviteRequestDecline,
+        entityType: 'invite-request',
+        entityId: id,
+        before: { status: FamilyInviteRequestStatus.Pending },
+        after: { status: FamilyInviteRequestStatus.Declined, reason: 'requester removed' },
+      })),
+    ];
+  }
+
+  /**
   Removes a member in one transaction, with the family row locked (the last admin cannot go, even with two
   removals at once). Removing locks the person's sign-in; it undoes none of the family's sharing, because their
   photos stay in the family: the row stays with the role they had (for Restore) and is marked removed, their
@@ -591,45 +686,7 @@ export class FamilyRepository {
       const sessions = await trx.deleteFrom('session').where('userId', '=', userId).returning('id').execute();
       await trx.deleteFrom('api_key').where('userId', '=', userId).execute();
 
-      // invites they made stop working; requests they made are declined (an approved link of theirs is revoked too)
-      const revokedInvites = await trx
-        .updateTable('family_invite')
-        .set({ revokedAt: new Date() })
-        .where('familyId', '=', familyId)
-        .where('revokedAt', 'is', null)
-        .where((eb) =>
-          eb.or([
-            eb('createdById', '=', userId),
-            // the link an admin made for a request of theirs is theirs to give out: it goes with them
-            eb(
-              'id',
-              'in',
-              eb
-                .selectFrom('family_invite_request')
-                .select('inviteId as id')
-                .where('requestedById', '=', userId)
-                .where('status', '=', FamilyInviteRequestStatus.Approved)
-                .where('inviteId', 'is not', null),
-            ),
-          ]),
-        )
-        .returning('id')
-        .execute();
-      if (revokedInvites.length > 0) {
-        await trx
-          .updateTable('family_invite_request')
-          .set({ inviteToken: null })
-          .where('inviteId', '=', anyUuid(revokedInvites.map(({ id }) => id)))
-          .execute();
-      }
-      const declinedRequests = await trx
-        .updateTable('family_invite_request')
-        .set({ status: FamilyInviteRequestStatus.Declined, decidedById: actorId, decidedAt: new Date() })
-        .where('familyId', '=', familyId)
-        .where('requestedById', '=', userId)
-        .where('status', '=', FamilyInviteRequestStatus.Pending)
-        .returning('id')
-        .execute();
+      const { revokedInvites, declinedRequests } = await this.endInvitesOf(trx, familyId, userId, actorId);
 
       await trx
         .insertInto('family_history')
@@ -643,24 +700,7 @@ export class FamilyRepository {
             before: { role: member.role },
             after: null,
           },
-          ...revokedInvites.map(({ id }) => ({
-            familyId,
-            userId: actorId,
-            action: FamilyHistoryAction.InviteRevoke,
-            entityType: 'invite',
-            entityId: id,
-            before: null,
-            after: { reason: 'creator or requester removed' },
-          })),
-          ...declinedRequests.map(({ id }) => ({
-            familyId,
-            userId: actorId,
-            action: FamilyHistoryAction.InviteRequestDecline,
-            entityType: 'invite-request',
-            entityId: id,
-            before: { status: FamilyInviteRequestStatus.Pending },
-            after: { status: FamilyInviteRequestStatus.Declined, reason: 'requester removed' },
-          })),
+          ...this.inviteEndHistory(familyId, actorId, revokedInvites, declinedRequests),
         ])
         .execute();
       return { result: 'removed' as const, role: member.role as FamilyRole, sessionIds: sessions.map(({ id }) => id) };
@@ -684,6 +724,7 @@ export class FamilyRepository {
     | { result: 'not-removed' }
     | { result: 'not-admin' }
     | { result: 'purging' }
+    | { result: 'closed' }
   > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
@@ -706,6 +747,9 @@ export class FamilyRepository {
         .executeTakeFirst();
       if (!account || !member) {
         return { result: 'not-removed' as const };
+      }
+      if (account.status === UserStatus.Closed) {
+        return { result: 'closed' as const };
       }
       if (account.status === UserStatus.Removing) {
         return { result: 'purging' as const };
@@ -762,6 +806,7 @@ export class FamilyRepository {
     | { result: 'server-admin' }
     | { result: 'pending' }
     | { result: 'purging' }
+    | { result: 'closed' }
   > {
     return this.db.transaction().execute(async (trx) => {
       await this.lockFamily(trx, familyId);
@@ -788,6 +833,9 @@ export class FamilyRepository {
       if (account.isAdmin) {
         return { result: 'server-admin' as const };
       }
+      if (account.status === UserStatus.Closed) {
+        return { result: 'closed' as const };
+      }
       if (account.status === UserStatus.Removing) {
         return { result: 'purging' as const };
       }
@@ -800,7 +848,8 @@ export class FamilyRepository {
         .set({ status: UserStatus.Deleted, deletedAt: new Date() })
         .where('id', '=', userId)
         .execute();
-      await trx.updateTable('album').set({ deletedAt: new Date() }).where(this.isAlbumOwnedBy(userId)).execute();
+      // published albums stay readable by the family while the deletion waits: they are kept for good at the end
+      await this.softDeleteUnpublishedAlbums(userId, trx);
       await trx
         .insertInto('family_history')
         .values({
@@ -814,6 +863,215 @@ export class FamilyRepository {
         })
         .execute();
       return { result: 'started' as const, role: member.role as FamilyRole };
+    });
+  }
+
+  /**
+  Hides the albums of a user whose account is being deleted, as Administration does, except the ones published to
+  the family: those stay readable the whole time and are kept for good when the account is closed. Used by
+  Delete Account and by Administration's user delete.
+  */
+  async softDeleteUnpublishedAlbums(userId: string, db: Kysely<DB> = this.db): Promise<void> {
+    await db
+      .updateTable('album')
+      .set({ deletedAt: new Date() })
+      .where(this.isAlbumOwnedBy(userId))
+      .where(unpublishedAlbum)
+      .execute();
+  }
+
+  /** True when the user is a current family admin and no other current admin is left. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isLastFamilyAdmin(userId: string): Promise<boolean> {
+    const admins = await this.db
+      .selectFrom('family_member as me')
+      .innerJoin('family_member as admin', 'admin.familyId', 'me.familyId')
+      .select('admin.userId')
+      .where('me.userId', '=', userId)
+      .where('me.role', '=', FamilyRole.Admin)
+      .where('me.removedAt', 'is', null)
+      .where('admin.role', '=', FamilyRole.Admin)
+      .where('admin.removedAt', 'is', null)
+      .execute();
+    return admins.length === 1 && admins[0].userId === userId;
+  }
+
+  /**
+  Closes a family member's account for good, once the server's delay after Delete Account (or Administration's
+  delete) has passed: the photos they uploaded, their files and the faces in them stay with the family exactly as
+  before, and nothing of the person stays that could sign in or says who they were.
+
+  In one transaction, under the family lock and a lock on the user row, and safe to run again:
+  - the member is marked removed (if they were not yet) and the invites and requests they made end;
+  - their sessions, API keys, passkeys, preferences, bookmarks and person stars, memories, tags, shared links,
+    workflows and notifications are deleted; likes and comments stay as the family's history;
+  - their private albums are deleted; albums published to the family stay published and move to the family admin
+    who started the deletion (else the oldest current admin; with no other admin they stay with the closed
+    account, which keeps them alive), and their place on other people's albums is dropped;
+  - the account row stays, because `asset.ownerId` ("uploaded by") points at it: it gets status Closed, no
+    password, no sign-in of any kind, the name "Former member", and a placeholder email that frees the real address
+    for a new account.
+  Returns null for someone in no family (stock deletion applies), else who to sign out and who got the albums.
+  */
+  async closeAccount(
+    userId: string,
+  ): Promise<null | { familyId: string; sessionIds: string[]; successorId: string | null }> {
+    return this.db.transaction().execute(async (trx) => {
+      const member = await trx
+        .selectFrom('family_member')
+        .select(['familyId', 'role', 'removedAt'])
+        .where('userId', '=', userId)
+        .executeTakeFirst();
+      if (!member) {
+        return null;
+      }
+      const { familyId } = member;
+      await this.lockFamily(trx, familyId);
+      const account = await trx
+        .selectFrom('user')
+        .select(['status', 'deletedAt'])
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!account) {
+        return null;
+      }
+      if (account.status === UserStatus.Closed) {
+        return { familyId, sessionIds: [], successorId: null };
+      }
+
+      // who the published albums go to: the admin who started the deletion if they still are one, else the oldest
+      const starter = await trx
+        .selectFrom('family_history')
+        .innerJoin('family_member', 'family_member.userId', 'family_history.userId')
+        .select('family_history.userId')
+        .where('family_history.familyId', '=', familyId)
+        .where('family_history.entityId', '=', userId)
+        .where('family_history.action', '=', FamilyHistoryAction.MemberDeleteAccount)
+        .where('family_member.role', '=', FamilyRole.Admin)
+        .where('family_member.removedAt', 'is', null)
+        .where('family_member.userId', '!=', userId)
+        .orderBy('family_history.createdAt', 'desc')
+        .executeTakeFirst();
+      const oldest = starter
+        ? undefined
+        : await trx
+            .selectFrom('family_member')
+            .innerJoin('user', (join) =>
+              join.onRef('user.id', '=', 'family_member.userId').on('user.deletedAt', 'is', null),
+            )
+            .select('family_member.userId')
+            .where('family_member.familyId', '=', familyId)
+            .where('family_member.role', '=', FamilyRole.Admin)
+            .where('family_member.removedAt', 'is', null)
+            .where('family_member.userId', '!=', userId)
+            .orderBy('family_member.createdAt', 'asc')
+            .executeTakeFirst();
+      const successorId = starter?.userId ?? oldest?.userId ?? null;
+
+      // out of the family's current members; what they started for it ends
+      if (!member.removedAt) {
+        await trx
+          .updateTable('family_member')
+          .set({ removedAt: new Date(), removedById: null })
+          .where('userId', '=', userId)
+          .execute();
+      }
+      const ended = member.removedAt
+        ? { revokedInvites: [], declinedRequests: [] }
+        : await this.endInvitesOf(trx, familyId, userId, null);
+
+      // their sign-in, and everything personal
+      const sessions = await trx.deleteFrom('session').where('userId', '=', userId).returning('id').execute();
+      await trx.deleteFrom('api_key').where('userId', '=', userId).execute();
+      await trx.deleteFrom('passkey').where('userId', '=', userId).execute();
+      await trx.deleteFrom('auth_challenge').where('userId', '=', userId).execute();
+      await trx.deleteFrom('user_metadata').where('userId', '=', userId).execute();
+      await trx.deleteFrom('family_asset_favorite').where('userId', '=', userId).execute();
+      await trx.deleteFrom('family_person_favorite').where('userId', '=', userId).execute();
+      await trx.deleteFrom('family_app_login_code').where('userId', '=', userId).execute();
+      await trx.deleteFrom('memory').where('ownerId', '=', userId).execute();
+      await trx.deleteFrom('tag').where('userId', '=', userId).execute();
+      await trx.deleteFrom('shared_link').where('userId', '=', userId).execute();
+      await trx.deleteFrom('workflow').where('ownerId', '=', userId).execute();
+      await trx.deleteFrom('notification').where('userId', '=', userId).execute();
+      await trx
+        .deleteFrom('partner')
+        .where((eb) => eb.or([eb('sharedById', '=', userId), eb('sharedWithId', '=', userId)]))
+        .execute();
+
+      // albums: private ones go, published ones stay (and move to the successor)
+      await trx.deleteFrom('album').where(this.isAlbumOwnedBy(userId)).where(unpublishedAlbum).execute();
+      const published = await trx
+        .selectFrom('album')
+        .select('album.id')
+        .where(this.isAlbumOwnedBy(userId))
+        .where(publishedAlbum)
+        .execute();
+      const publishedIds = published.map(({ id }) => id);
+      if (publishedIds.length > 0) {
+        if (successorId) {
+          // the successor may already be on the album as a viewer or editor: the owner row replaces that
+          await trx
+            .deleteFrom('album_user')
+            .where('albumId', '=', anyUuid(publishedIds))
+            .where('userId', '=', successorId)
+            .execute();
+          await trx
+            .updateTable('album_user')
+            .set({ userId: successorId })
+            .where('albumId', '=', anyUuid(publishedIds))
+            .where('userId', '=', userId)
+            .where('role', '=', AlbumUserRole.Owner)
+            .execute();
+        }
+        // an earlier delete may have hidden them; a published album is never hidden or deleted with the account
+        await trx.updateTable('album').set({ deletedAt: null }).where('id', '=', anyUuid(publishedIds)).execute();
+      }
+      // their place on other people's albums (an album the closed account itself keeps stays as it is)
+      await trx
+        .deleteFrom('album_user')
+        .where('userId', '=', userId)
+        .where('role', '!=', AlbumUserRole.Owner)
+        .execute();
+
+      // the account stays only as the name on what they uploaded
+      await trx
+        .updateTable('user')
+        .set({
+          status: UserStatus.Closed,
+          deletedAt: account.deletedAt ?? new Date(),
+          name: FORMER_MEMBER_NAME,
+          email: `closed-${userId}@closed.invalid`,
+          password: null,
+          pinCode: null,
+          oauthId: null,
+          isAdmin: false,
+          shouldChangePassword: false,
+          avatarColor: null,
+          profileImagePath: '',
+          profileChangedAt: new Date(),
+        })
+        .where('id', '=', userId)
+        .execute();
+
+      await trx
+        .insertInto('family_history')
+        .values([
+          {
+            familyId,
+            userId: successorId,
+            action: FamilyHistoryAction.MemberAccountClose,
+            entityType: 'user',
+            entityId: userId,
+            before: { role: member.role },
+            after: { albumsMovedTo: successorId },
+          },
+          ...this.inviteEndHistory(familyId, null, ended.revokedInvites, ended.declinedRequests),
+        ])
+        .execute();
+
+      return { familyId, sessionIds: sessions.map(({ id }) => id), successorId };
     });
   }
 

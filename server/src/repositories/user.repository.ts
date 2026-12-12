@@ -153,7 +153,15 @@ export class UserRepository {
 
   @GenerateSql({ params: [DateTime.now().minus({ years: 1 })] })
   getDeletedAfter(target: DateTime) {
-    return this.db.selectFrom('user').select(['id']).where('user.deletedAt', '<', target.toJSDate()).execute();
+    return (
+      this.db
+        .selectFrom('user')
+        .select(['id'])
+        .where('user.deletedAt', '<', target.toJSDate())
+        // family fork: a closed account is finished, nothing is left to purge
+        .where('user.status', '!=', UserStatus.Closed)
+        .execute()
+    );
   }
 
   /**
@@ -173,13 +181,13 @@ export class UserRepository {
       .executeTakeFirst();
   }
 
-  /** Sibred: like `restore`, but nothing happens to an account the purge job has claimed (status Removing). */
+  /** Sibred: like `restore`, but nothing happens to an account the purge job has claimed (status Removing) or closed. */
   restoreUnlessRemoving(id: string) {
     return this.db
       .updateTable('user')
       .set({ status: UserStatus.Active, deletedAt: null })
       .where('user.id', '=', asUuid(id))
-      .where('user.status', '!=', UserStatus.Removing)
+      .where('user.status', 'not in', [UserStatus.Removing, UserStatus.Closed])
       .returning(columns.userAdmin)
       .returning(withMetadata)
       .executeTakeFirst();

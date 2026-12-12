@@ -415,6 +415,8 @@ export enum UserStatus {
   Active = 'active',
   Removing = 'removing',
   Deleted = 'deleted',
+  // family fork: a family member's account after Delete Account: no sign-in, no personal data, its photos stay
+  Closed = 'closed',
 }
 
 export const UserStatusSchema = z.enum(UserStatus).describe('User status').meta({ id: 'UserStatus' });
