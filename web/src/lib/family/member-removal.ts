@@ -20,7 +20,7 @@ export const deleteAccountPrompt = (name: string, deleteDelayDays?: number) => {
     deleteDelayDays === undefined
       ? "the server's deletion delay"
       : `${deleteDelayDays} ${deleteDelayDays === 1 ? 'day' : 'days'}`;
-  return `${name}'s account and photos are deleted after ${delay}. You can restore them until then.`;
+  return `${name}'s account is deleted after ${delay}. You can restore it until then. Their photos stay in the family.`;
 };
 
 type RemovedMemberFlags = { canRestore: boolean; canDeleteAccount: boolean };
