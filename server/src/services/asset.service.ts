@@ -88,7 +88,19 @@ export class AssetService extends BaseService {
       throw new BadRequestException('Asset not found');
     }
 
-    return mapAsset(asset, { withStack: true, auth });
+    const dto = mapAsset(asset, { withStack: true, auth });
+    // family fork: a motion file that can't be read is not named
+    if (dto.livePhotoVideoId) {
+      const readable = await this.checkAccess({
+        auth,
+        permission: Permission.AssetRead,
+        ids: [dto.livePhotoVideoId],
+      });
+      if (!readable.has(dto.livePhotoVideoId)) {
+        dto.livePhotoVideoId = null;
+      }
+    }
+    return dto;
   }
 
   async update(auth: AuthDto, id: string, dto: UpdateAssetDto): Promise<AssetResponseDto> {

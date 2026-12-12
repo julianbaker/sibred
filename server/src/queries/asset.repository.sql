@@ -397,7 +397,16 @@ with
       asset."deletedAt" is not null as "isTrashed",
       "asset"."deletedAt",
       asset."status" = $2 as "inTrash",
-      "asset"."livePhotoVideoId",
+      (
+        select
+          v.id
+        from
+          asset as v
+        where
+          v.id = asset."livePhotoVideoId"
+          and v."deletedAt" is null
+          and v.visibility != 'locked'
+      ) as "livePhotoVideoId",
       extract(
         epoch
         from

@@ -92,6 +92,7 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.AlbumUserCreate,
   Permission.AlbumUserUpdate,
   Permission.AssetShare,
+  Permission.ActivityCreate,
 ]);
 
 export const requireFamilyWriter = async (access: AccessRepository, auth: AuthDto) => {
@@ -233,6 +234,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     // uses album id
     case Permission.ActivityCreate: {
       // family fork: every current member comments on and likes a published album (activity switched on)
+      // Viewers read comments but write none, and a removed member writes nothing
+      if (await access.family.isReadOnly(auth.user.id)) {
+        return new Set<string>();
+      }
       return withFamilyAccess(await access.activity.checkCreateAccess(auth.user.id, ids), ids, (rest) =>
         access.family.checkPublishedAlbumAccess(auth.user.id, rest, { activityEnabled: true }),
       );
@@ -241,6 +246,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     // uses activity id
     case Permission.ActivityDelete: {
       const isOwner = await access.activity.checkOwnerAccess(auth.user.id, ids);
+      // a Viewer deletes only their own comments, a removed member none
+      if (await access.family.isReadOnly(auth.user.id)) {
+        return (await access.family.isViewer(auth.user.id)) ? isOwner : new Set<string>();
+      }
       const isAlbumOwner = await access.activity.checkAlbumOwnerAccess(auth.user.id, ids.difference(isOwner));
       return isOwner.union(isAlbumOwner);
     }

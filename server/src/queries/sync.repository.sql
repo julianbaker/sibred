@@ -1058,13 +1058,23 @@ from
 where
   "memory_asset_audit"."id" < $1
   and "memory_asset_audit"."id" > $2
+  and exists (
+    select
+      1 as "one"
+    from
+      "asset"
+    where
+      "asset"."id" = "memory_asset_audit"."assetId"
+      and "asset"."deletedAt" is null
+      and "asset"."visibility" in ($3, $4)
+  )
   and "memoryId" in (
     select
       "id"
     from
       "memory"
     where
-      "ownerId" = $3
+      "ownerId" = $5
   )
 order by
   "memory_asset_audit"."id" asc

@@ -278,8 +278,11 @@ export interface IEmailJob {
   html: string;
   text: string;
   imageAttachments?: EmailImageAttachment[];
-  /** family fork: an album mail's cover is resolved (and the recipient's access rechecked) when the mail is sent */
-  albumCover?: { albumId: string; assetId: string };
+  /**
+  family fork: set on every album mail. The recipient's access to the album is rechecked and the current cover is
+  resolved when the mail is sent, never when it was written.
+  */
+  albumId?: string;
 }
 
 export interface INotifySignupJob extends IEntityJob {

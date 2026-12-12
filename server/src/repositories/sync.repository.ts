@@ -621,10 +621,24 @@ const liveMemoryAsset = (eb: ExpressionBuilder<DB, 'memory_asset'>) =>
 class MemoryToAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getDeletes(options: SyncQueryOptions) {
-    return this.auditQuery('memory_asset_audit', options)
-      .select(['id', 'memoryId', 'assetId'])
-      .where('memoryId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
-      .stream();
+    return (
+      this.auditQuery('memory_asset_audit', options)
+        .select(['id', 'memoryId', 'assetId'])
+        // family fork: only ids of photos still live and listed (Timeline, Archive); the id of another member's
+        // trashed or hidden photo is never sent. A client drops an association with the photo itself.
+        .where((eb) =>
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .select(sql.lit(1).as('one'))
+              .whereRef('asset.id', '=', 'memory_asset_audit.assetId')
+              .where('asset.deletedAt', 'is', null)
+              .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline]),
+          ),
+        )
+        .where('memoryId', 'in', (eb) => eb.selectFrom('memory').select('id').where('ownerId', '=', options.userId))
+        .stream()
+    );
   }
 
   cleanupAuditTable(daysAgo: number) {

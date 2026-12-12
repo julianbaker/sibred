@@ -84,6 +84,23 @@ export class FamilyAccess {
     return !!row;
   }
 
+  /** A Viewer, or a member who was removed: neither writes anything (a removed member can't sign in at all). */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async isReadOnly(userId: string): Promise<boolean> {
+    if (!isFamilyEnabled()) {
+      return false;
+    }
+    const row = await this.db
+      .selectFrom('family_member')
+      .select('family_member.userId')
+      .where('family_member.userId', '=', userId)
+      .where((eb) =>
+        eb.or([eb('family_member.role', '=', FamilyRole.Viewer), eb('family_member.removedAt', 'is not', null)]),
+      )
+      .executeTakeFirst();
+    return !!row;
+  }
+
   /**
   Reading, viewing and downloading the family's photos, including a Live Photo's video half: every current member,
   whatever their role.

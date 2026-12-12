@@ -10,6 +10,10 @@ describe(ClusterGroupService.name, () => {
   let sut: ClusterGroupService;
   let mocks: ServiceMocks;
   const clusterGroupId = newUuid();
+  const asFamily = (role: FamilyRole) => {
+    mocks.family.getFamilyByClusterGroup.mockResolvedValue({ id: 'family-1', clusterGroupId } as never);
+    mocks.family.getMembership.mockResolvedValue({ familyId: 'family-1', clusterGroupId, role });
+  };
 
   beforeEach(() => {
     process.env.IMMICH_FAMILY_ENABLED = 'true';
@@ -22,11 +26,6 @@ describe(ClusterGroupService.name, () => {
   });
 
   describe('regeneratePeople', () => {
-    const asFamily = (role: FamilyRole) => {
-      mocks.family.getFamilyByClusterGroup.mockResolvedValue({ id: 'family-1', clusterGroupId } as never);
-      mocks.family.getMembership.mockResolvedValue({ familyId: 'family-1', clusterGroupId, role });
-    };
-
     it('should refuse a family viewer', async () => {
       asFamily(FamilyRole.Viewer);
 

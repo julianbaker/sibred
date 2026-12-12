@@ -850,7 +850,12 @@ export class AssetRepository {
             'asset.deletedAt',
             // family fork: really in the trash; an offline external-library photo also has a deletedAt (the app's Trash)
             sql<boolean>`asset."status" = ${AssetStatus.Trashed}`.as('inTrash'),
-            'asset.livePhotoVideoId',
+            // family fork: the motion file's id only while that file is live and not Locked, as readers see it
+            sql<
+              string | null
+            >`(select v.id from asset as v where v.id = asset."livePhotoVideoId" and v."deletedAt" is null and v.visibility != 'locked')`.as(
+              'livePhotoVideoId',
+            ),
             sql`extract(epoch from (asset."localDateTime" AT TIME ZONE 'UTC' - asset."fileCreatedAt" at time zone 'UTC'))::real / 3600`.as(
               'localOffsetHours',
             ),
