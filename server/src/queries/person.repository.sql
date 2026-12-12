@@ -40,6 +40,16 @@ where
   and "family_person"."kind" is null
   and "family_person"."bio" is null
   and "family_person"."linkedUserId" is null
+  and "family_person"."isHidden" = $2
+  and "family_person"."color" is null
+  and not exists (
+    select
+      1 as "one"
+    from
+      "family_person_favorite"
+    where
+      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
+  )
   and not exists (
     select
       1 as "one"
@@ -349,6 +359,26 @@ with
           inner join "family_person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
         where
           "closest"."personGroupId" = $7
+          and "closest"."familyId" = $8
+          and "face_search"."faceId" in (
+            select
+              "asset_face"."id"
+            from
+              "asset_face"
+            where
+              "asset_face"."deletedAt" is null
+              and "asset_face"."isVisible" is true
+              and "asset_face"."assetVisibility" in ('timeline', 'archive')
+              and "asset_face"."assetDeletedAt" is null
+              and "asset_face"."ownerId" in (
+                select
+                  "family_member"."userId"
+                from
+                  "family_member"
+                where
+                  "family_member"."familyId" = $9
+              )
+          )
       ),
       "people"."name" = '',
       "people"."faceCount" desc,
@@ -356,9 +386,9 @@ with
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $8
+      $10
     offset
-      $9
+      $11
   )
 select
   "counts"."total",
@@ -380,7 +410,7 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $10
+          "people"."isHidden" = $12
       ) as "hidden"
     from
       "people"
@@ -537,6 +567,7 @@ where
 select
   "family_person"."familyId",
   "family_person"."thumbnailPath",
+  "asset_face"."id" as "faceId",
   "asset_face"."boundingBoxX1" as "x1",
   "asset_face"."boundingBoxY1" as "y1",
   "asset_face"."boundingBoxX2" as "x2",
@@ -563,17 +594,55 @@ from
   left join "asset_exif" on "asset_exif"."assetId" = "asset"."id"
 where
   "family_person"."personGroupId" = $1
-  and "asset_face"."deletedAt" is null
-  and "asset_face"."isVisible" is true
-  and "asset_face"."assetVisibility" in ('timeline', 'archive')
-  and "asset_face"."assetDeletedAt" is null
-  and "asset_face"."ownerId" in (
+  and exists (
     select
-      "family_member"."userId"
+      1
     from
-      "family_member"
+      "asset_face" sf
+      join "asset" sa on sa."id" = sf."assetId"
+      join "family_member" sm on sm."userId" = sa."ownerId"
+      and sm."familyId" = "family_person"."familyId"
     where
-      "family_member"."familyId" = "family_person"."familyId"
+      sf."id" = "family_person"."faceAssetId"
+      and sf."personGroupId" = "family_person"."personGroupId"
+      and sf."deletedAt" is null
+      and sf."isVisible" is true
+      and sa."deletedAt" is null
+      and sa."visibility" in ('timeline', 'archive')
+      and (sf."sourceType"::text = 'pet') = exists (
+        select
+          1
+        from
+          "family_person" kp
+        where
+          kp."personGroupId" = "sf"."personGroupId"
+          and (
+            kp."kind" = 'pet'
+            or (
+              kp."kind" is null
+              and exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text = 'pet'
+              )
+              and not exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text <> 'pet'
+              )
+            )
+          )
+      )
   )
 
 -- PersonRepository.reassignFace
@@ -618,6 +687,69 @@ from
   "family_person"
 where
   "family_person"."personGroupId" = $1
+  and "family_person"."thumbnailPath" != $2
+  and exists (
+    select
+      1
+    from
+      "asset_face" sf
+      join "asset" sa on sa."id" = sf."assetId"
+      join "family_member" sm on sm."userId" = sa."ownerId"
+      and sm."familyId" = "family_person"."familyId"
+    where
+      sf."id" = "family_person"."faceAssetId"
+      and sf."personGroupId" = "family_person"."personGroupId"
+      and sf."deletedAt" is null
+      and sf."isVisible" is true
+      and sa."deletedAt" is null
+      and sa."visibility" in ('timeline', 'archive')
+      and (sf."sourceType"::text = 'pet') = exists (
+        select
+          1
+        from
+          "family_person" kp
+        where
+          kp."personGroupId" = "sf"."personGroupId"
+          and (
+            kp."kind" = 'pet'
+            or (
+              kp."kind" is null
+              and exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text = 'pet'
+              )
+              and not exists (
+                select
+                  1
+                from
+                  "asset_face" kf
+                where
+                  kf."personGroupId" = kp."personGroupId"
+                  and kf."deletedAt" is null
+                  and kf."sourceType"::text <> 'pet'
+              )
+            )
+          )
+      )
+  )
+
+-- PersonRepository.setThumbnailIfCover
+begin
+select
+  "family_person"."thumbnailPath"
+from
+  "family_person"
+where
+  "family_person"."personGroupId" = $1
+  and "family_person"."faceAssetId" = $2
+for update
+commit
 
 -- PersonRepository.getByName
 select

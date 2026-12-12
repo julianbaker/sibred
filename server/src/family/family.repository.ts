@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ExpressionBuilder, Insertable, Kysely, RawBuilder, Updateable, sql } from 'kysely';
+import { ExpressionBuilder, Insertable, Kysely, Updateable, sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
@@ -22,6 +22,7 @@ import { FamilyInviteRequestTable } from 'src/family/schema/family-invite-reques
 import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyRelationTable } from 'src/family/schema/family-relation.table.js';
+import { isPetGroup, shareableFace } from 'src/family/shareable-face.js';
 import { DB } from 'src/schema/index.js';
 import { anyUuid } from 'src/utils/database.js';
 
@@ -2795,22 +2796,6 @@ export class FamilyRepository {
   }
 
   /**
-  A face the whole family may see as someone's picture: still there and not cut off by an edit, still
-  theirs, on a photo in a family member's timeline or archive (never Locked, Hidden or in the trash).
-  `face` and `group` are SQL references to the face id and the person group it must belong to.
-  */
-  private shareableFace(familyId: string, face: RawBuilder<unknown>, group: RawBuilder<unknown>) {
-    return sql<boolean>`exists (
-      select 1 from "asset_face" sf
-      join "asset" sa on sa."id" = sf."assetId"
-      join "family_member" sm on sm."userId" = sa."ownerId" and sm."familyId" = ${familyId}
-      where sf."id" = ${face} and sf."personGroupId" = ${group}
-        and sf."deletedAt" is null and sf."isVisible" is true
-        and sa."deletedAt" is null and sa."visibility" in ('timeline', 'archive')
-    )`;
-  }
-
-  /**
   Forgets the cover (and its cached picture) of every person whose cover face is no longer on a photo the family
   shares: the photo was locked, trashed or deleted, or the face was removed or moved. Without this the picture stays
   on disk and in the record, and is served to members even when there is no other face to replace it. Returns the
@@ -2825,7 +2810,7 @@ export class FamilyRepository {
         where p."familyId" = ${familyId}
           and (p."faceAssetId" is not null or p."thumbnailPath" != '')
           ${personGroupId ? sql`and p."personGroupId" = ${personGroupId}` : sql``}
-          and not ${this.shareableFace(familyId, sql.ref('p.faceAssetId'), sql.ref('p.personGroupId'))}
+          and not ${shareableFace(familyId, sql.ref('p.faceAssetId'), sql.ref('p.personGroupId'))}
       ), cleared as (
         update "family_person" set "faceAssetId" = null, "thumbnailPath" = ''
         from stale
@@ -2865,12 +2850,9 @@ export class FamilyRepository {
               'in',
               FAMILY_VISIBILITIES.map((visibility) => sql.lit(visibility)),
             )
-            // a pet's cover is a pet's face, a person's is a person's (a pet box is never someone's picture)
+            // a pet's cover is a pet's face, a person's is a person's: the family's one kind rule
             .where(
-              sql<boolean>`("asset_face"."sourceType"::text = 'pet') = exists (
-                select 1 from "asset_face" pf
-                where pf."personGroupId" = "family_person"."personGroupId" and pf."sourceType"::text = 'pet'
-              )`,
+              sql<boolean>`("asset_face"."sourceType"::text = 'pet') = ${isPetGroup(sql.ref('family_person.personGroupId'))}`,
             )
             .orderBy(
               sql`("asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1") * ("asset_face"."boundingBoxY2" - "asset_face"."boundingBoxY1")`,
@@ -2902,7 +2884,7 @@ export class FamilyRepository {
       .select('asset_face.id')
       .where('asset_face.personGroupId', '=', personGroupId)
       .where('asset_face.assetId', '=', assetId)
-      .where(() => this.shareableFace(familyId, sql.ref('asset_face.id'), sql.ref('asset_face.personGroupId')))
+      .where(() => shareableFace(familyId, sql.ref('asset_face.id'), sql.ref('asset_face.personGroupId')))
       .orderBy(
         sql`("asset_face"."boundingBoxX2" - "asset_face"."boundingBoxX1") * ("asset_face"."boundingBoxY2" - "asset_face"."boundingBoxY1")`,
         'desc',

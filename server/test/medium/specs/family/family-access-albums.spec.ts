@@ -572,39 +572,34 @@ describe('album covers and Hidden photos in albums', () => {
     expect(await canDo(s, f.bobAuth, Permission.AssetShare, shown.id)).toBe(true);
   });
 
-  it('attaches the cover to an invite email only while it is a live Timeline or Archive photo', async () => {
+  it('queues an invite’s cover only while it is a live Timeline or Archive photo', async () => {
     const s = setup();
     const f = await newFamily(s);
     const { asset: cover } = await s.ctx.newAsset({ ownerId: f.ann.id });
     await s.ctx.newAssetFile({ assetId: cover.id, type: AssetFileType.Thumbnail, path: '/thumbs/cover.jpg' });
     const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id, albumThumbnailAssetId: cover.id }, [cover.id]);
-    const email = s.notifications.ctx.getMock(EmailRepository);
-    email.renderEmail.mockResolvedValue({ html: '', text: '' });
+    s.notifications.ctx.getMock(EmailRepository).renderEmail.mockResolvedValue({ html: '', text: '' });
     const jobs = s.notifications.ctx.getMock(JobRepository);
     jobs.queue.mockResolvedValue();
-    s.notifications.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
     s.notifications.ctx.getMock(NotificationRepository).create.mockResolvedValue({} as any);
+    s.notifications.ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
 
-    const attachments = async () => {
+    const queuedCover = async () => {
       jobs.queue.mockClear();
       await s.notifications.sut.handleAlbumInvite({ id: album.id, recipientId: f.carol.id, senderName: 'Bob' });
       const sent = jobs.queue.mock.calls.map(([job]) => job).find(({ name }) => name === JobName.SendMail);
-      return (sent?.data as { imageAttachments?: unknown[] } | undefined)?.imageAttachments;
+      // the file itself is resolved when the mail is sent, never queued
+      expect((sent?.data as any).imageAttachments).toBeUndefined();
+      return (sent?.data as any).albumCover;
     };
 
-    expect(await attachments()).toHaveLength(1);
+    expect(await queuedCover()).toEqual({ albumId: album.id, assetId: cover.id });
     await defaultDatabase
       .updateTable('asset')
       .set({ visibility: AssetVisibility.Hidden })
       .where('id', '=', cover.id)
       .execute();
-    expect(await attachments()).toBeUndefined();
-    await defaultDatabase
-      .updateTable('asset')
-      .set({ visibility: AssetVisibility.Timeline, deletedAt: new Date() })
-      .where('id', '=', cover.id)
-      .execute();
-    expect(await attachments()).toBeUndefined();
+    expect(await queuedCover()).toBeUndefined();
   });
 
   it('keeps another member’s Locked photo out of an album’s timeline', async () => {
@@ -630,5 +625,153 @@ describe('album covers and Hidden photos in albums', () => {
       ids.push(...JSON.parse(await s.timeline.getTimeBucket(auth, { ...dto, timeBucket })).id);
     }
     expect(ids).toEqual([mine.id]);
+  });
+});
+
+describe('round four', () => {
+  const trash = (id: string) =>
+    defaultDatabase.updateTable('asset').set({ deletedAt: new Date() }).where('id', '=', id).execute();
+  const hide = (id: string) =>
+    defaultDatabase.updateTable('asset').set({ visibility: AssetVisibility.Hidden }).where('id', '=', id).execute();
+
+  it('refuses a trashed motion file even though its still is live and in the album', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: video } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await hide(video.id);
+    const { asset: still } = await s.ctx.newAsset({ ownerId: f.ann.id, livePhotoVideoId: video.id });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [still.id]);
+    expect(album.id).toBeDefined();
+    expect(await canDo(s, f.bobAuth, Permission.AssetDownload, video.id)).toBe(true);
+
+    await trash(video.id);
+
+    for (const permission of [Permission.AssetRead, Permission.AssetView, Permission.AssetDownload]) {
+      expect(await canDo(s, f.bobAuth, permission, video.id)).toBe(false);
+    }
+    expect(await canDo(s, f.bobAuth, Permission.AssetRead, still.id)).toBe(true);
+  });
+
+  it('never makes an unfit photo the cover, on create, add or sync', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: hidden } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    const { asset: ok } = await s.ctx.newAsset({ ownerId: f.bob.id });
+    await hide(hidden.id);
+
+    const created = await s.albums.create(f.bobAuth, { albumName: 'New', assetIds: [hidden.id] } as any);
+    expect(created.albumThumbnailAssetId).toBeNull();
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    await s.albums.addAssets(f.bobAuth, album.id, { ids: [hidden.id] });
+    expect((await s.ctx.get(AlbumRepository).getById(album.id))?.albumThumbnailAssetId).toBeNull();
+    await s.albums.addAssets(f.bobAuth, album.id, { ids: [ok.id] });
+    expect((await s.ctx.get(AlbumRepository).getById(album.id))?.albumThumbnailAssetId).toBe(ok.id);
+
+    const { album: other } = await s.ctx.newAlbum({ ownerId: f.bob.id });
+    await s.albums.addAssetsToAlbums(f.bobAuth, { albumIds: [other.id], assetIds: [hidden.id] });
+    expect((await s.ctx.get(AlbumRepository).getById(other.id))?.albumThumbnailAssetId).toBeNull();
+
+    // a cover that goes bad after being set is not synced as an id
+    await defaultDatabase
+      .updateTable('album')
+      .set({ albumThumbnailAssetId: hidden.id })
+      .where('id', '=', other.id)
+      .execute();
+    const sync = new SyncTestContext(defaultDatabase);
+    const { auth, user } = await sync.newSyncAuthUser();
+    const { album: mine } = await sync.newAlbum({ ownerId: user.id });
+    const { asset: bad } = await sync.newAsset({ ownerId: user.id, visibility: AssetVisibility.Hidden });
+    await sync.newAlbumAsset({ albumId: mine.id, assetId: bad.id });
+    await defaultDatabase
+      .updateTable('album')
+      .set({ albumThumbnailAssetId: bad.id })
+      .where('id', '=', mine.id)
+      .execute();
+    const response = await sync.syncStream(auth, [SyncRequestType.AlbumsV2]);
+    const synced = response.find((item: any) => item.type === SyncEntityType.AlbumV2) as any;
+    expect(synced.data.id).toBe(mine.id);
+    expect(synced.data.thumbnailAssetId).toBeNull();
+  });
+
+  it('syncs no id of another member’s trashed photo through a memory', async () => {
+    const sync = new SyncTestContext(defaultDatabase);
+    const family = newMediumService(FamilyService, { database: defaultDatabase, real, mock });
+    const { user: admin } = await sync.newUser({ isAdmin: true });
+    const adminAuth = factory.auth({ user: { ...admin, isAdmin: true } as any });
+    await family.sut.create(adminAuth, {});
+    const { auth, user } = await sync.newSyncAuthUser();
+    await family.sut.addMember(adminAuth, { userId: user.id, role: FamilyRole.Member });
+    const { asset: live } = await sync.newAsset({ ownerId: admin.id });
+    const { asset: gone } = await sync.newAsset({ ownerId: admin.id, deletedAt: new Date() });
+    const { memory } = await sync.newMemory({ ownerId: user.id });
+    for (const { id } of [live, gone]) {
+      await sync.newMemoryAsset({ memoryId: memory.id, assetId: id });
+    }
+
+    for (const [type, entity] of [
+      [SyncRequestType.MemoryToAssetsV1, SyncEntityType.MemoryToAssetV1],
+      [SyncRequestType.MemoryToAssetsV2, SyncEntityType.MemoryToAssetV2],
+    ] as const) {
+      const response = await sync.syncStream(auth, [type]);
+      const ids = response.filter((item: any) => item.type === entity).map((item: any) => item.data.assetId);
+      expect(ids).toEqual([live.id]);
+    }
+  });
+
+  it('lists another uploader’s archived photos in an album, and keeps Hidden, Locked and Trash personal there', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset: theirs } = await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Archive });
+    await s.ctx.newExif({ assetId: theirs.id, make: 'Canon' });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.bob.id }, [theirs.id]);
+
+    const dto = { albumId: album.id, userId: f.ann.id, visibility: AssetVisibility.Archive };
+    const buckets = await s.timeline.getTimeBuckets(f.bobAuth, dto);
+    expect(sum(buckets)).toBe(1);
+    const day = JSON.parse(await s.timeline.getTimeBucket(f.bobAuth, { ...dto, timeBucket: buckets[0].timeBucket }));
+    expect(day.id).toEqual([theirs.id]);
+    // outside an album the Archive list is still your own
+    await expect(
+      s.timeline.getTimeBuckets(f.bobAuth, { userId: f.ann.id, visibility: AssetVisibility.Archive }),
+    ).rejects.toThrow('yourself');
+    for (const visibility of [AssetVisibility.Hidden, AssetVisibility.Locked]) {
+      await expect(
+        s.timeline.getTimeBuckets(f.bobAuth, { albumId: album.id, userId: f.ann.id, visibility }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('offers no adding or removing to a demoted Viewer who owns an album', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+    expect((await s.familyAlbums.get(f.annAuth, album.id)).canRemoveAny).toBe(true);
+    expect((await s.familyAlbums.getAll(f.annAuth)).find((a) => a.albumId === album.id)?.canAdd).toBe(true);
+
+    await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
+
+    const detail = await s.familyAlbums.get(f.annAuth, album.id);
+    expect(detail.canAdd).toBe(false);
+    expect(detail.canRemoveAny).toBe(false);
+    expect((await s.familyAlbums.getAll(f.annAuth)).find((a) => a.albumId === album.id)?.canAdd).toBe(false);
+  });
+
+  it('tells every member about a removal from a published album, and a rename answers shared', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id }, [asset.id]);
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+
+    const renamed = await s.albums.update(f.annAuth, album.id, { albumName: 'Renamed' });
+    expect(renamed.shared).toBe(true);
+
+    s.emit.mockClear();
+    await s.albums.removeAssets(f.annAuth, album.id, { ids: [asset.id] });
+    const [, payload] = s.emit.mock.calls.find(([name]) => name === 'AlbumUpdate')!;
+    expect(new Set((payload as any).userIds)).toEqual(
+      new Set([f.admin.id, f.ann.id, f.bob.id, f.viewer.id, f.carol.id]),
+    );
   });
 });

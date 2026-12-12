@@ -33,7 +33,16 @@ select distinct
   "album"."description",
   "album"."createdAt",
   "album"."updatedAt",
-  "album"."albumThumbnailAssetId" as "thumbnailAssetId",
+  (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."id" = "album"."albumThumbnailAssetId"
+      and "asset"."deletedAt" is null
+      and "asset"."visibility" in ($1, $2)
+  ) as "thumbnailAssetId",
   "album"."isActivityEnabled",
   "album"."order",
   "album"."updateId"
@@ -41,9 +50,9 @@ from
   "album" as "album"
   left join "album_user" as "album_users" on "album"."id" = "album_users"."albumId"
 where
-  "album"."updateId" < $1
-  and "album"."updateId" > $2
-  and "album_users"."userId" = $3
+  "album"."updateId" < $3
+  and "album"."updateId" > $4
+  and "album_users"."userId" = $5
 order by
   "album"."updateId" asc
 
@@ -976,13 +985,23 @@ from
 where
   "memory_asset"."updateId" < $1
   and "memory_asset"."updateId" > $2
+  and exists (
+    select
+      1 as "one"
+    from
+      "asset"
+    where
+      "asset"."id" = "memory_asset"."assetId"
+      and "asset"."deletedAt" is null
+      and "asset"."visibility" = $3
+  )
   and "memoriesId" in (
     select
       "id"
     from
       "memory"
     where
-      "ownerId" = $3
+      "ownerId" = $4
       and "type" = 'on_this_day'
   )
 order by
@@ -998,13 +1017,23 @@ from
 where
   "memory_asset"."updateId" < $1
   and "memory_asset"."updateId" > $2
+  and exists (
+    select
+      1 as "one"
+    from
+      "asset"
+    where
+      "asset"."id" = "memory_asset"."assetId"
+      and "asset"."deletedAt" is null
+      and "asset"."visibility" = $3
+  )
   and "memoriesId" in (
     select
       "id"
     from
       "memory"
     where
-      "ownerId" = $3
+      "ownerId" = $4
   )
 order by
   "memory_asset"."updateId" asc

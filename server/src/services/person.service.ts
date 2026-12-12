@@ -149,6 +149,8 @@ export class PersonService extends BaseService {
   }
 
   async getFacesById(auth: AuthDto, dto: FaceDto): Promise<AssetFaceResponseDto[]> {
+    // the people on a photo are the family's: only a current member (any role) sees them
+    await this.requireMembership(auth);
     await this.requireAccess({ auth, permission: Permission.AssetRead, ids: [dto.id] });
     const faces = await this.personRepository.getFaces(dto.id, { viewingUserId: auth.user.id, isVisible: true });
     const asset = await this.assetRepository.getForFaces(dto.id);
@@ -747,6 +749,8 @@ export class PersonService extends BaseService {
   }
 
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
+    // before anything changes: a current Admin or Member (a Viewer, or someone removed, changes nothing)
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
     const face = await this.personRepository.getFacePersonGroupId(id);
@@ -756,7 +760,6 @@ export class PersonService extends BaseService {
     if (!face?.personGroupId) {
       return;
     }
-    const { familyId } = await this.requireMembership(auth);
     await BaseService.create(FamilyPeopleService, this).repairCovers(familyId, face.personGroupId);
   }
 

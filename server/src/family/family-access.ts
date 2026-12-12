@@ -106,6 +106,8 @@ export class FamilyAccess {
       .selectFrom('asset')
       .select('asset.id')
       .where('asset.id', 'in', [...granted])
+      // the requested photo itself must be live: a trashed motion file stays hidden though its still is not
+      .where('asset.deletedAt', 'is', null)
       .where(familyReadablePhoto(userId))
       .execute();
     return new Set(rows.map(({ id }) => id));

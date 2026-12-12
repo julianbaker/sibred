@@ -297,6 +297,23 @@ export class AlbumRepository {
       .then((results) => new Set(results.map(({ assetId }) => assetId)));
   }
 
+  /** family fork: the first of these photos that may be a cover (live, Timeline or Archive), in the order given. */
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  async firstValidCover(assetIds: string[]): Promise<string | null> {
+    if (assetIds.length === 0) {
+      return null;
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.id', 'in', assetIds)
+      .where('asset.deletedAt', 'is', null)
+      .where('asset.visibility', 'in', [AssetVisibility.Archive, AssetVisibility.Timeline])
+      .execute();
+    const valid = new Set(rows.map(({ id }) => id));
+    return assetIds.find((id) => valid.has(id)) ?? null;
+  }
+
   /** family fork: may this asset be the cover? It must be in the album, live, and Timeline or Archive. */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async isValidCover(albumId: string, assetId: string): Promise<boolean> {
@@ -389,6 +406,7 @@ export class AlbumRepository {
       .where('album.id', '=', id)
       .returningAll('album')
       .returning(withSharedLink)
+      .returning(withPublished)
       .returning(withAlbumUsers(authUserId))
       .executeTakeFirstOrThrow();
   }

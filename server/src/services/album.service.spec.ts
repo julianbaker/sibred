@@ -19,6 +19,7 @@ describe(AlbumService.name, () => {
   beforeEach(() => {
     ({ sut, mocks } = newTestService(AlbumService));
     mocks.album.getMetadataForIds.mockResolvedValue([]);
+    mocks.album.firstValidCover.mockImplementation((ids) => Promise.resolve(ids[0] ?? null));
   });
 
   it('should work', () => {

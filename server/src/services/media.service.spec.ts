@@ -1597,6 +1597,50 @@ describe(MediaService.name, () => {
   });
 
   describe('handleGeneratePersonThumbnail', () => {
+    beforeEach(() => {
+      mocks.person.setThumbnailIfCover.mockResolvedValue({ updated: true, previousPath: '' });
+    });
+
+    it('should cut each picture into its own file, and throw it away when the cover moved or left while cutting', async () => {
+      const person = PersonFactory.create();
+      mocks.person.getDataForThumbnailGenerationJob.mockResolvedValue(personThumbnailStub.newThumbnailMiddle);
+      mocks.media.generateThumbnail.mockResolvedValue();
+      mocks.media.decodeImage.mockResolvedValue({
+        data: Buffer.from(''),
+        info: { width: 1000, height: 1000 } as OutputInfo,
+      });
+      mocks.person.setThumbnailIfCover.mockResolvedValue({ updated: false, previousPath: '' });
+      mocks.person.getFamilyIdOfPerson.mockResolvedValue({ familyId: 'family-1' });
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
+
+      await expect(sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId })).resolves.toBe(
+        JobStatus.Skipped,
+      );
+
+      const written = mocks.media.generateThumbnail.mock.calls[0][2];
+      expect(written).toContain(person.personGroupId);
+      expect(mocks.person.setThumbnailIfCover).toHaveBeenCalledWith(person.personGroupId, 'face-1', written);
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: [written] } });
+    });
+
+    it('should give two cuts of the same person two different files', async () => {
+      const person = PersonFactory.create();
+      mocks.person.getDataForThumbnailGenerationJob.mockResolvedValue(personThumbnailStub.newThumbnailMiddle);
+      mocks.media.generateThumbnail.mockResolvedValue();
+      mocks.media.decodeImage.mockResolvedValue({
+        data: Buffer.from(''),
+        info: { width: 1000, height: 1000 } as OutputInfo,
+      });
+      mocks.crypto.randomUUID.mockReturnValueOnce('version-1').mockReturnValueOnce('version-2');
+
+      await sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId });
+      await sut.handleGeneratePersonThumbnail({ personGroupId: person.personGroupId });
+
+      const [first, second] = mocks.media.generateThumbnail.mock.calls.map((call) => call[2]);
+      expect(first).not.toEqual(second);
+    });
+
     it('should generate a thumbnail even if machine learning is disabled', async () => {
       mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.machineLearningDisabled);
       mocks.person.getDataForThumbnailGenerationJob.mockResolvedValue(personThumbnailStub.newThumbnailMiddle);
@@ -1687,7 +1731,7 @@ describe(MediaService.name, () => {
         },
         expect.any(String),
       );
-      expect(mocks.person.update).toHaveBeenCalledWith(person.personGroupId, { thumbnailPath: expect.any(String) });
+      expect(mocks.person.setThumbnailIfCover).toHaveBeenCalledWith(person.personGroupId, 'face-1', expect.any(String));
     });
 
     it("should delete the picture that was in a user's folder once the person's own is made", async () => {
@@ -1695,6 +1739,10 @@ describe(MediaService.name, () => {
       mocks.person.getDataForThumbnailGenerationJob.mockResolvedValue({
         ...personThumbnailStub.newThumbnailMiddle,
         thumbnailPath: '/data/thumbs/user-1/pe/rs/old.jpeg',
+      });
+      mocks.person.setThumbnailIfCover.mockResolvedValue({
+        updated: true,
+        previousPath: '/data/thumbs/user-1/pe/rs/old.jpeg',
       });
       mocks.media.generateThumbnail.mockResolvedValue();
       mocks.media.decodeImage.mockResolvedValue({
@@ -1754,7 +1802,7 @@ describe(MediaService.name, () => {
         },
         expect.any(String),
       );
-      expect(mocks.person.update).toHaveBeenCalledWith(person.personGroupId, { thumbnailPath: expect.any(String) });
+      expect(mocks.person.setThumbnailIfCover).toHaveBeenCalledWith(person.personGroupId, 'face-1', expect.any(String));
     });
 
     it('should generate a thumbnail without going negative', async () => {

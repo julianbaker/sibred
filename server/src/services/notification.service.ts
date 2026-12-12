@@ -382,7 +382,9 @@ export class NotificationService extends BaseService {
         subject: `You have been added to a shared album - ${album.albumName}`,
         html,
         text,
-        imageAttachments: attachment ? [attachment] : undefined,
+        albumCover: album.albumThumbnailAssetId
+          ? { albumId: album.id, assetId: album.albumThumbnailAssetId }
+          : undefined,
       },
     });
 
@@ -405,13 +407,7 @@ export class NotificationService extends BaseService {
       return JobStatus.Skipped;
     }
 
-    // family fork: the job waits minutes; an album made private (or a member removed) meanwhile is no longer theirs
-    const ids = new Set([id]);
-    const owned = await this.accessRepository.album.checkOwnerAccess(recipientId, ids);
-    const shared = await this.accessRepository.album.checkSharedAlbumAccess(recipientId, ids, AlbumUserRole.Viewer);
-    // family fork: an album published to the family reaches every current member, with no rows of their own
-    const published = await this.accessRepository.family.checkPublishedAlbumAccess(recipientId, ids);
-    const stillOnAlbum = owned.has(id) || shared.has(id) || published.has(id);
+    const stillOnAlbum = await this.isOnAlbum(recipientId, id);
     if (!stillOnAlbum) {
       return JobStatus.Skipped;
     }
@@ -453,7 +449,9 @@ export class NotificationService extends BaseService {
         subject: `New media has been added to an album - ${album.albumName}`,
         html,
         text,
-        imageAttachments: attachment ? [attachment] : undefined,
+        albumCover: album.albumThumbnailAssetId
+          ? { albumId: album.id, assetId: album.albumThumbnailAssetId }
+          : undefined,
       },
     });
 
@@ -472,6 +470,17 @@ export class NotificationService extends BaseService {
       return JobStatus.Skipped;
     }
 
+    // family fork: the mail waits in the queue; an album made private, a member removed or a cover trashed since is
+    // settled now, not when the mail was written
+    let imageAttachments = data.imageAttachments;
+    if (data.albumCover) {
+      if (!data.recipientId || !(await this.isOnAlbum(data.recipientId, data.albumCover.albumId))) {
+        return JobStatus.Skipped;
+      }
+      const attachment = await this.getAlbumThumbnailAttachment({ albumThumbnailAssetId: data.albumCover.assetId });
+      imageAttachments = attachment ? [attachment] : undefined;
+    }
+
     const { to, subject, html, text: plain } = data;
     const response = await this.emailRepository.sendEmail({
       to,
@@ -481,12 +490,22 @@ export class NotificationService extends BaseService {
       from: notifications.smtp.from,
       replyTo: notifications.smtp.replyTo || notifications.smtp.from,
       smtp: notifications.smtp.transport,
-      imageAttachments: data.imageAttachments,
+      imageAttachments,
     });
 
     this.logger.log(`Sent mail with id: ${response.messageId} status: ${response.response}`);
 
     return JobStatus.Success;
+  }
+
+  /** family fork: the album is still the recipient's: owned, shared with them, or published to the family */
+  private async isOnAlbum(recipientId: string, albumId: string) {
+    const ids = new Set([albumId]);
+    const owned = await this.accessRepository.album.checkOwnerAccess(recipientId, ids);
+    const shared = await this.accessRepository.album.checkSharedAlbumAccess(recipientId, ids, AlbumUserRole.Viewer);
+    // an album published to the family reaches every current member, with no rows of their own
+    const published = await this.accessRepository.family.checkPublishedAlbumAccess(recipientId, ids);
+    return owned.has(albumId) || shared.has(albumId) || published.has(albumId);
   }
 
   private async getAlbumThumbnailAttachment(album: {

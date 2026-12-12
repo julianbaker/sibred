@@ -179,9 +179,12 @@ describe(PersonService.name, () => {
 
     it('serves one thumbnail per person, the same to every member', async () => {
       const { ctx, sut } = setup();
-      const { familyId, auths } = await newFamily(ctx);
+      const { familyId, users, auths } = await newFamily(ctx);
       const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
-      await ctx.get(PersonRepository).update(personGroupId, { thumbnailPath: '/data/thumbs/people/am/y.jpeg' });
+      const faceId = await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId });
+      await ctx
+        .get(PersonRepository)
+        .update(personGroupId, { faceAssetId: faceId, thumbnailPath: '/data/thumbs/people/am/y.jpeg' });
 
       const paths = await Promise.all(auths.map((auth) => sut.getThumbnail(auth, personGroupId)));
 

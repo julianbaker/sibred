@@ -207,6 +207,23 @@ describe(PersonService.name, () => {
       expect(mocks.family.mergeFamilyPeople).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a Viewer', FamilyRole.Viewer],
+      ['someone who is not in the family', undefined],
+    ])('should change nothing when %s deletes an unassigned face', async (_name, role) => {
+      const faceId = newUuid();
+      mocks.family.getMembership.mockResolvedValue(
+        role ? { familyId: FAMILY_ID, clusterGroupId: newUuid(), role } : (undefined as never),
+      );
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([faceId]));
+      mocks.person.getFacePersonGroupId.mockResolvedValue({ personGroupId: null });
+
+      await expect(sut.deleteFace(AuthFactory.create(), faceId, { force: true })).rejects.toThrow();
+      await expect(sut.deleteFace(AuthFactory.create(), faceId, { force: false })).rejects.toThrow();
+      expect(mocks.person.deleteAssetFace).not.toHaveBeenCalled();
+      expect(mocks.person.softDeleteAssetFaces).not.toHaveBeenCalled();
+    });
+
     it('should not delete a face, even one on their own photo', async () => {
       const auth = AuthFactory.create();
       const faceId = newUuid();
@@ -372,6 +389,16 @@ describe(PersonService.name, () => {
       await expect(sut.getFacesById(auth, { id: face.assetId })).resolves.toStrictEqual([
         mapFaces(getForAssetFace(face)),
       ]);
+    });
+
+    it('should reject someone who is not in the family, even with access to the asset', async () => {
+      const face = AssetFaceFactory.create();
+      mocks.family.getMembership.mockResolvedValue(undefined as never);
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([face.assetId]));
+      await expect(sut.getFacesById(AuthFactory.create(), { id: face.assetId })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(mocks.person.getFaces).not.toHaveBeenCalled();
     });
 
     it('should reject if the user has not access to the asset', async () => {

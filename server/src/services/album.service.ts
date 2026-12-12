@@ -136,7 +136,7 @@ export class AlbumService extends BaseService {
       {
         albumName: dto.albumName,
         description: dto.description,
-        albumThumbnailAssetId: assetIds[0] || null,
+        albumThumbnailAssetId: await this.albumRepository.firstValidCover(assetIds),
         order: getPreferences(userMetadata).albums.defaultAssetOrder,
       },
       assetIds,
@@ -209,7 +209,10 @@ export class AlbumService extends BaseService {
         {
           id,
           updatedAt: new Date(),
-          albumThumbnailAssetId: album.albumThumbnailAssetId ?? firstNewAssetId,
+          // family fork: a cover is a live Timeline or Archive photo, else none
+          albumThumbnailAssetId:
+            album.albumThumbnailAssetId ??
+            (await this.albumRepository.firstValidCover(results.filter(({ success }) => success).map(({ id }) => id))),
         },
         auth.user.id,
       );
@@ -288,7 +291,8 @@ export class AlbumService extends BaseService {
         {
           id: albumId,
           updatedAt: new Date(),
-          albumThumbnailAssetId: album.albumThumbnailAssetId ?? notPresentAssetIds[0],
+          albumThumbnailAssetId:
+            album.albumThumbnailAssetId ?? (await this.albumRepository.firstValidCover(notPresentAssetIds)),
         },
         auth.user.id,
       );
@@ -334,11 +338,9 @@ export class AlbumService extends BaseService {
         await this.albumRepository.updateThumbnails();
       }
 
-      await this.eventRepository.emit('AlbumUpdate', {
-        id,
-        userIds: album.albumUsers.map(({ user }) => user.id),
-        recipientIds: [],
-      });
+      // family fork: the live update reaches everyone who can see the album (a published one: every member)
+      const { userIds } = await this.getUpdateAudience(auth, album);
+      await this.eventRepository.emit('AlbumUpdate', { id, userIds, recipientIds: [] });
     }
 
     return results;

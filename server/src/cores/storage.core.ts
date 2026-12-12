@@ -33,7 +33,7 @@ export interface MoveRequest {
 
 export type ThumbnailPathEntity = { id: string; ownerId: string };
 
-export type PersonThumbnailPathEntity = { personGroupId: string };
+export type PersonThumbnailPathEntity = { personGroupId: string; version: string };
 
 export type HlsSessionFolder = { ownerId: string; sessionId: string };
 
@@ -111,8 +111,13 @@ export class StorageCore {
   }
 
   static getPersonThumbnailPath(person: PersonThumbnailPathEntity) {
-    // a person belongs to the family, not to a user, so the file lives outside every user's folder
-    return StorageCore.getNestedPath(StorageFolder.Thumbnails, 'people', `${person.personGroupId}.jpeg`);
+    // a person belongs to the family, not to a user, so the file lives outside every user's folder; every cut gets
+    // its own file (the version), so a slow job can never overwrite or delete a newer picture
+    return StorageCore.getNestedPath(
+      StorageFolder.Thumbnails,
+      'people',
+      `${person.personGroupId}-${person.version}.jpeg`,
+    );
   }
 
   static getImagePath(asset: ThumbnailPathEntity, { fileType, format, isEdited }: ImagePathOptions) {

@@ -319,9 +319,11 @@ describe('deleting a face', () => {
 
 describe('FamilyPeopleService old files', () => {
   it('does not wait for a picture that cannot be cut, names the person, and never deletes a file a person points to', async () => {
-    const { sut, ctx, jobs } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
+    const { sut, ctx } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
       sut: FamilyPeopleService;
     };
+    const unlink = (ctx.getMock(StorageRepository) as unknown as { unlink: ReturnType<typeof vi.fn> }).unlink;
+    unlink.mockResolvedValue(void 0);
     const { familyId, admin } = await newFamily(ctx);
     const repo = ctx.get(PersonRepository);
     const amy = await repo.createPerson(familyId, { name: 'Amy' });
@@ -341,7 +343,30 @@ describe('FamilyPeopleService old files', () => {
     await sut.queueOldFileCleanup(familyId);
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ben'));
-    expect(jobs.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: ['/data/thumbs/old/a.jpeg'] } });
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(unlink).toHaveBeenCalledWith('/data/thumbs/old/a.jpeg');
+    expect(await metadata.get('family-person-file-cleanup' as never)).toBeFalsy();
+  });
+
+  it('keeps a file it could not delete in the list, and tries it again', async () => {
+    const { sut, ctx } = setup(FamilyPeopleService as never) as unknown as ReturnType<typeof setup> & {
+      sut: FamilyPeopleService;
+    };
+    const unlink = (ctx.getMock(StorageRepository) as unknown as { unlink: ReturnType<typeof vi.fn> }).unlink;
+    const { familyId } = await newFamily(ctx);
+    const metadata = ctx.get(SystemMetadataRepository);
+    await metadata.set(
+      'family-person-file-cleanup' as never,
+      { paths: ['/data/thumbs/old/a.jpeg', '/data/thumbs/old/b.jpeg'] } as never,
+    );
+    unlink.mockResolvedValueOnce(void 0).mockRejectedValueOnce(new Error('EACCES'));
+
+    await sut.queueOldFileCleanup(familyId);
+    expect(await metadata.get('family-person-file-cleanup' as never)).toEqual({ paths: ['/data/thumbs/old/b.jpeg'] });
+
+    unlink.mockResolvedValue(void 0);
+    await sut.queueOldFileCleanup(familyId);
+    expect(unlink).toHaveBeenLastCalledWith('/data/thumbs/old/b.jpeg');
     expect(await metadata.get('family-person-file-cleanup' as never)).toBeFalsy();
   });
 });
