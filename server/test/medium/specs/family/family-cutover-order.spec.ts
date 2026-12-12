@@ -144,7 +144,44 @@ describe('a family that already exists when the people migration runs', () => {
       db,
     );
 
+    // more accounts and groups: names that disagree, a date only the other copy has, equal copies, a group with no record
+    const [u2, u3] = [randomUUID(), randomUUID()];
+    await sql`INSERT INTO "user" ("id", "email", "name", "isAdmin", "clusterGroupId") VALUES
+      (${u2}, 'u2@test.com', 'U2', false, ${scope}), (${u3}, 'u3@test.com', 'U3', false, ${scope})`.execute(db);
+    await sql`INSERT INTO "family_member" ("userId", "familyId", "role") VALUES (${u2}, ${family}, 'member'), (${u3}, ${family}, 'member')`.execute(
+      db,
+    );
+    const [mom, tie, ins] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [mom, tie, ins]) {
+      await sql`INSERT INTO "person_group" ("id", "clusterGroupId") VALUES (${id}, ${scope})`.execute(db);
+    }
+    await sql`INSERT INTO "person" ("ownerId", "personGroupId", "name", "birthDate") VALUES
+      (${admin}, ${mom}, 'Mom', NULL), (${u2}, ${mom}, 'Mother', '1960-01-01'),
+      (${u3}, ${tie}, 'Beta', NULL), (${u2}, ${tie}, 'Alpha', NULL),
+      (${admin}, ${ins}, 'Ann', NULL), (${u2}, ${ins}, 'Anna', NULL)`.execute(db);
+    await sql`INSERT INTO "family_person" ("personGroupId", "familyId") VALUES (${mom}, ${family}), (${tie}, ${family})`.execute(
+      db,
+    );
+
     expect((await migrator().migrateToLatest()).error).toBeUndefined();
+
+    const people = await db.selectFrom('family_person').select(['personGroupId', 'name', 'birthDate']).execute();
+    const person = (id: string) => people.find((row) => row.personGroupId === id);
+    // the administrator's name wins, the date comes from the copy that has one
+    expect(person(mom)).toEqual(expect.objectContaining({ name: 'Mom', birthDate: '1960-01-01' }));
+    // nothing separates the copies but the owner: the lowest owner id wins, every time
+    expect(person(tie)?.name).toBe(u2 < u3 ? 'Alpha' : 'Beta');
+    expect(person(ins)?.name).toBe('Ann');
+    const conflicts = await db
+      .selectFrom('family_person_fold_report')
+      .select(['keptPersonGroupId', 'detail'])
+      .where('action', '=', 'name conflict')
+      .execute();
+    expect(conflicts.map((row) => row.keptPersonGroupId).toSorted()).toEqual([mom, tie, ins].toSorted());
+    const forMom = conflicts.find((row) => row.keptPersonGroupId === mom);
+    expect(forMom?.detail).toContain('"Mom" (a@test.com)');
+    expect(forMom?.detail).toContain('"Mother" (u2@test.com)');
+    expect(conflicts.find((row) => row.keptPersonGroupId === ins)?.detail).toContain('"Anna" (u2@test.com)');
 
     const rows = await db.selectFrom('family_person').select(['personGroupId', 'name', 'isHidden']).execute();
     const byId = new Map(rows.map((row) => [row.personGroupId, row]));
