@@ -69,22 +69,14 @@ describe(FamilyService.name, () => {
       );
     });
 
-    it('refuses to remove the last admin and changes nothing else', async () => {
-      mocks.user.get.mockResolvedValue({ id: 'x', isAdmin: false } as never);
-      mocks.family.removeMemberChecked.mockResolvedValue({ result: 'last-admin' });
-      await expect(sut.removeMember(adminAuth, newUuid())).rejects.toThrow('at least one admin');
+    it('refuses to remove an Admin (decided under the family lock) and changes nothing else', async () => {
+      mocks.family.removeMemberChecked.mockResolvedValue({ result: 'admin' });
+      await expect(sut.removeMember(adminAuth, newUuid())).rejects.toThrow('Make them a Member first');
       expect(mocks.event.emit).not.toHaveBeenCalled();
     });
 
     it('refuses to remove yourself', async () => {
       await expect(sut.removeMember(adminAuth, adminAuth.user.id)).rejects.toThrow('cannot remove yourself');
-      expect(mocks.family.removeMemberChecked).not.toHaveBeenCalled();
-    });
-
-    it('refuses to remove a server admin', async () => {
-      const userId = newUuid();
-      mocks.user.get.mockResolvedValue({ id: userId, isAdmin: true } as never);
-      await expect(sut.removeMember(adminAuth, userId)).rejects.toThrow('Take away their admin rights');
       expect(mocks.family.removeMemberChecked).not.toHaveBeenCalled();
     });
 
@@ -193,7 +185,7 @@ describe(FamilyService.name, () => {
         await expect(sut.deleteMemberAccount(adminAuth, userId)).rejects.toThrow('already been started');
 
         mocks.family.deleteRemovedAccountChecked.mockResolvedValue({ result: 'server-admin' });
-        await expect(sut.deleteMemberAccount(adminAuth, userId)).rejects.toThrow('Take away their admin rights');
+        await expect(sut.deleteMemberAccount(adminAuth, userId)).rejects.toThrow('Make them a Member first');
 
         mocks.family.deleteRemovedAccountChecked.mockResolvedValue({ result: 'not-admin' });
         await expect(sut.deleteMemberAccount(adminAuth, userId)).rejects.toThrow('Only a family admin');

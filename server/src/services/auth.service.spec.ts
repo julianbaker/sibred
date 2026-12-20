@@ -1354,6 +1354,28 @@ describe(AuthService.name, () => {
       expect(mocks.user.update).toHaveBeenCalledWith(user.id, { isAdmin: true });
     });
 
+    it('should leave admin status alone when a family exists: its Admins are the server admins (P174)', async () => {
+      const oauthId = 'oauth-id';
+      const user = UserFactory.create({ isAdmin: false, oauthId });
+
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.oauthEnabled);
+      mocks.oauth.getProfileAndOAuthSid.mockResolvedValue({
+        rawProfile: OAuthProfileFactory.create({ sub: oauthId, immich_role: 'admin' }),
+      });
+      mocks.user.getByOAuthId.mockResolvedValue(user);
+      mocks.family.getAnyFamily.mockResolvedValue({ id: 'family-id' } as never);
+      mocks.user.update.mockResolvedValue(user);
+      mocks.session.create.mockResolvedValue(SessionFactory.create());
+
+      await sut.callback(
+        { url: 'http://immich/auth/login?code=abc123', state: 'xyz789', codeVerifier: 'foo' },
+        {},
+        loginDetails,
+      );
+
+      expect(mocks.user.update).not.toHaveBeenCalledWith(user.id, { isAdmin: true });
+    });
+
     it('should demote an existing admin if the role claim only contains user on login', async () => {
       const oauthId = 'oauth-id';
       const user = UserFactory.create({ isAdmin: true, oauthId });

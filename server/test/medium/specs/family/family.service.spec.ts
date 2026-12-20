@@ -286,23 +286,23 @@ describe(FamilyService.name, () => {
       expect(asMember.members.map(({ userId }) => userId)).not.toContain(viewer.id);
     });
 
-    it('refuses removing yourself, a server admin, someone who is not a member, or someone already removed', async () => {
+    it('refuses removing yourself, an Admin, someone who is not a member, or someone already removed', async () => {
       const ctx = setup();
       const { adminAuth } = await newFamily(ctx);
-      const { user: serverAdmin } = await ctx.ctx.newUser({ isAdmin: true });
+      const { user: otherAdmin } = await ctx.ctx.newUser();
       const { user: member } = await ctx.ctx.newUser();
       const { user: outsider } = await ctx.ctx.newUser();
-      await ctx.sut.addMember(adminAuth, { userId: serverAdmin.id, role: FamilyRole.Member });
+      await ctx.sut.addMember(adminAuth, { userId: otherAdmin.id, role: FamilyRole.Admin });
       await ctx.sut.addMember(adminAuth, { userId: member.id, role: FamilyRole.Member });
 
       await expect(ctx.sut.removeMember(adminAuth, adminAuth.user.id)).rejects.toThrow('cannot remove yourself');
-      await expect(ctx.sut.removeMember(adminAuth, serverAdmin.id)).rejects.toThrow('Take away their admin rights');
+      await expect(ctx.sut.removeMember(adminAuth, otherAdmin.id)).rejects.toThrow('Make them a Member first');
       await expect(ctx.sut.removeMember(adminAuth, outsider.id)).rejects.toThrow('Not a member');
       await ctx.sut.removeMember(adminAuth, member.id);
       await expect(ctx.sut.removeMember(adminAuth, member.id)).rejects.toThrow('Not a member');
     });
 
-    it('keeps at least one admin (decided under the family lock), and refuses a caller who is not an admin', async () => {
+    it('never removes an Admin (decided under the family lock), and refuses a caller who is not an admin', async () => {
       const ctx = setup();
       const { admin, family } = await newFamily(ctx);
       const { user: other } = await ctx.ctx.newUser();
@@ -313,7 +313,7 @@ describe(FamilyService.name, () => {
         result: 'not-admin',
       });
       await expect(repository.removeMemberChecked(family.id, admin.id, admin.id)).resolves.toEqual({
-        result: 'last-admin',
+        result: 'admin',
       });
     });
 

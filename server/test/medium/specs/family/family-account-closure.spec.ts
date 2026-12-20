@@ -650,8 +650,9 @@ describe('the last family admin who can still act', () => {
     const serverAdmin = await stranger(s);
     await s.userAdmin.delete(serverAdmin, f.admin2.id, {});
 
+    // an Admin is never removed (make them a Member first, P174), and demoting the last one is refused
     await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin.id, f.admin.id)).resolves.toEqual({
-      result: 'last-admin',
+      result: 'admin',
     });
     await expect(
       s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin.id),
@@ -663,7 +664,13 @@ describe('the last family admin who can still act', () => {
     await expect(
       s.familyRepository.changeMemberRole(f.familyId, f.admin.id, FamilyRole.Member, f.admin2.id),
     ).resolves.toEqual({ result: 'not-admin' });
-    // the pending admin can still be removed (the family keeps its one admin), and Restore brings the count back
+    // the pending admin is an Admin, so they are made a Member first (P174); then they can be removed
+    await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin2.id, f.admin.id)).resolves.toEqual({
+      result: 'admin',
+    });
+    await expect(
+      s.familyRepository.changeMemberRole(f.familyId, f.admin2.id, FamilyRole.Member, f.admin.id),
+    ).resolves.toMatchObject({ result: 'changed' });
     await expect(s.familyRepository.removeMemberChecked(f.familyId, f.admin2.id, f.admin.id)).resolves.toMatchObject({
       result: 'removed',
     });

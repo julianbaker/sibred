@@ -58,6 +58,27 @@ describe(UserAdminService.name, () => {
     });
   });
 
+  describe('one admin role (P174)', () => {
+    it('should refuse to create an admin when a family exists', async () => {
+      mocks.family.getAnyFamily.mockResolvedValue({ id: 'family-id' } as never);
+
+      await expect(
+        sut.create({ email: 'new@email.com', name: 'New', password: 'password', isAdmin: true }),
+      ).rejects.toThrow('changing their role in Members');
+      expect(mocks.user.create).not.toHaveBeenCalled();
+    });
+
+    it('should refuse to change admin status when a family exists', async () => {
+      mocks.family.getAnyFamily.mockResolvedValue({ id: 'family-id' } as never);
+      mocks.user.get.mockResolvedValue(userStub.user1);
+
+      await expect(sut.update(authStub.admin, userStub.user1.id, { isAdmin: true })).rejects.toThrow(
+        'changing their role in Members',
+      );
+      expect(mocks.user.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('update', () => {
     it('should update the user', async () => {
       const update = {

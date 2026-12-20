@@ -906,8 +906,8 @@ describe('the acting admin', () => {
       .executeTakeFirstOrThrow();
     expect(member).toEqual({ role: FamilyRole.Member, removedAt: null });
 
-    // a removed admin is no admin either
-    await s.family.updateMember(f.adminAuth, f.admin2.id, { role: FamilyRole.Admin });
+    // a removed member is no admin either
+    await s.family.updateMember(f.adminAuth, f.admin2.id, { role: FamilyRole.Member });
     await s.family.removeMember(f.adminAuth, f.admin2.id);
     await expect(repo.changeMemberRole(f.familyId, f.second.id, FamilyRole.Viewer, f.admin2.id)).resolves.toEqual({
       result: 'not-admin',

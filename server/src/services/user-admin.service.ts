@@ -20,6 +20,8 @@ import { getCalendarHeatmap } from 'src/services/shared/user-methods.js';
 import { findOrFail } from 'src/utils/misc.js';
 import { getPreferences, getPreferencesPartial, mergePreferences } from 'src/utils/preferences.js';
 
+const ADMIN_IN_MEMBERS_MESSAGE = 'Make someone an Admin by changing their role in Members';
+
 @Injectable()
 export class UserAdminService extends BaseService {
   async search(auth: AuthDto, dto: UserAdminSearchDto): Promise<UserAdminResponseDto[]> {
@@ -33,6 +35,10 @@ export class UserAdminService extends BaseService {
 
   async create(dto: UserAdminCreateDto): Promise<UserAdminResponseDto> {
     const { notify, ...userDto } = dto;
+    // family fork: a new account joins the family as a Member; Admins are made in Members (P174)
+    if (userDto.isAdmin && (await this.familyRepository.getAnyFamily())) {
+      throw new BadRequestException(ADMIN_IN_MEMBERS_MESSAGE);
+    }
     const config = await this.getConfig({ withCache: false });
     if (!config.oauth.enabled && !userDto.password) {
       throw new BadRequestException('password is required');
@@ -59,6 +65,11 @@ export class UserAdminService extends BaseService {
 
     if (dto.isAdmin !== undefined && dto.isAdmin !== auth.user.isAdmin && auth.user.id === id) {
       throw new BadRequestException('Admin status can only be changed by another admin');
+    }
+
+    // family fork: a family Admin is the server admin, so admin status changes only with the role in Members (P174)
+    if (dto.isAdmin !== undefined && dto.isAdmin !== user.isAdmin && (await this.familyRepository.getAnyFamily())) {
+      throw new BadRequestException(ADMIN_IN_MEMBERS_MESSAGE);
     }
 
     if (dto.quotaSizeInBytes && user.quotaSizeInBytes !== dto.quotaSizeInBytes) {

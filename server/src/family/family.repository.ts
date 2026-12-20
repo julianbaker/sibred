@@ -568,6 +568,18 @@ export class FamilyRepository {
       .executeTakeFirst();
   }
 
+  /**
+  One admin role (P174): a family Admin is the server admin and nobody else is. Written in the same transaction as
+  every role change, so Administration's powers end the moment someone stops being an Admin.
+  */
+  private async setServerAdmin(trx: Kysely<DB>, userId: string, role: FamilyRole) {
+    await trx
+      .updateTable('user')
+      .set({ isAdmin: role === FamilyRole.Admin })
+      .where('id', '=', userId)
+      .execute();
+  }
+
   /** Creates the family, its first admin and the history entry in one transaction: all or nothing. */
   async createFamilyWithAdmin(clusterGroupId: string, name: string | undefined, userId: string) {
     return this.db.transaction().execute(async (trx) => {
@@ -580,6 +592,7 @@ export class FamilyRepository {
         .insertInto('family_member')
         .values({ userId, familyId: family.id, role: FamilyRole.Admin, addedById: userId })
         .execute();
+      await this.setServerAdmin(trx, userId, FamilyRole.Admin);
       // everyone recognized before the family existed is the family's now
       await trx
         .insertInto('family_person')
@@ -631,6 +644,7 @@ export class FamilyRepository {
         return false;
       }
       await trx.insertInto('family_member').values(member).execute();
+      await this.setServerAdmin(trx, member.userId, member.role);
       await trx
         .insertInto('family_history')
         .values({
@@ -684,6 +698,7 @@ export class FamilyRepository {
         return { result: 'last-admin' as const };
       }
       await trx.updateTable('family_member').set({ role }).where('userId', '=', userId).execute();
+      await this.setServerAdmin(trx, userId, role);
       if (role === FamilyRole.Viewer) {
         // a Viewer only looks (every published album is readable through the family rule): editing the family's
         // albums ends with the role change, not at a later reconcile
@@ -788,8 +803,7 @@ export class FamilyRepository {
   }
 
   /**
-  Removes a member in one transaction, with the family row locked (the last admin cannot go, even with two
-  removals at once). Removing locks the person's sign-in; it undoes none of the family's sharing, because their
+  Removes a member in one transaction, with the family row locked (an Admin cannot go: make them a Member first). Removing locks the person's sign-in; it undoes none of the family's sharing, because their
   photos stay in the family: the row stays with the role they had (for Restore) and is marked removed, their
   sessions and API keys go, invites they made are revoked, requests they made are declined, and it is recorded.
   Returns the ids of the sessions that were revoked, so open pages can be told.
@@ -801,8 +815,7 @@ export class FamilyRepository {
   ): Promise<
     | { result: 'removed'; role: FamilyRole; sessionIds: string[] }
     | { result: 'not-a-member' }
-    | { result: 'last-admin' }
-    | { result: 'server-admin' }
+    | { result: 'admin' }
     | { result: 'not-admin' }
   > {
     return this.db.transaction().execute(async (trx) => {
@@ -822,18 +835,10 @@ export class FamilyRepository {
       if (!member) {
         return { result: 'not-a-member' as const };
       }
-      if (member.role === FamilyRole.Admin && (await this.isOnlyLiveAdmin(trx, familyId, userId))) {
-        return { result: 'last-admin' as const };
-      }
-      // a server admin cannot be removed; checked on the locked user row, so a promotion in flight cannot slip past
-      const target = await trx
-        .selectFrom('user')
-        .select('isAdmin')
-        .where('id', '=', userId)
-        .forUpdate()
-        .executeTakeFirst();
-      if (target?.isAdmin) {
-        return { result: 'server-admin' as const };
+      // an Admin is the server admin (P174) and is never removed: make them a Member first. Read under the family
+      // lock, which every role change takes, so a promotion in flight cannot slip past
+      if (member.role === FamilyRole.Admin) {
+        return { result: 'admin' as const };
       }
 
       await trx
@@ -930,6 +935,7 @@ export class FamilyRepository {
         .set({ removedAt: null, removedById: null })
         .where('userId', '=', userId)
         .execute();
+      await this.setServerAdmin(trx, userId, member.role as FamilyRole);
       // anything that raced the removal (a session made as it happened) must not come back with them
       await trx.deleteFrom('session').where('userId', '=', userId).execute();
       await trx.deleteFrom('api_key').where('userId', '=', userId).execute();

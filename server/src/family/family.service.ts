@@ -26,8 +26,8 @@ const ACCOUNT_BEING_PURGED_MESSAGE = 'This account is being deleted and cannot b
 
 const ACCOUNT_CLOSED_MESSAGE = 'This account was deleted and cannot be restored';
 
-const SERVER_ADMIN_MESSAGE =
-  'A server admin cannot be removed from the family. Take away their admin rights in Administration first.';
+// an Admin is the server admin (P174), so they stay until they are made a Member
+const ADMIN_MESSAGE = 'An Admin cannot be removed. Make them a Member first.';
 
 @Injectable()
 export class FamilyService extends BaseService {
@@ -143,19 +143,13 @@ export class FamilyService extends BaseService {
 
   /**
   Removing locks the person's sign-in; their photos, albums and the family's sharing stay as they are (their row
-  stays, marked removed, with the role they had). Not for yourself, a server admin (demote them in
-  Administration first) or the last family admin.
+  stays, marked removed, with the role they had). Not for yourself or an Admin (make them a Member first).
   */
   async removeMember(auth: AuthDto, userId: string): Promise<void> {
     const membership = await this.requireFamilyAdmin(auth);
     if (userId === auth.user.id) {
       throw new BadRequestException('You cannot remove yourself from the family');
     }
-    const target = await this.userRepository.get(userId, { withDeleted: true });
-    if (target?.isAdmin) {
-      throw new BadRequestException(SERVER_ADMIN_MESSAGE);
-    }
-
     // one transaction under a lock on the family: the membership is marked removed, sessions and API keys go,
     // invites they made are revoked and requests declined, and the last admin can never be removed
     const removal = await this.familyRepository.removeMemberChecked(membership.familyId, userId, auth.user.id);
@@ -165,11 +159,8 @@ export class FamilyService extends BaseService {
     if (removal.result === 'not-a-member') {
       throw new BadRequestException('Not a member of this family');
     }
-    if (removal.result === 'last-admin') {
-      throw new BadRequestException('The family needs at least one admin');
-    }
-    if (removal.result === 'server-admin') {
-      throw new BadRequestException(SERVER_ADMIN_MESSAGE);
+    if (removal.result === 'admin') {
+      throw new BadRequestException(ADMIN_MESSAGE);
     }
 
     this.signOutEverywhere(userId, removal.sessionIds);
@@ -222,7 +213,7 @@ export class FamilyService extends BaseService {
       throw new BadRequestException('Not a removed member of this family');
     }
     if (result.result === 'server-admin') {
-      throw new BadRequestException(SERVER_ADMIN_MESSAGE);
+      throw new BadRequestException(ADMIN_MESSAGE);
     }
     if (result.result === 'pending' || result.result === 'purging') {
       throw new BadRequestException('Deleting this account has already been started');

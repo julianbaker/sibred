@@ -551,17 +551,42 @@ describe('notifications after a removal', () => {
 });
 
 describe('server admin, promotion and the websocket handshake', () => {
-  it('refuses a removal when the person was promoted to server admin in the meantime (checked in the transaction)', async () => {
+  it('refuses a removal when the person was made an Admin in the meantime (checked in the transaction)', async () => {
     const s = setup();
     const { member, adminAuth } = await newFamily(s);
     const membership = await s.family.getMembership(adminAuth.user.id);
-    await s.ctx.database.updateTable('user').set({ isAdmin: true }).where('id', '=', member.id).execute();
+    await s.sut.updateMember(adminAuth, member.id, { role: FamilyRole.Admin });
 
     const result = await s.family.removeMemberChecked(membership!.familyId, member.id, adminAuth.user.id);
 
-    expect(result).toEqual({ result: 'server-admin' });
+    expect(result).toEqual({ result: 'admin' });
     const after = await s.family.getMembership(member.id);
-    expect(after?.role).toBe(FamilyRole.Member);
+    expect(after?.role).toBe(FamilyRole.Admin);
+  });
+
+  it('makes the server admin exactly the family Admins: every role change writes it in the same transaction (P174)', async () => {
+    const s = setup();
+    const { member, adminAuth } = await newFamily(s);
+    const isAdmin = async (id: string) =>
+      (await s.ctx.database.selectFrom('user').select('isAdmin').where('id', '=', id).executeTakeFirstOrThrow())
+        .isAdmin;
+
+    expect(await isAdmin(adminAuth.user.id)).toBe(true);
+    expect(await isAdmin(member.id)).toBe(false);
+
+    await s.sut.updateMember(adminAuth, member.id, { role: FamilyRole.Admin });
+    expect(await isAdmin(member.id)).toBe(true);
+
+    await s.sut.updateMember(adminAuth, member.id, { role: FamilyRole.Viewer });
+    expect(await isAdmin(member.id)).toBe(false);
+
+    const { user: added } = await s.ctx.newUser();
+    await s.sut.addMember(adminAuth, { userId: added.id, role: FamilyRole.Admin });
+    expect(await isAdmin(added.id)).toBe(true);
+
+    const { user: viewer } = await s.ctx.newUser({ isAdmin: true });
+    await s.sut.addMember(adminAuth, { userId: viewer.id, role: FamilyRole.Viewer });
+    expect(await isAdmin(viewer.id)).toBe(false);
   });
 
   it('refuses Delete Account for someone promoted to server admin after the removal, and changes nothing', async () => {
@@ -571,7 +596,7 @@ describe('server admin, promotion and the websocket handshake', () => {
     await s.sut.removeMember(adminAuth, member.id);
     await s.ctx.database.updateTable('user').set({ isAdmin: true }).where('id', '=', member.id).execute();
 
-    await expect(s.sut.deleteMemberAccount(adminAuth, member.id)).rejects.toThrow('Take away their admin rights');
+    await expect(s.sut.deleteMemberAccount(adminAuth, member.id)).rejects.toThrow('Make them a Member first');
 
     const user = await s.ctx.database
       .selectFrom('user')
@@ -886,6 +911,7 @@ describe('invites and requests are serialized with removal', () => {
       requestedById: member.id,
       name: 'A Cousin',
     });
+    await s.sut.updateMember(adminAuth, second.id, { role: FamilyRole.Member });
     await s.sut.removeMember(adminAuth, second.id);
     const invite = {
       familyId: membership!.familyId,

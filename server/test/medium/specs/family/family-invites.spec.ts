@@ -349,6 +349,8 @@ describe(FamilyInviteService.name, () => {
       const mine = await setupResult.sut.create(coAdminAuth, { role: FamilyRole.Member, maxUses: 1, expiresInDays: 7 });
       const others = await setupResult.sut.create(adminAuth, { role: FamilyRole.Member, maxUses: 1, expiresInDays: 7 });
 
+      // an Admin is made a Member before they can be removed (P174)
+      await setupResult.family.updateMember(adminAuth, coAdmin.id, { role: FamilyRole.Member });
       await setupResult.family.removeMember(adminAuth, coAdmin.id);
 
       await expect(accept(setupResult.sut, mine.token!)).rejects.toThrow('no longer valid');
@@ -413,6 +415,7 @@ describe(FamilyInviteService.name, () => {
       const { adminAuth, memberAuth } = await newFamily(setupResult);
       const { user: coAdmin } = await setupResult.ctx.newUser();
       await setupResult.family.addMember(adminAuth, { userId: coAdmin.id, role: FamilyRole.Admin });
+      await setupResult.family.updateMember(adminAuth, coAdmin.id, { role: FamilyRole.Member });
       await setupResult.family.removeMember(adminAuth, coAdmin.id);
 
       await setupResult.sut.createRequest(memberAuth, { name: 'Cousin Ann' });

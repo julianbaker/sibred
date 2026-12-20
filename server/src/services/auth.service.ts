@@ -356,9 +356,11 @@ export class AuthService extends BaseService {
       }
     }
 
-    const isAdmin = profile.immich_role === 'admin';
+    // family fork: once there is a family, its Admins are the server admins (P174), so the claim changes nothing
+    const familyExists = !!(await this.familyRepository.getAnyFamily());
+    const isAdmin = profile.immich_role === 'admin' && !familyExists;
 
-    if (user && profile.immich_role && isAdmin !== user.isAdmin) {
+    if (user && profile.immich_role && !familyExists && isAdmin !== user.isAdmin) {
       user = await this.userRepository.update(user.id, { isAdmin });
     }
 

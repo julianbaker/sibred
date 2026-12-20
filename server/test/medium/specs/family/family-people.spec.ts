@@ -752,26 +752,17 @@ describe(FamilyPeopleService.name, () => {
       expect(before.history).toEqual([]);
     });
 
-    it('keeps the target’s link and drops the other account’s when both people are linked', async () => {
+    it('refuses to merge two people who are each linked to an account, and changes nothing (B274)', async () => {
       const setupResult = setup();
-      const { ctx, sut, stockPeople } = setupResult;
-      const { admin, member, adminAuth, memberAuth, amyId, twin, kid } = await newLinkedPair(setupResult);
+      const { ctx, stockPeople } = setupResult;
+      const { adminAuth, amyId, twin } = await newLinkedPair(setupResult);
+      const before = await familyState(ctx);
 
-      await stockPeople.mergePeople(adminAuth, { ids: [amyId, twin.id] });
-
-      const state = await familyState(ctx);
-      const amy = state.people.find((person) => person.personGroupId === amyId);
-      expect(amy).toEqual(
-        expect.objectContaining({ linkedUserId: admin.id, bio: 'Loved the sea.', deathDate: '2020-01-01' }),
+      await expect(stockPeople.mergePeople(adminAuth, { ids: [amyId, twin.id] })).rejects.toThrow(
+        "are each linked to an account, so they can't be merged",
       );
-      expect(state.people.find((person) => person.personGroupId === twin.id)).toBeUndefined();
-      expect(state.people.some((person) => person.linkedUserId === member.id)).toBe(false);
-      expect(state.relations).toEqual([
-        expect.objectContaining({ personGroupId: amyId, relatedPersonGroupId: kid.id, type: RelationType.Parent }),
-      ]);
-      expect(state.history).toHaveLength(1);
-      const remaining = await sut.getAll(memberAuth);
-      expect(remaining.map((person) => person.name).sort()).toEqual(['Amy', 'Kid']);
+
+      expect(await familyState(ctx)).toEqual(before);
     });
 
     it('moves a merged person’s account link to a target that has none', async () => {
