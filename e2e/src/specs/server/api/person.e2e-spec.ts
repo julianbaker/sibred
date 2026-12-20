@@ -1,7 +1,7 @@
-import { getPerson, LoginResponseDto, PersonResponseDto } from '@immich/sdk';
+import { LoginResponseDto, PersonResponseDto } from '@immich/sdk';
 import { uuidDto } from 'src/fixtures.js';
 import { errorDto } from 'src/responses.js';
-import { app, asBearerAuth, utils } from 'src/utils.js';
+import { app, utils } from 'src/utils.js';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -17,8 +17,8 @@ describe('/people', () => {
   let nameNullPerson4Assets: PersonResponseDto;
   let nameNullPerson3Assets: PersonResponseDto;
   let nameNullPerson1Asset: PersonResponseDto;
-  let nameBillPersonFavourite: PersonResponseDto;
-  let nameFreddyPersonFavourite: PersonResponseDto;
+  let nameBillPerson: PersonResponseDto;
+  let nameFreddyPerson: PersonResponseDto;
 
   beforeAll(async () => {
     await utils.resetDatabase();
@@ -34,8 +34,8 @@ describe('/people', () => {
       nameNullPerson4Assets,
       nameNullPerson3Assets,
       nameNullPerson1Asset,
-      nameBillPersonFavourite,
-      nameFreddyPersonFavourite,
+      nameBillPerson,
+      nameFreddyPerson,
     ] = await Promise.all([
       utils.createPerson(admin.accessToken, {
         name: 'visible_person',
@@ -68,11 +68,9 @@ describe('/people', () => {
       }),
       utils.createPerson(admin.accessToken, {
         name: 'Bill',
-        isFavorite: true,
       }),
       utils.createPerson(admin.accessToken, {
         name: 'Freddy',
-        isFavorite: true,
       }),
     ]);
 
@@ -104,10 +102,9 @@ describe('/people', () => {
       utils.createFace({ assetId: asset3.id, personGroupId: nameNullPerson3Assets.id }), // 3 assets
       // Null-named person 1 asset
       utils.createFace({ assetId: asset3.id, personGroupId: nameNullPerson1Asset.id }),
-      // Favourite People
-      utils.createFace({ assetId: asset1.id, personGroupId: nameFreddyPersonFavourite.id }),
-      utils.createFace({ assetId: asset2.id, personGroupId: nameFreddyPersonFavourite.id }),
-      utils.createFace({ assetId: asset1.id, personGroupId: nameBillPersonFavourite.id }),
+      utils.createFace({ assetId: asset1.id, personGroupId: nameFreddyPerson.id }),
+      utils.createFace({ assetId: asset2.id, personGroupId: nameFreddyPerson.id }),
+      utils.createFace({ assetId: asset1.id, personGroupId: nameBillPerson.id }),
     ]);
   });
 
@@ -125,11 +122,11 @@ describe('/people', () => {
         total: 10,
         hidden: 1,
         people: [
-          expect.objectContaining({ name: 'Freddy' }),
-          expect.objectContaining({ name: 'Bill' }),
           expect.objectContaining({ name: 'multiple_assets_person' }),
           expect.objectContaining({ name: 'Bob' }),
+          expect.objectContaining({ name: 'Freddy' }),
           expect.objectContaining({ name: 'Alice' }),
+          expect.objectContaining({ name: 'Bill' }),
           expect.objectContaining({ name: 'Charlie' }),
           expect.objectContaining({ name: 'visible_person' }),
           expect.objectContaining({ id: nameNullPerson4Assets.id, name: '' }),
@@ -150,11 +147,11 @@ describe('/people', () => {
       const people = body.people as PersonResponseDto[];
 
       expect(people.map((p) => p.id)).toEqual([
-        nameFreddyPersonFavourite.id, // name: 'Freddy', count: 2
-        nameBillPersonFavourite.id, // name: 'Bill', count: 1
         multipleAssetsPerson.id, // name: 'multiple_assets_person', count: 3
         nameBobPerson.id, // name: 'Bob', count: 2
+        nameFreddyPerson.id, // name: 'Freddy', count: 2
         nameAlicePerson.id, // name: 'Alice', count: 1
+        nameBillPerson.id, // name: 'Bill', count: 1
         nameCharliePerson.id, // name: 'Charlie', count: 1
         visiblePerson.id, // name: 'visible_person', count: 1
         nameNullPerson4Assets.id, // name: '', count: 4
@@ -173,11 +170,11 @@ describe('/people', () => {
         total: 10,
         hidden: 1,
         people: [
-          expect.objectContaining({ name: 'Freddy' }),
-          expect.objectContaining({ name: 'Bill' }),
           expect.objectContaining({ name: 'multiple_assets_person' }),
           expect.objectContaining({ name: 'Bob' }),
+          expect.objectContaining({ name: 'Freddy' }),
           expect.objectContaining({ name: 'Alice' }),
+          expect.objectContaining({ name: 'Bill' }),
           expect.objectContaining({ name: 'Charlie' }),
           expect.objectContaining({ name: 'visible_person' }),
           expect.objectContaining({ id: nameNullPerson4Assets.id, name: '' }),
@@ -197,7 +194,7 @@ describe('/people', () => {
         hasNextPage: true,
         total: 10,
         hidden: 1,
-        people: [expect.objectContaining({ name: 'Alice' })],
+        people: [expect.objectContaining({ name: 'Bill' })],
       });
     });
   });
@@ -259,22 +256,6 @@ describe('/people', () => {
         birthDate: '1990-01-01',
       });
     });
-
-    it('should create a favorite person', async () => {
-      const { status, body } = await request(app)
-        .post(`/people`)
-        .set('Authorization', `Bearer ${admin.accessToken}`)
-        .send({
-          name: 'New Favorite Person',
-          isFavorite: true,
-        });
-      expect(status).toBe(201);
-      expect(body).toMatchObject({
-        id: expect.any(String),
-        name: 'New Favorite Person',
-        isFavorite: true,
-      });
-    });
   });
 
   describe('PUT /people/:id', () => {
@@ -312,24 +293,6 @@ describe('/people', () => {
         .send({ color: null });
       expect(status).toBe(200);
       expect(body.color).toBeUndefined();
-    });
-
-    it('should mark a person as favorite', async () => {
-      const person = await utils.createPerson(admin.accessToken, {
-        name: 'visible_person',
-      });
-
-      expect(person.isFavorite).toBe(false);
-
-      const { status, body } = await request(app)
-        .put(`/people/${person.id}`)
-        .set('Authorization', `Bearer ${admin.accessToken}`)
-        .send({ isFavorite: true });
-      expect(status).toBe(200);
-      expect(body).toMatchObject({ isFavorite: true });
-
-      const person2 = await getPerson({ id: person.id }, { headers: asBearerAuth(admin.accessToken) });
-      expect(person2).toMatchObject({ id: person.id, isFavorite: true });
     });
   });
 
