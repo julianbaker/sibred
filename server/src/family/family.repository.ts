@@ -700,6 +700,9 @@ export class FamilyRepository {
       await trx.updateTable('family_member').set({ role }).where('userId', '=', userId).execute();
       await this.setServerAdmin(trx, userId, role);
       if (role === FamilyRole.Viewer) {
+        // owner 2026-12-20: a published album they own goes to another of its editors, else to an admin; their
+        // private albums stay theirs. It is done before their editor rows go, so it reads the album's editors as they were
+        await this.handOverPublishedAlbums(trx, familyId, userId, actorId === userId ? undefined : actorId, liveAdmins);
         // a Viewer only looks (every published album is readable through the family rule): editing the family's
         // albums ends with the role change, not at a later reconcile
         await sql`
@@ -1505,6 +1508,74 @@ export class FamilyRepository {
   }
 
   /** Albums the user owns (the album's Owner row is theirs). */
+  /**
+  The published albums someone owns, when they become a Viewer (owner 2026-12-20): each goes to its longest-standing
+  editor who is a current, writing member of the family (the same order account closing uses), else to the admin
+  making the change, else to the longest-standing other admin. The new owner's own editor row gives way to the owner
+  row; the Viewer keeps no row on it and reads it like anyone in the family. Photos, likes, comments and who added
+  each photo stay as they are. Private albums are not touched.
+  */
+  private async handOverPublishedAlbums(
+    trx: Kysely<DB>,
+    familyId: string,
+    userId: string,
+    actingAdminId: string | undefined,
+    liveAdminIds: string[],
+  ) {
+    const published = await trx
+      .selectFrom('album')
+      .select('album.id')
+      .where(this.isAlbumOwnedBy(userId))
+      .where(publishedAlbum)
+      .execute();
+    if (published.length === 0) {
+      return;
+    }
+    let fallbackId = actingAdminId;
+    const otherAdminIds = liveAdminIds.filter((id) => id !== userId);
+    if (!fallbackId && otherAdminIds.length > 0) {
+      const oldest = await trx
+        .selectFrom('family_member')
+        .select('userId')
+        .where('familyId', '=', familyId)
+        .where('userId', 'in', otherAdminIds)
+        .orderBy('createdAt', 'asc')
+        .orderBy('userId', 'asc')
+        .executeTakeFirst();
+      fallbackId = oldest?.userId;
+    }
+    for (const { id: albumId } of published) {
+      const editor = await trx
+        .selectFrom('album_user')
+        .innerJoin('family_member', 'family_member.userId', 'album_user.userId')
+        .innerJoin('user', 'user.id', 'album_user.userId')
+        .select('album_user.userId')
+        .where('album_user.albumId', '=', albumId)
+        .where('album_user.role', '=', AlbumUserRole.Editor)
+        .where('album_user.userId', '!=', userId)
+        .where('family_member.familyId', '=', familyId)
+        .where('family_member.removedAt', 'is', null)
+        .where('family_member.role', '!=', FamilyRole.Viewer)
+        .where('user.deletedAt', 'is', null)
+        .orderBy('album_user.createdAt', 'asc')
+        .orderBy('album_user.userId', 'asc')
+        .executeTakeFirst();
+      const successorId = editor?.userId ?? fallbackId;
+      if (!successorId) {
+        // no other admin exists only when the last admin is demoted, which changeMemberRole refuses
+        continue;
+      }
+      await trx.deleteFrom('album_user').where('albumId', '=', albumId).where('userId', '=', successorId).execute();
+      await trx
+        .updateTable('album_user')
+        .set({ userId: successorId })
+        .where('albumId', '=', albumId)
+        .where('userId', '=', userId)
+        .where('role', '=', AlbumUserRole.Owner)
+        .execute();
+    }
+  }
+
   private isAlbumOwnedBy(userId: string) {
     return (eb: ExpressionBuilder<DB, 'album'>) =>
       eb.exists(

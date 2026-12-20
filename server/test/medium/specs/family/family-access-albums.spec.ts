@@ -450,6 +450,55 @@ describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () 
   });
 });
 
+describe('becoming a Viewer hands over published albums (owner 2026-12-20)', () => {
+  it('gives a published album to its longest-standing editor, keeps its photos and the other editors', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [f.bob.id] } as any);
+    await s.familyAlbums.setEditors(f.annAuth, album.id, { userIds: [f.bob.id, f.carol.id] } as any);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+    await s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] });
+
+    await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
+
+    const state = await s.familyAlbums.get(f.bobAuth, album.id);
+    expect(state).toMatchObject({ ownerId: f.bob.id, isOwner: true, published: true, editorIds: [f.carol.id] });
+    expect((await s.albums.get(f.bobAuth, album.id)).assetCount).toBe(1);
+    // the Viewer reads it like anyone in the family, and changes nothing on it
+    expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(true);
+    expect(await canDo(s, f.annAuth, Permission.AlbumUpdate, album.id)).toBe(false);
+    expect(await canDo(s, f.annAuth, Permission.AlbumAssetCreate, album.id)).toBe(false);
+    expect(await canDo(s, f.annAuth, Permission.AlbumDelete, album.id)).toBe(false);
+  });
+
+  it('gives a published album with no editors to the admin making the change', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    await s.familyAlbums.publish(f.annAuth, album.id, { userIds: [] } as any);
+
+    await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
+
+    expect(await s.familyAlbums.get(f.adminAuth, album.id)).toMatchObject({ ownerId: f.admin.id, isOwner: true });
+  });
+
+  it('leaves their private albums with them', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+
+    await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
+
+    expect(await s.familyAlbums.get(f.annAuth, album.id)).toMatchObject({
+      ownerId: f.ann.id,
+      isOwner: true,
+      published: false,
+      canAdd: true,
+    });
+  });
+});
+
 describe('stacks and album notifications', () => {
   it('finds another member’s stack by a primary photo you can read', async () => {
     const s = setup();
