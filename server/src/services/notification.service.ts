@@ -190,7 +190,7 @@ export class NotificationService extends BaseService {
       return;
     }
 
-    const [asset] = await this.assetRepository.getByIdsWithAllRelationsButStacks([assetId], userId);
+    const [asset] = await this.assetRepository.getByIdsWithAllRelationsButStacks([assetId]);
     if (!asset) {
       return;
     }

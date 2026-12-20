@@ -202,34 +202,20 @@ describe(PersonService.name, () => {
   });
 
   describe('update', () => {
-    it('hides a person for the whole family, and stars one for the member only', async () => {
+    it('hides a person for the whole family', async () => {
       const { ctx, sut } = setup();
       const { familyId, users, auths } = await newFamily(ctx);
       const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
       await addFace(ctx, { ownerId: users[0].id, axis: 1, personGroupId });
 
-      await sut.update(auths[1], personGroupId, { isHidden: true, isFavorite: true });
+      await sut.update(auths[1], personGroupId, { isHidden: true });
 
       const admin = await sut.getById(auths[0], personGroupId);
       const member = await sut.getById(auths[1], personGroupId);
-      expect(admin).toEqual(expect.objectContaining({ isHidden: true, isFavorite: false }));
-      expect(member).toEqual(expect.objectContaining({ isHidden: true, isFavorite: true }));
+      expect(admin).toEqual(expect.objectContaining({ isHidden: true }));
+      expect(member).toEqual(expect.objectContaining({ isHidden: true }));
       expect((await sut.getAll(auths[0], { page: 1, size: 10 })).people).toEqual([]);
       expect((await sut.getAll(auths[2], { page: 1, size: 10 })).people).toEqual([]);
-    });
-
-    it('lets a viewer star a person, but not name, hide or date them', async () => {
-      const { ctx, sut } = setup();
-      const { familyId, auths } = await newFamily(ctx);
-      const personGroupId = await ctx.get(PersonRepository).createPerson(familyId, { name: 'Amy' });
-      const viewer = auths[2];
-
-      await expect(sut.update(viewer, personGroupId, { name: 'Changed' })).rejects.toThrow();
-      await expect(sut.update(viewer, personGroupId, { isHidden: true })).rejects.toThrow();
-      await expect(sut.update(viewer, personGroupId, { birthDate: '2000-01-01' })).rejects.toThrow();
-      await expect(sut.update(viewer, personGroupId, { isFavorite: true })).resolves.toEqual(
-        expect.objectContaining({ name: 'Amy', isHidden: false, isFavorite: true }),
-      );
     });
 
     it('names a person for everyone', async () => {
@@ -252,11 +238,11 @@ describe(PersonService.name, () => {
       const { ctx, sut } = setup();
       const { auths } = await newFamily(ctx);
 
-      const person = await sut.create(auths[1], { name: 'New', isFavorite: true });
+      const person = await sut.create(auths[1], { name: 'New' });
 
       expect(await countRows(ctx)).toEqual({ groups: 1, people: 1 });
-      expect(person).toEqual(expect.objectContaining({ name: 'New', isFavorite: true }));
-      expect(await sut.getById(auths[0], person.id)).toEqual(expect.objectContaining({ isFavorite: false }));
+      expect(person).toEqual(expect.objectContaining({ name: 'New' }));
+      expect(await sut.getById(auths[0], person.id)).toEqual(expect.objectContaining({ name: 'New' }));
     });
 
     it('is refused for a viewer', async () => {
@@ -369,8 +355,6 @@ describe(PersonService.name, () => {
           createdById: users[0].id,
         })
         .execute();
-      await repository.setFavorite(users[1].id, source, true);
-      await repository.setFavorite(users[0].id, target, true);
 
       const results = await sut.mergePeople(auths[1], { ids: [target, source] });
 
@@ -397,13 +381,6 @@ describe(PersonService.name, () => {
       expect(relations).toHaveLength(1);
       expect([relations[0].personGroupId, relations[0].relatedPersonGroupId].toSorted()).toEqual(
         [target, friend].toSorted(),
-      );
-      const favorites = await ctx.database
-        .selectFrom('family_person_favorite')
-        .select(['userId', 'personGroupId'])
-        .execute();
-      expect(favorites.map((favorite) => [favorite.userId, favorite.personGroupId].join('/')).toSorted()).toEqual(
-        [`${users[0].id}/${target}`, `${users[1].id}/${target}`].toSorted(),
       );
       expect(await ctx.database.selectFrom('person_group').select('id').where('id', '=', source).execute()).toEqual([]);
     });
@@ -621,7 +598,7 @@ describe(PersonService.name, () => {
   });
 
   describe('handleQueueRecognizeFaces', () => {
-    it('forgets who the machine recognized, deletes the people nobody wrote anything about, and queues every face again', async () => {
+    it('keeps every person and name on a forced run, and only queues every face again (B275)', async () => {
       const { ctx, sut } = setup();
       const { familyId, users } = await newFamily(ctx, [FamilyRole.Admin]);
       const jobRepo = ctx.getMock(JobRepository);
@@ -636,7 +613,14 @@ describe(PersonService.name, () => {
       await sut.handleQueueRecognizeFaces({ force: true });
 
       const remaining = await ctx.database.selectFrom('family_person').select('personGroupId').execute();
-      expect(remaining).toEqual([{ personGroupId: named }]);
+      expect(remaining.map(({ personGroupId }) => personGroupId).toSorted()).toEqual([unnamed, named].toSorted());
+      const faces = await ctx.database.selectFrom('asset_face').select(['id', 'personGroupId']).execute();
+      expect(faces).toEqual(
+        expect.arrayContaining([
+          { id: faceA, personGroupId: unnamed },
+          { id: faceB, personGroupId: named },
+        ]),
+      );
       const queued = jobRepo.queueAll.mock.calls
         .flat()
         .flat()

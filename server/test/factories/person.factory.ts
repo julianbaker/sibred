@@ -15,7 +15,6 @@ export class PersonFactory {
       createdAt: newDate(),
       faceAssetId: null,
       personGroupId: newUuid(),
-      isFavorite: false,
       isHidden: false,
       name: 'person',
       thumbnailPath: '/data/thumbs/person-thumbnail.jpg',

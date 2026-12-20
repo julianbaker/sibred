@@ -101,21 +101,8 @@ describe(PersonController.name, () => {
           {
             path: [],
             message:
-              'At least one of the following fields is required: name, birthDate, isHidden, isFavorite, color, featureFaceAssetId',
+              'At least one of the following fields is required: name, birthDate, isHidden, color, featureFaceAssetId',
           },
-        ]),
-      );
-    });
-
-    it(`should require isFavorite to be a boolean`, async () => {
-      const { status, body } = await request(ctx.getHttpServer())
-        .put(`/people/${factory.uuid()}`)
-        .send({ isFavorite: 'invalid' })
-        .set('Authorization', `Bearer token`);
-      expect(status).toBe(400);
-      expect(body).toEqual(
-        errorDto.validationError([
-          { path: ['isFavorite'], message: 'Invalid input: expected boolean, received string' },
         ]),
       );
     });

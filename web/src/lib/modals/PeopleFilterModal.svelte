@@ -12,7 +12,6 @@
 
   let { filter, onClose }: Props = $props();
 
-  let isFavorite = $state(untrack(() => filter.isFavorite));
   let isHidden = $state(untrack(() => filter.isHidden));
 
   const cycle = (value?: boolean) => {
@@ -32,26 +31,16 @@
   };
 
   const onReset = () => {
-    isFavorite = undefined;
     isHidden = undefined;
   };
 
   const onSubmit = () => {
-    onClose({ isFavorite, isHidden });
+    onClose({ isHidden });
   };
 </script>
 
 <FormModal title={$t('filters')} icon={mdiTune} {onClose} {onSubmit} size="small">
   <Stack gap={6}>
-    <div class="flex items-center justify-between gap-2">
-      <Label id="people-filter-favorite-label" for="people-filter-favorite">{$t('favorite')}</Label>
-      <Checkbox
-        id="people-filter-favorite"
-        aria-labelledby="people-filter-favorite-label"
-        bind:checked={() => isFavorite === true, () => (isFavorite = cycle(isFavorite))}
-        indeterminate={isFavorite === undefined}
-      />
-    </div>
     <div class="flex items-center justify-between gap-2">
       <Label id="people-filter-hidden-label" for="people-filter-hidden">{$t('hidden')}</Label>
       <Checkbox

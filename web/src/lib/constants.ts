@@ -47,7 +47,6 @@ export enum QueryParameter {
   ACTION = 'action',
   ASSET_ID = 'assetId',
   ID = 'id',
-  IS_FAVORITE = 'isFavorite',
   IS_HIDDEN = 'isHidden',
   IS_OPEN = 'isOpen',
   IS_SAVED = 'isSaved',

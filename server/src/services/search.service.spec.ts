@@ -37,11 +37,11 @@ describe(SearchService.name, () => {
 
       await sut.searchPerson(auth, { name, withHidden: false });
 
-      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: false });
+      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, name, { withHidden: false });
 
       await sut.searchPerson(auth, { name, withHidden: true });
 
-      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, auth.user.id, name, { withHidden: true });
+      expect(mocks.person.getByName).toHaveBeenCalledWith(familyId, name, { withHidden: true });
     });
   });
 

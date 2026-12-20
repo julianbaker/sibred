@@ -113,7 +113,7 @@ describe('cutover of a stock server that has people', () => {
   it('succeeds when the family is set up on the previous version first, and keeps the names', async () => {
     await freshDatabase();
     expect((await migrator().migrateTo(BEFORE_PEOPLE)).error).toBeUndefined();
-    const { admin } = await seedStockPeople();
+    await seedStockPeople();
 
     // on the version before this one: family-setup, then family-add-member
     const { sut } = newMediumService(FamilyService, {
@@ -139,7 +139,6 @@ describe('cutover of a stock server that has people', () => {
       { name: 'Mom', birthDate: '1960-01-01', isHidden: false },
       { name: 'Shy', birthDate: null, isHidden: true },
     ]);
-    expect(await db.selectFrom('family_person_favorite').select('userId').execute()).toEqual([{ userId: admin }]);
   }, 120_000);
 
   it('proceeds on a fresh server with no people at all', async () => {

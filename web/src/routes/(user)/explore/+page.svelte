@@ -1,7 +1,6 @@
 <script lang="ts">
   import OnEvents from '#lib/components/OnEvents.svelte';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
-  import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import MemoryCard from '#lib/components/memories/MemoryCard.svelte';
   import EmptyPlaceholder from '#lib/components/shared-components/EmptyPlaceholder.svelte';
@@ -90,7 +89,6 @@
                   altText={person.name}
                   widthStyle="100%"
                 />
-                <PersonIndicator {person} />
               </div>
               <p class="mt-2 text-sm font-medium text-ellipsis dark:text-white">{person.name}</p>
             </a>

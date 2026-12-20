@@ -77,7 +77,6 @@ export type SearchFilter = {
 };
 
 export type PeopleFilter = {
-  isFavorite?: boolean;
   isHidden?: boolean;
   name?: string;
 };

@@ -453,7 +453,11 @@ describe('FamilyPeopleOnly migration', () => {
   });
 
   it('moves every member’s star, the folded copy’s onto the kept person, without doubles', async () => {
-    const favorites = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
+    // read raw: the table was dropped by a later migration (P175), so the schema types no longer know it
+    const { rows: favorites } = await sql<{
+      userId: string;
+      personGroupId: string;
+    }>`select "userId", "personGroupId" from "family_person_favorite"`.execute(db);
     const key = (userId: string, personGroupId: string) => `${userId}/${personGroupId}`;
     expect(favorites.map((row) => key(row.userId, row.personGroupId)).toSorted()).toEqual(
       [

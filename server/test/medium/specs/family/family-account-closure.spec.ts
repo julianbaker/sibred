@@ -215,7 +215,6 @@ const newFamily = async (s: Setup) => {
     permissions: [Permission.All],
   });
   await defaultDatabase.insertInto('family_asset_favorite').values({ userId: leaver.id, assetId: asset.id }).execute();
-  await s.ctx.newPersonFavorite({ userId: leaver.id, personGroupId: person.personGroupId });
   await defaultDatabase
     .insertInto('user_metadata')
     .values({ userId: leaver.id, key: UserMetadataKey.Preferences, value: { memories: { enabled: false } } as never })
@@ -264,10 +263,8 @@ const ageDeletion = (userId: string) =>
 const account = (userId: string) =>
   defaultDatabase.selectFrom('user').selectAll().where('id', '=', userId).executeTakeFirstOrThrow();
 
-const count = async (
-  table: 'session' | 'api_key' | 'user_metadata' | 'family_asset_favorite' | 'family_person_favorite',
-  userId: string,
-) => (await defaultDatabase.selectFrom(table).select('userId').where('userId', '=', userId).execute()).length;
+const count = async (table: 'session' | 'api_key' | 'user_metadata' | 'family_asset_favorite', userId: string) =>
+  (await defaultDatabase.selectFrom(table).select('userId').where('userId', '=', userId).execute()).length;
 
 const canRead = async (s: Setup, auth: ReturnType<typeof factory.auth>, assetId: string) =>
   (await checkAccess(s.access, { auth, permission: Permission.AssetRead, ids: [assetId] })).has(assetId);
@@ -354,13 +351,7 @@ describe('Delete Account closes the account after the delay and keeps the upload
 
     await deleteAccountAndWait(s, f);
 
-    for (const table of [
-      'session',
-      'api_key',
-      'user_metadata',
-      'family_asset_favorite',
-      'family_person_favorite',
-    ] as const) {
+    for (const table of ['session', 'api_key', 'user_metadata', 'family_asset_favorite'] as const) {
       expect(await count(table, f.leaver.id)).toBe(0);
     }
     expect(

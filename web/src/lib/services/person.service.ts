@@ -4,14 +4,7 @@ import { handleError } from '#lib/utils/handle-error.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
 import { updatePerson, type AssetResponseDto, type PersonResponseDto, type PersonUpdateDto } from '@immich/sdk';
 import { modalManager, toastManager, type ActionItem } from '@immich/ui';
-import {
-  mdiEyeOffOutline,
-  mdiEyeOutline,
-  mdiFaceManProfile,
-  mdiHeartMinusOutline,
-  mdiHeartOutline,
-  mdiPencilOutline,
-} from '@mdi/js';
+import { mdiEyeOffOutline, mdiEyeOutline, mdiFaceManProfile, mdiPencilOutline } from '@mdi/js';
 import type { MessageFormatter } from 'svelte-i18n';
 
 export const getPersonActions = ($t: MessageFormatter, person: PersonResponseDto) => {
@@ -20,22 +13,6 @@ export const getPersonActions = ($t: MessageFormatter, person: PersonResponseDto
     icon: mdiPencilOutline,
     onAction: () => modalManager.show(PersonEditModal, { person }),
     shortcuts: { key: 'e' },
-  };
-
-  const Favorite: ActionItem = {
-    title: $t('to_favorite'),
-    icon: mdiHeartOutline,
-    $if: () => !person.isFavorite,
-    onAction: () => handleFavoritePerson(person),
-    shortcuts: { key: 'f' },
-  };
-
-  const Unfavorite: ActionItem = {
-    title: $t('unfavorite'),
-    icon: mdiHeartMinusOutline,
-    $if: () => !!person.isFavorite,
-    onAction: () => handleUnfavoritePerson(person),
-    shortcuts: { key: 'f' },
   };
 
   const HidePerson: ActionItem = {
@@ -54,7 +31,7 @@ export const getPersonActions = ($t: MessageFormatter, person: PersonResponseDto
     shortcuts: { key: 'h' },
   };
 
-  return { Edit, Favorite, Unfavorite, HidePerson, ShowPerson };
+  return { Edit, HidePerson, ShowPerson };
 };
 
 export const getPersonAssetActions = ($t: MessageFormatter, person: PersonResponseDto, asset: AssetResponseDto) => {
@@ -65,30 +42,6 @@ export const getPersonAssetActions = ($t: MessageFormatter, person: PersonRespon
   };
 
   return { SetFeaturedPhoto };
-};
-
-const handleFavoritePerson = async (person: { id: string }) => {
-  const $t = await getFormatter();
-
-  try {
-    const response = await updatePerson({ id: person.id, personUpdateDto: { isFavorite: true } });
-    eventManager.emit('PersonUpdate', response);
-    toastManager.primary($t('added_to_favorites'));
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: false } }));
-  }
-};
-
-const handleUnfavoritePerson = async (person: { id: string }) => {
-  const $t = await getFormatter();
-
-  try {
-    const response = await updatePerson({ id: person.id, personUpdateDto: { isFavorite: false } });
-    eventManager.emit('PersonUpdate', response);
-    toastManager.primary($t('removed_from_favorites'));
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: false } }));
-  }
 };
 
 const handleHidePerson = async (person: { id: string }) => {

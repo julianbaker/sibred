@@ -199,8 +199,7 @@ select
               "family_person"."thumbnailPath",
               "family_person"."isHidden",
               "family_person"."color",
-              "family_person"."faceAssetId",
-              false as "isFavorite"
+              "family_person"."faceAssetId"
             from
               "family_person"
             where
@@ -264,8 +263,7 @@ select
               "family_person"."thumbnailPath",
               "family_person"."isHidden",
               "family_person"."color",
-              "family_person"."faceAssetId",
-              false as "isFavorite"
+              "family_person"."faceAssetId"
             from
               "family_person"
             where

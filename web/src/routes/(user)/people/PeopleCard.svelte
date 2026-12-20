@@ -1,6 +1,5 @@
 <script lang="ts">
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
-  import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
   import { Route } from '#lib/route.ts';
   import { getPersonActions } from '#lib/services/person.service.ts';
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
@@ -16,7 +15,7 @@
 
   let { person, onMergePeople }: Props = $props();
 
-  const { Edit, HidePerson, Favorite, Unfavorite } = $derived(getPersonActions($t, person));
+  const { Edit, HidePerson } = $derived(getPersonActions($t, person));
 
   const items = $derived([
     Edit,
@@ -26,8 +25,6 @@
       title: $t('merge_people'),
       onAction: onMergePeople,
     },
-    Favorite,
-    Unfavorite,
   ]);
 </script>
 
@@ -43,7 +40,6 @@
         circle
         preload={false}
       />
-      <PersonIndicator {person} />
     </div>
 
     <div class="absolute inset-e-2 top-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100">

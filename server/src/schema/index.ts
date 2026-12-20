@@ -10,7 +10,6 @@ import { FamilyInviteUseTable } from 'src/family/schema/family-invite-use.table.
 import { FamilyInviteTable } from 'src/family/schema/family-invite.table.js';
 import { FamilyMemberTable } from 'src/family/schema/family-member.table.js';
 import { FamilyPendingFileDeletionTable } from 'src/family/schema/family-pending-file-deletion.table.js';
-import { FamilyPersonFavoriteTable } from 'src/family/schema/family-person-favorite.table.js';
 import { FamilyPersonFoldReportTable } from 'src/family/schema/family-person-fold-report.table.js';
 import { FamilyPersonTable } from 'src/family/schema/family-person.table.js';
 import { FamilyPetScanTable } from 'src/family/schema/family-pet-scan.table.js';
@@ -144,7 +143,6 @@ export class ImmichDatabase {
     FamilyInviteUseTable,
     FamilyInviteRequestTable,
     FamilyPersonTable,
-    FamilyPersonFavoriteTable,
     FamilyPersonFoldReportTable,
     FamilyPetScanTable,
     FamilyRelationTable,
@@ -297,7 +295,6 @@ export interface DB {
   family_invite_use: FamilyInviteUseTable;
   family_invite_request: FamilyInviteRequestTable;
   family_person: FamilyPersonTable;
-  family_person_favorite: FamilyPersonFavoriteTable;
   family_person_fold_report: FamilyPersonFoldReportTable;
   family_pet_scan: FamilyPetScanTable;
   family_relation: FamilyRelationTable;

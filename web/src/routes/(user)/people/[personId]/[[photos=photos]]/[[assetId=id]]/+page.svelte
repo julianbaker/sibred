@@ -5,7 +5,6 @@
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
-  import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
   import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
@@ -313,7 +312,7 @@
     await updateAssetCount();
   };
 
-  const { Edit, Favorite, Unfavorite, HidePerson, ShowPerson } = $derived(getPersonActions($t, person));
+  const { Edit, HidePerson, ShowPerson } = $derived(getPersonActions($t, person));
   const SelectFeaturePhoto: ActionItem = {
     title: $t('select_featured_photo'),
     icon: mdiAccountBoxOutline,
@@ -343,7 +342,7 @@
 />
 <CommandPaletteDefaultProvider
   name={$t('person')}
-  actions={personActionsEnabled ? [SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge, Favorite, Unfavorite] : []}
+  actions={personActionsEnabled ? [SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge] : []}
 />
 
 <main
@@ -412,7 +411,6 @@
                     widthStyle="100%"
                     hidden={person.isHidden}
                   />
-                  <PersonIndicator {person} />
                 </div>
                 <div class="flex flex-col text-start text-primary">
                   <div class="flex gap-2">
@@ -541,7 +539,7 @@
         {#snippet trailing()}
           {#if !familyState.inFamily}
             <ContextMenuButton
-              items={[SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge, Favorite, Unfavorite]}
+              items={[SelectFeaturePhoto, Edit, HidePerson, ShowPerson, Merge]}
               aria-label={$t('open')}
             />
           {/if}

@@ -76,7 +76,7 @@ export class AssetService extends BaseService {
     const asset = await this.assetRepository.getById(id, {
       exifInfo: true,
       owner: true,
-      faces: { person: true, viewingUserId: auth.user.id },
+      faces: { person: true },
       stack: { assets: true },
       edits: true,
       tags: true,

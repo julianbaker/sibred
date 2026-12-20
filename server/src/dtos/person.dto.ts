@@ -23,7 +23,6 @@ const PersonCreateSchema = z
       .refine((val) => !val || new Date(val) <= new Date(), { error: 'Birth date cannot be in the future' })
       .describe('Person date of birth'),
     isHidden: z.boolean().optional().describe('Person visibility (hidden)'),
-    isFavorite: z.boolean().optional().describe('Mark as favorite'),
     color: hexColor.nullable().optional().describe('Person color (hex)'),
   })
   .meta({ id: 'PersonCreateDto' });
@@ -62,7 +61,6 @@ const PersonSearchSchema = z
     closestAssetId: z.uuidv4().optional().describe('Closest asset ID for similarity search'),
     page: z.coerce.number().int().min(1).default(1).describe('Page number for pagination'),
     size: z.coerce.number().int().min(1).max(1000).default(500).describe('Number of items per page'),
-    isFavorite: stringToBool.optional().describe('Filter by favorite status'),
     isHidden: stringToBool.optional().describe('Filter by hidden status'),
     name: z.string().optional().describe('Filter by person name'),
   })
@@ -83,11 +81,6 @@ export const PersonResponseSchema = z
       .optional()
       .describe('Last update date')
       .meta(new HistoryBuilder().added('v1.107.0').stable('v2').getExtensions()),
-    isFavorite: z
-      .boolean()
-      .optional()
-      .describe('Is favorite')
-      .meta(new HistoryBuilder().added('v1.126.0').stable('v2').getExtensions()),
     color: z
       .string()
       .optional()
@@ -191,7 +184,6 @@ export function mapPerson(person: MaybeDehydrated<Person>): PersonResponseDto {
     birthDate: asDateString(person.birthDate),
     thumbnailPath: person.thumbnailPath,
     isHidden: person.isHidden,
-    isFavorite: person.isFavorite,
     color: person.color ?? undefined,
     updatedAt: asDateTimeString(person.updatedAt),
   };

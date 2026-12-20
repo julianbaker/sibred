@@ -47,14 +47,6 @@ where
     select
       1 as "one"
     from
-      "family_person_favorite"
-    where
-      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-  )
-  and not exists (
-    select
-      1 as "one"
-    from
       "asset_face"
     where
       "asset_face"."personGroupId" = "family_person"."personGroupId"
@@ -184,23 +176,14 @@ with
       "family_person"."isHidden",
       "family_person"."color",
       "family_person"."faceAssetId",
-      exists (
-        select
-          1
-        from
-          "family_person_favorite"
-        where
-          "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-          and "family_person_favorite"."userId" = $2
-      ) as "isFavorite",
       "faces"."faceCount"
     from
       "family_person"
       inner join "faces" on "faces"."personGroupId" = "family_person"."personGroupId"
     where
-      "family_person"."familyId" = $3
+      "family_person"."familyId" = $2
       and (
-        "family_person"."name" != $4
+        "family_person"."name" != $3
         or "faces"."faceCount" >= coalesce(
           (
             select
@@ -208,7 +191,7 @@ with
             from
               "user_metadata"
             where
-              "userId" = $5
+              "userId" = $4
               and "key" = 'preferences'
           ),
           3
@@ -221,19 +204,18 @@ with
     from
       "people"
     where
-      "people"."isHidden" = $6
+      "people"."isHidden" = $5
     order by
       "people"."isHidden" asc,
-      "people"."isFavorite" desc,
       "people"."name" = '',
       "people"."faceCount" desc,
       "people"."name",
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $7
+      $6
     offset
-      $8
+      $7
   )
 select
   "counts"."total",
@@ -255,7 +237,7 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $9
+          "people"."isHidden" = $8
       ) as "hidden"
     from
       "people"
@@ -304,23 +286,14 @@ with
       "family_person"."isHidden",
       "family_person"."color",
       "family_person"."faceAssetId",
-      exists (
-        select
-          1
-        from
-          "family_person_favorite"
-        where
-          "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-          and "family_person_favorite"."userId" = $2
-      ) as "isFavorite",
       "faces"."faceCount"
     from
       "family_person"
       inner join "faces" on "faces"."personGroupId" = "family_person"."personGroupId"
     where
-      "family_person"."familyId" = $3
+      "family_person"."familyId" = $2
       and (
-        "family_person"."name" != $4
+        "family_person"."name" != $3
         or "faces"."faceCount" >= coalesce(
           (
             select
@@ -328,7 +301,7 @@ with
             from
               "user_metadata"
             where
-              "userId" = $5
+              "userId" = $4
               and "key" = 'preferences'
           ),
           3
@@ -341,10 +314,9 @@ with
     from
       "people"
     where
-      "people"."isHidden" = $6
+      "people"."isHidden" = $5
     order by
       "people"."isHidden" asc,
-      "people"."isFavorite" desc,
       (
         select
           "face_search"."embedding"
@@ -368,7 +340,7 @@ with
                 from
                   "family_member"
                 where
-                  "family_member"."familyId" = $7
+                  "family_member"."familyId" = $6
               )
           )
       ) <=> (
@@ -378,8 +350,8 @@ with
           "face_search"
           inner join "family_person" as "closest" on "closest"."faceAssetId" = "face_search"."faceId"
         where
-          "closest"."personGroupId" = $8
-          and "closest"."familyId" = $9
+          "closest"."personGroupId" = $7
+          and "closest"."familyId" = $8
           and "face_search"."faceId" in (
             select
               "asset_face"."id"
@@ -396,7 +368,7 @@ with
                 from
                   "family_member"
                 where
-                  "family_member"."familyId" = $10
+                  "family_member"."familyId" = $9
               )
           )
       ),
@@ -406,9 +378,9 @@ with
       "people"."createdAt",
       "people"."personGroupId"
     limit
-      $11
+      $10
     offset
-      $12
+      $11
   )
 select
   "counts"."total",
@@ -430,7 +402,7 @@ from
       count(*) as "total",
       count(*) filter (
         where
-          "people"."isHidden" = $13
+          "people"."isHidden" = $12
       ) as "hidden"
     from
       "people"
@@ -456,16 +428,7 @@ select
           "family_person"."thumbnailPath",
           "family_person"."isHidden",
           "family_person"."color",
-          "family_person"."faceAssetId",
-          exists (
-            select
-              1
-            from
-              "family_person_favorite"
-            where
-              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-              and "family_person_favorite"."userId" = $1
-          ) as "isFavorite"
+          "family_person"."faceAssetId"
         from
           "family_person"
         where
@@ -475,9 +438,9 @@ select
 from
   "asset_face"
 where
-  "asset_face"."assetId" = $2
+  "asset_face"."assetId" = $1
   and "asset_face"."deletedAt" is null
-  and "asset_face"."isVisible" = $3
+  and "asset_face"."isVisible" = $2
 order by
   "asset_face"."boundingBoxX1" asc
 
@@ -501,16 +464,7 @@ select
           "family_person"."thumbnailPath",
           "family_person"."isHidden",
           "family_person"."color",
-          "family_person"."faceAssetId",
-          exists (
-            select
-              1
-            from
-              "family_person_favorite"
-            where
-              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-              and "family_person_favorite"."userId" = $1
-          ) as "isFavorite"
+          "family_person"."faceAssetId"
         from
           "family_person"
         where
@@ -520,7 +474,7 @@ select
 from
   "asset_face"
 where
-  "asset_face"."id" = $2
+  "asset_face"."id" = $1
   and "asset_face"."deletedAt" is null
 
 -- PersonRepository.getFacePersonGroupId
@@ -720,20 +674,11 @@ select
   "family_person"."thumbnailPath",
   "family_person"."isHidden",
   "family_person"."color",
-  "family_person"."faceAssetId",
-  exists (
-    select
-      1
-    from
-      "family_person_favorite"
-    where
-      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-      and "family_person_favorite"."userId" = $1
-  ) as "isFavorite"
+  "family_person"."faceAssetId"
 from
   "family_person"
 where
-  "family_person"."personGroupId" = $2
+  "family_person"."personGroupId" = $1
 
 -- PersonRepository.getThumbnailPath
 select
@@ -804,7 +749,7 @@ where
   "family_person"."personGroupId" = $1
   and "family_person"."faceAssetId" = $2
 for update
-commit
+rollback
 
 -- PersonRepository.getByName
 select
@@ -819,30 +764,21 @@ select
   "family_person"."thumbnailPath",
   "family_person"."isHidden",
   "family_person"."color",
-  "family_person"."faceAssetId",
-  exists (
-    select
-      1
-    from
-      "family_person_favorite"
-    where
-      "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-      and "family_person_favorite"."userId" = $1
-  ) as "isFavorite"
+  "family_person"."faceAssetId"
 from
   "family_person"
 where
-  "family_person"."familyId" = $2
+  "family_person"."familyId" = $1
   and f_unaccent ("family_person"."name") %> (
     select
-      f_unaccent ($3)
+      f_unaccent ($2)
     where
       set_config('pg_trgm.word_similarity_threshold', '0.5', true) is not null
   )
 order by
-  f_unaccent ("family_person"."name") <->>> f_unaccent ($4)
+  f_unaccent ("family_person"."name") <->>> f_unaccent ($3)
 limit
-  $5
+  $4
 
 -- PersonRepository.getDistinctNames
 select distinct
@@ -910,13 +846,6 @@ from
       1
   ) as "dummy"
 
--- PersonRepository.setFavorite
-insert into
-  "family_person_favorite" ("userId", "personGroupId")
-values
-  ($1, $2)
-on conflict do nothing
-
 -- PersonRepository.getFacesByIds
 select
   "asset_face".*,
@@ -937,16 +866,7 @@ select
           "family_person"."thumbnailPath",
           "family_person"."isHidden",
           "family_person"."color",
-          "family_person"."faceAssetId",
-          exists (
-            select
-              1
-            from
-              "family_person_favorite"
-            where
-              "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-              and "family_person_favorite"."userId" = $1
-          ) as "isFavorite"
+          "family_person"."faceAssetId"
         from
           "family_person"
         where
@@ -956,8 +876,82 @@ select
 from
   "asset_face"
 where
-  "asset_face"."assetId" in ($2)
-  and "asset_face"."personGroupId" in ($3)
+  "asset_face"."assetId" in (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    $7,
+    $8,
+    $9,
+    $10,
+    $11,
+    $12,
+    $13,
+    $14,
+    $15,
+    $16,
+    $17,
+    $18,
+    $19,
+    $20,
+    $21,
+    $22,
+    $23,
+    $24,
+    $25,
+    $26,
+    $27,
+    $28,
+    $29,
+    $30,
+    $31,
+    $32,
+    $33,
+    $34,
+    $35,
+    $36
+  )
+  and "asset_face"."personGroupId" in (
+    $37,
+    $38,
+    $39,
+    $40,
+    $41,
+    $42,
+    $43,
+    $44,
+    $45,
+    $46,
+    $47,
+    $48,
+    $49,
+    $50,
+    $51,
+    $52,
+    $53,
+    $54,
+    $55,
+    $56,
+    $57,
+    $58,
+    $59,
+    $60,
+    $61,
+    $62,
+    $63,
+    $64,
+    $65,
+    $66,
+    $67,
+    $68,
+    $69,
+    $70,
+    $71,
+    $72
+  )
   and "asset_face"."deletedAt" is null
 
 -- PersonRepository.getLatestFaceDate

@@ -117,16 +117,16 @@ describe(PersonService.name, () => {
       await expect(sut.getById(auth, 'unknown')).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('should get a person by id, with the star of the one asking', async () => {
+    it('should get a person by id', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ isFavorite: true });
+      const person = PersonFactory.create();
       allowPeople(person.personGroupId);
       mocks.person.getByGroupId.mockResolvedValue(person);
 
       await expect(sut.getById(auth, person.personGroupId)).resolves.toEqual(
-        expect.objectContaining({ id: person.personGroupId, isFavorite: true }),
+        expect.objectContaining({ id: person.personGroupId }),
       );
-      expect(mocks.person.getByGroupId).toHaveBeenCalledWith(person.personGroupId, auth.user.id);
+      expect(mocks.person.getByGroupId).toHaveBeenCalledWith(person.personGroupId);
     });
   });
 
@@ -185,18 +185,6 @@ describe(PersonService.name, () => {
       expect(mocks.family.updateFamilyPersonChecked).not.toHaveBeenCalled();
     });
 
-    it('should still star a person: stars are personal', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ isFavorite: true });
-      allowPeople(person.personGroupId);
-      mocks.person.getByGroupId.mockResolvedValue(person);
-
-      await expect(sut.update(auth, person.personGroupId, { isFavorite: true })).resolves.toEqual(
-        expect.objectContaining({ isFavorite: true }),
-      );
-      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
-    });
-
     it('should not create people, merge, or reassign faces', async () => {
       const auth = AuthFactory.create();
       await expect(sut.create(auth, { name: 'New' })).rejects.toBeInstanceOf(ForbiddenException);
@@ -251,20 +239,6 @@ describe(PersonService.name, () => {
       await expect(sut.update(auth, person.personGroupId, { color: '#000' })).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(mocks.person.update).not.toHaveBeenCalled();
-    });
-
-    it('should star a person for the one asking only', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ isFavorite: true });
-      allowPeople(person.personGroupId);
-      mocks.person.getByGroupId.mockResolvedValue(person);
-
-      await expect(sut.update(auth, person.personGroupId, { isFavorite: true })).resolves.toEqual(
-        expect.objectContaining({ isFavorite: true }),
-      );
-
-      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
       expect(mocks.person.update).not.toHaveBeenCalled();
     });
 
@@ -591,18 +565,6 @@ describe(PersonService.name, () => {
         FAMILY_ID,
         expect.objectContaining({ name: 'New', updatedById: auth.user.id }),
       );
-      expect(mocks.person.setFavorite).not.toHaveBeenCalled();
-    });
-
-    it('should star a new person for the creator only when asked to', async () => {
-      const auth = AuthFactory.create();
-      const person = PersonFactory.create({ isFavorite: true });
-      mocks.person.createPerson.mockResolvedValue(person.personGroupId);
-      mocks.person.getByGroupId.mockResolvedValue(person);
-
-      await sut.create(auth, { isFavorite: true });
-
-      expect(mocks.person.setFavorite).toHaveBeenCalledWith(auth.user.id, person.personGroupId, true);
     });
   });
 

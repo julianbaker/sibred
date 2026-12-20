@@ -331,7 +331,7 @@ describe('pet or person: one rule', () => {
 });
 
 describe('a forced rebuild of the people', () => {
-  it('keeps an unnamed person who is starred, hidden or has a color, and removes the rest', async () => {
+  it('keeps an unnamed person who is hidden or has a color, and removes the rest', async () => {
     const { sut, ctx } = setup(PersonService);
     (ctx.getMock(StorageRepository) as unknown as { unlink: ReturnType<typeof vi.fn> }).unlink.mockResolvedValue(
       void 0,
@@ -339,13 +339,11 @@ describe('a forced rebuild of the people', () => {
     (ctx.getMock(StorageRepository) as unknown as { crawl: ReturnType<typeof vi.fn> }).crawl.mockResolvedValue([]);
     const { familyId, admin } = await newFamily(ctx);
     const repo = ctx.get(PersonRepository);
-    const starred = await repo.createPerson(familyId, {});
     const hidden = await repo.createPerson(familyId, { isHidden: true });
     const colored = await repo.createPerson(familyId, {});
     const plain = await repo.createPerson(familyId, {});
     await repo.update(colored, { color: 'red' } as never);
-    await repo.setFavorite(admin.id, starred, true);
-    for (const id of [starred, hidden, colored, plain]) {
+    for (const id of [hidden, colored, plain]) {
       await addFace(ctx, { ownerId: admin.id, personGroupId: id });
     }
 
@@ -355,15 +353,7 @@ describe('a forced rebuild of the people', () => {
     const left = (await db.selectFrom('family_person').select('personGroupId').execute()).map(
       (row) => row.personGroupId,
     );
-    expect(left.toSorted()).toEqual([starred, hidden, colored].toSorted());
-    // the star survived with the person
-    expect(
-      await db
-        .selectFrom('family_person_favorite')
-        .select('personGroupId')
-        .where('personGroupId', '=', starred)
-        .execute(),
-    ).toHaveLength(1);
+    expect(left.toSorted()).toEqual([hidden, colored].toSorted());
   });
 });
 
@@ -602,60 +592,25 @@ describe('person pictures nothing points to', () => {
 });
 
 describe('a forced rebuild against a concurrent edit', () => {
-  it('keeps a person who was named or starred after the candidates were listed', async () => {
+  it('keeps a person who was named after the candidates were listed', async () => {
     const { ctx } = setup(PersonService);
-    const { familyId, admin } = await newFamily(ctx);
+    const { familyId } = await newFamily(ctx);
     const repo = ctx.get(PersonRepository);
     const named = await repo.createPerson(familyId, {});
-    const starred = await repo.createPerson(familyId, {});
     const plain = await repo.createPerson(familyId, {});
     const candidates = (await repo.getAllWithoutFaces()).map((row) => row.personGroupId);
-    expect(candidates).toEqual(expect.arrayContaining([named, starred, plain]));
+    expect(candidates).toEqual(expect.arrayContaining([named, plain]));
 
     await repo.update(named, { name: 'Now Named' });
-    await repo.setFavorite(admin.id, starred, true);
     const deleted = await repo.delete(candidates, { onlyUnneeded: true });
 
     expect(deleted.map((row) => row.personGroupId)).toContain(plain);
     expect(deleted.map((row) => row.personGroupId)).not.toContain(named);
-    expect(deleted.map((row) => row.personGroupId)).not.toContain(starred);
     const left = (await db.selectFrom('family_person').select('personGroupId').execute()).map(
       (row) => row.personGroupId,
     );
-    expect(left).toEqual(expect.arrayContaining([named, starred]));
+    expect(left).toEqual(expect.arrayContaining([named]));
     expect(left).not.toContain(plain);
-  });
-  it('waits for a star that is being added and then keeps the person', async () => {
-    const { ctx } = setup(PersonService);
-    const { familyId, admin } = await newFamily(ctx);
-    const repo = ctx.get(PersonRepository);
-    const person = await repo.createPerson(familyId, {});
-
-    // the star is written but not yet committed when the cleanup starts
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let written!: () => void;
-    const inserted = new Promise<void>((resolve) => (written = resolve));
-    const starring = db.transaction().execute(async (trx) => {
-      await trx.insertInto('family_person_favorite').values({ userId: admin.id, personGroupId: person }).execute();
-      written();
-      await gate;
-    });
-    await inserted;
-
-    const cleaning = repo.delete([person], { onlyUnneeded: true });
-    // the cleanup is blocked on the star's lock; give it time to get there, then let the star commit
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    release();
-    await starring;
-
-    expect(await cleaning).toEqual([]);
-    const left = await db
-      .selectFrom('family_person')
-      .select('personGroupId')
-      .where('personGroupId', '=', person)
-      .executeTakeFirst();
-    expect(left).toBeDefined();
   });
   it('a delete waits for a relation being added and then refuses', async () => {
     const { ctx } = setup(PersonService);
@@ -691,34 +646,6 @@ describe('a forced rebuild against a concurrent edit', () => {
     ).toHaveLength(1);
   });
 
-  it('a merge waits for a star being added to a source and carries it to the target', async () => {
-    const { ctx } = setup(PersonService);
-    const { familyId, admin } = await newFamily(ctx);
-    const repo = ctx.get(PersonRepository);
-    const family = ctx.get(FamilyRepository);
-    const target = await repo.createPerson(familyId, { name: 'Amy' });
-    const source = await repo.createPerson(familyId, { name: 'Amy B' });
-
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    let written!: () => void;
-    const inserted = new Promise<void>((resolve) => (written = resolve));
-    const starring = db.transaction().execute(async (trx) => {
-      await trx.insertInto('family_person_favorite').values({ userId: admin.id, personGroupId: source }).execute();
-      written();
-      await gate;
-    });
-    await inserted;
-
-    const merging = family.mergeFamilyPeople(familyId, target, [source], () => ({ values: {}, relations: [] }));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    release();
-    await starring;
-    expect((await merging).mergedIds).toEqual([source]);
-
-    const stars = await db.selectFrom('family_person_favorite').select(['userId', 'personGroupId']).execute();
-    expect(stars).toEqual([{ userId: admin.id, personGroupId: target }]);
-  });
   it('a merge and a face being moved to the target do not deadlock', async () => {
     const { ctx } = setup(PersonService);
     const { familyId, admin } = await newFamily(ctx);

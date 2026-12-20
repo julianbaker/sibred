@@ -411,10 +411,6 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
     return { person: result, result };
   }
 
-  async newPersonFavorite(dto: { userId: string; personGroupId: string }) {
-    await this.database.insertInto('family_person_favorite').values(dto).execute();
-  }
-
   async newSession(dto: Partial<Insertable<SessionTable>> & { userId: string }) {
     const session = mediumFactory.sessionInsert(dto);
     const result = await this.get(SessionRepository).create(session);

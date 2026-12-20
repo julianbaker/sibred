@@ -294,11 +294,8 @@ const stockBirthDate = sql<
   string | null
 >`case when length("family_person"."birthDate") = 10 then "family_person"."birthDate" end`;
 
-/**
-The columns of a person as the stock screens know them, read from the family's one record. `isFavorite` is the
-viewer's own star; without a viewer nobody has starred anyone.
-*/
-export const personColumns = (viewingUserId?: string) =>
+/** The columns of a person as the stock screens know them, read from the family's one record. */
+export const personColumns = () =>
   [
     'family_person.personGroupId',
     'family_person.createdAt',
@@ -310,23 +307,14 @@ export const personColumns = (viewingUserId?: string) =>
     'family_person.isHidden',
     'family_person.color',
     'family_person.faceAssetId',
-    viewingUserId
-      ? sql<boolean>`exists (
-          select 1 from "family_person_favorite"
-          where "family_person_favorite"."personGroupId" = "family_person"."personGroupId"
-            and "family_person_favorite"."userId" = ${viewingUserId}
-        )`.as('isFavorite')
-      : sql<boolean>`false`.as('isFavorite'),
   ] as const;
 
 export type WithFacesAndPeopleOptions = {
-  /** whose stars to show (starring is personal; the rest of a person is the family's) */
-  viewingUserId?: string;
   withHidden?: boolean;
   withDeletedFace?: boolean;
 };
 
-export function withFacesAndPeople({ viewingUserId, withHidden, withDeletedFace }: WithFacesAndPeopleOptions) {
+export function withFacesAndPeople({ withHidden, withDeletedFace }: WithFacesAndPeopleOptions) {
   return (eb: ExpressionBuilder<DB, 'asset'>) =>
     jsonArrayFrom(
       eb
@@ -335,7 +323,7 @@ export function withFacesAndPeople({ viewingUserId, withHidden, withDeletedFace 
           (eb) =>
             eb
               .selectFrom('family_person')
-              .select(personColumns(viewingUserId))
+              .select(personColumns())
               .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId')
               .as('person'),
           (join) => join.onTrue(),
@@ -641,9 +629,7 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
       )
       .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
       .$if(!!options.withExif, withExifInner)
-      .$if(!!(options.withFaces || options.withPeople), (qb) =>
-        qb.select(withFacesAndPeople({ viewingUserId: options.viewingUserId! })),
-      )
+      .$if(!!(options.withFaces || options.withPeople), (qb) => qb.select(withFacesAndPeople({})))
       .$if(!options.withDeleted, (qb) => qb.where('asset.deletedAt', 'is', null))
   );
 }
@@ -934,9 +920,7 @@ export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuild
       .where((eb) =>
         eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
       )
-      .$if(!!(options.withFaces || options.withPeople), (qb) =>
-        qb.select(withFacesAndPeople({ viewingUserId: scope.viewingUserId! })),
-      )
+      .$if(!!(options.withFaces || options.withPeople), (qb) => qb.select(withFacesAndPeople({})))
       .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
       .where((eb) => {
         const predicates = branchPredicates(eb, filter, scope.lockedOwnerId);

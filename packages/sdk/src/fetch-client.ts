@@ -1240,8 +1240,6 @@ export type PersonResponseDto = {
     color?: string;
     /** Person ID */
     id: string;
-    /** Is favorite */
-    isFavorite?: boolean;
     /** Is hidden */
     isHidden: boolean;
     /** Person name */
@@ -2440,8 +2438,6 @@ export type PersonCreateDto = {
     birthDate?: string | null;
     /** Person color (hex) */
     color?: string | null;
-    /** Mark as favorite */
-    isFavorite?: boolean;
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
@@ -2456,8 +2452,6 @@ export type PeopleUpdateItem = {
     featureFaceAssetId?: string;
     /** Person ID */
     id: string;
-    /** Mark as favorite */
-    isFavorite?: boolean;
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
@@ -2478,8 +2472,6 @@ export type PersonUpdateDto = {
     color?: string | null;
     /** Asset ID used for feature face thumbnail */
     featureFaceAssetId?: string;
-    /** Mark as favorite */
-    isFavorite?: boolean;
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
@@ -7079,10 +7071,9 @@ export function deletePeople({ bulkIdsDto }: {
 /**
  * Get all people
  */
-export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, size, withHidden }: {
+export function getAllPeople({ closestAssetId, closestPersonId, isHidden, name, page, size, withHidden }: {
     closestAssetId?: string;
     closestPersonId?: string;
-    isFavorite?: boolean;
     isHidden?: boolean;
     name?: string;
     page?: number;
@@ -7095,7 +7086,6 @@ export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHi
     }>(`/people${QS.query(QS.explode({
         closestAssetId,
         closestPersonId,
-        isFavorite,
         isHidden,
         name,
         page,

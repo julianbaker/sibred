@@ -42,7 +42,7 @@ export class SearchService extends BaseService {
 
   async searchPerson(auth: AuthDto, dto: SearchPeopleDto): Promise<PersonResponseDto[]> {
     const { familyId } = await requireFamilyRole(this.familyRepository, auth);
-    const people = await this.personRepository.getByName(familyId, auth.user.id, dto.name, {
+    const people = await this.personRepository.getByName(familyId, dto.name, {
       withHidden: dto.withHidden,
     });
     return people.map((person) => mapPerson(person));
@@ -61,14 +61,12 @@ export class SearchService extends BaseService {
     const cities = await this.assetRepository.getAssetIdByCity(userIds, options);
     const cityAssets = await this.assetRepository.getByIdsWithAllRelationsButStacks(
       cities.items.map(({ data }) => data),
-      auth.user.id,
     );
     const cityItems = cityAssets.map((asset) => ({ value: asset.exifInfo!.city!, data: mapAsset(asset, { auth }) }));
 
     const recents = await this.assetRepository.getRecentlyCreatedAssetIds(userIds, options.maxFields);
     const recentAssets = await this.assetRepository.getByIdsWithAllRelationsButStacks(
       recents.items.map((item) => item.data),
-      auth.user.id,
     );
     const recentItems = recentAssets.map((asset) => ({
       value: asset.createdAt.toISOString(),

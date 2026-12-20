@@ -1243,7 +1243,6 @@ export class FamilyRepository {
       await trx.deleteFrom('auth_challenge').where('userId', '=', userId).execute();
       await trx.deleteFrom('user_metadata').where('userId', '=', userId).execute();
       await trx.deleteFrom('family_asset_favorite').where('userId', '=', userId).execute();
-      await trx.deleteFrom('family_person_favorite').where('userId', '=', userId).execute();
       await trx.deleteFrom('family_app_login_code').where('userId', '=', userId).execute();
       await trx.deleteFrom('memory').where('ownerId', '=', userId).execute();
       await trx.deleteFrom('shared_link').where('userId', '=', userId).execute();
@@ -2688,17 +2687,6 @@ export class FamilyRepository {
         .updateTable('asset_face')
         .set({ personGroupId: targetId })
         .where('personGroupId', '=', anyUuid(mergedIds))
-        .execute();
-      await trx
-        .insertInto('family_person_favorite')
-        .columns(['userId', 'personGroupId'])
-        .expression((eb) =>
-          eb
-            .selectFrom('family_person_favorite')
-            .select(['family_person_favorite.userId', sql.val(targetId).as('personGroupId')])
-            .where('family_person_favorite.personGroupId', '=', anyUuid(mergedIds)),
-        )
-        .onConflict((oc) => oc.doNothing())
         .execute();
       // an invite link that was for a merged person is now for the person they became
       await trx

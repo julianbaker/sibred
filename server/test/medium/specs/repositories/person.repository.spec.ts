@@ -175,34 +175,6 @@ describe(PersonRepository.name, () => {
       }
     });
 
-    it('stars a person for one member only, and lists their stars first', async () => {
-      const { ctx, sut } = setup();
-      const { familyId, users } = await newFamily(ctx);
-      const [first, second] = [
-        await sut.createPerson(familyId, { name: 'Ann' }),
-        await sut.createPerson(familyId, { name: 'Zed' }),
-      ];
-      await addFaces(ctx, users[0].id, first);
-      await addFaces(ctx, users[0].id, second);
-      await sut.setFavorite(users[1].id, second, true);
-
-      const mine = await listFor(sut, familyId, users[0].id);
-      const theirs = await listFor(sut, familyId, users[1].id);
-
-      expect(mine.map((item) => [item.name, item.isFavorite])).toEqual([
-        ['Ann', false],
-        ['Zed', false],
-      ]);
-      expect(theirs.map((item) => [item.name, item.isFavorite])).toEqual([
-        ['Zed', true],
-        ['Ann', false],
-      ]);
-      expect((await listFor(sut, familyId, users[1].id, { isFavorite: true })).map((item) => item.name)).toEqual([
-        'Zed',
-      ]);
-      expect(await listFor(sut, familyId, users[0].id, { isFavorite: true })).toEqual([]);
-    });
-
     it('finds people by name', async () => {
       const { ctx, sut } = setup();
       const { familyId, users } = await newFamily(ctx);
@@ -218,27 +190,14 @@ describe(PersonRepository.name, () => {
   });
 
   describe('getByGroupId', () => {
-    it("shows the viewer's own star", async () => {
-      const { ctx, sut } = setup();
-      const { familyId, users } = await newFamily(ctx);
-      const personGroupId = await sut.createPerson(familyId, { name: 'Amy' });
-      await sut.setFavorite(users[0].id, personGroupId, true);
-
-      expect((await sut.getByGroupId(personGroupId, users[0].id))?.isFavorite).toBe(true);
-      expect((await sut.getByGroupId(personGroupId, users[1].id))?.isFavorite).toBe(false);
-
-      await sut.setFavorite(users[0].id, personGroupId, false);
-      expect((await sut.getByGroupId(personGroupId, users[0].id))?.isFavorite).toBe(false);
-    });
-
     it('shows a birth date known only to the year or month as none', async () => {
       const { ctx, sut } = setup();
-      const { familyId, users } = await newFamily(ctx);
+      const { familyId } = await newFamily(ctx);
       const partial = await sut.createPerson(familyId, { name: 'Year only', birthDate: '1960' });
       const whole = await sut.createPerson(familyId, { name: 'Whole', birthDate: '1960-02-20' });
 
-      expect((await sut.getByGroupId(partial, users[0].id))?.birthDate).toBeNull();
-      expect((await sut.getByGroupId(whole, users[0].id))?.birthDate).toBe('1960-02-20');
+      expect((await sut.getByGroupId(partial))?.birthDate).toBeNull();
+      expect((await sut.getByGroupId(whole))?.birthDate).toBe('1960-02-20');
     });
   });
 
@@ -250,9 +209,9 @@ describe(PersonRepository.name, () => {
       await sut.createPerson(family.familyId, { name: 'Amy Hidden', isHidden: true });
       await sut.createPerson(other.familyId, { name: 'Amy Elsewhere' });
 
-      const found = await sut.getByName(family.familyId, family.users[0].id, 'amy', { withHidden: false });
+      const found = await sut.getByName(family.familyId, 'amy', { withHidden: false });
       expect(found.map((person) => person.personGroupId)).toEqual([visible]);
-      const all = await sut.getByName(family.familyId, family.users[0].id, 'amy', { withHidden: true });
+      const all = await sut.getByName(family.familyId, 'amy', { withHidden: true });
       expect(all).toHaveLength(2);
       const names = await sut.getDistinctNames(family.familyId, { withHidden: true });
       expect(names.map((item) => item.name).sort()).toEqual(['Amy', 'Amy Hidden']);
@@ -290,10 +249,9 @@ describe(PersonRepository.name, () => {
   describe('delete', () => {
     it('deletes the person group with the person, and returns their thumbnail path', async () => {
       const { ctx, sut } = setup();
-      const { familyId, users } = await newFamily(ctx);
+      const { familyId } = await newFamily(ctx);
       const personGroupId = await sut.createPerson(familyId, { name: 'Amy' });
       await sut.update(personGroupId, { thumbnailPath: '/data/thumbs/people/am/y.jpeg' });
-      await sut.setFavorite(users[0].id, personGroupId, true);
 
       await expect(sut.delete([personGroupId])).resolves.toEqual([
         { personGroupId, thumbnailPath: '/data/thumbs/people/am/y.jpeg' },
@@ -306,13 +264,6 @@ describe(PersonRepository.name, () => {
         await ctx.database
           .selectFrom('family_person')
           .select('personGroupId')
-          .where('personGroupId', '=', personGroupId)
-          .execute(),
-      ).toEqual([]);
-      expect(
-        await ctx.database
-          .selectFrom('family_person_favorite')
-          .select('userId')
           .where('personGroupId', '=', personGroupId)
           .execute(),
       ).toEqual([]);
@@ -657,7 +608,6 @@ describe(PersonRepository.name, () => {
       await expect(listFor(sut, familyId, users[0].id)).resolves.toHaveLength(2);
       await expect(count()).resolves.toEqual({ total: 3, hidden: 1 });
       await expect(count({ name: 'alice' })).resolves.toEqual({ total: 1, hidden: 0 });
-      await expect(count({ isFavorite: true })).resolves.toEqual({ total: 0, hidden: 0 });
       const { items, total } = await sut.getAllForFamily({ take: 10, skip: 10 }, users[0].id, {
         familyId,
         withHidden: false,

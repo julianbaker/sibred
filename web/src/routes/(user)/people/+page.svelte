@@ -164,10 +164,7 @@
     }
 
     const url = new URL(page.url.href);
-    for (const [key, value] of [
-      [QueryParameter.IS_FAVORITE, filter.isFavorite],
-      [QueryParameter.IS_HIDDEN, filter.isHidden],
-    ] as const) {
+    for (const [key, value] of [[QueryParameter.IS_HIDDEN, filter.isHidden]] as const) {
       if (value === undefined) {
         url.searchParams.delete(key);
       } else {

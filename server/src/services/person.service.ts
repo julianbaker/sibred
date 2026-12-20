@@ -100,10 +100,9 @@ export class PersonService extends BaseService {
     const result: PersonResponseDto[] = [];
     const changeFeaturePhoto = new Set<string>();
     for (const data of dto.data) {
-      const faces = await this.personRepository.getFacesByIds(
-        [{ personGroupId: data.personId, assetId: data.assetId }],
-        { viewingUserId: auth.user.id },
-      );
+      const faces = await this.personRepository.getFacesByIds([
+        { personGroupId: data.personId, assetId: data.assetId },
+      ]);
 
       for (const face of faces) {
         const ids = await this.checkAccess({ auth, permission: Permission.PersonCreate, ids: [face.id] });
@@ -133,7 +132,7 @@ export class PersonService extends BaseService {
     const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
     await this.requirePersonAccess({ auth, permission: Permission.PersonUpdate, ids: [personGroupId] });
     await this.requireAccess({ auth, permission: Permission.PersonCreate, ids: [dto.id] });
-    const face = await this.personRepository.getFaceById(dto.id, { viewingUserId: auth.user.id });
+    const face = await this.personRepository.getFaceById(dto.id);
     const person = await this.findOrFail(auth, personGroupId);
 
     await this.personRepository.reassignFace(face.id, person.personGroupId);
@@ -153,7 +152,7 @@ export class PersonService extends BaseService {
     // the people on a photo are the family's: only a current member (any role) sees them
     await this.requireMembership(auth);
     await this.requireAccess({ auth, permission: Permission.AssetRead, ids: [dto.id] });
-    const faces = await this.personRepository.getFaces(dto.id, { viewingUserId: auth.user.id, isVisible: true });
+    const faces = await this.personRepository.getFaces(dto.id, { isVisible: true });
     const asset = await this.assetRepository.getForFaces(dto.id);
     const assetDimensions = getDimensions(asset);
 
@@ -213,9 +212,6 @@ export class PersonService extends BaseService {
       color: dto.color,
       updatedById: auth.user.id,
     });
-    if (dto.isFavorite) {
-      await this.personRepository.setFavorite(auth.user.id, personGroupId, true);
-    }
     await this.familyRepository.addHistory({
       familyId: membership.familyId,
       userId: auth.user.id,
@@ -230,7 +226,7 @@ export class PersonService extends BaseService {
   }
 
   async update(auth: AuthDto, personGroupId: string, dto: PersonUpdateDto): Promise<PersonResponseDto> {
-    const { name, birthDate, isHidden, featureFaceAssetId: assetId, isFavorite, color } = dto;
+    const { name, birthDate, isHidden, featureFaceAssetId: assetId, color } = dto;
     // name, dates, hidden, color and cover are the family's: only Admins and Members set them, checked before
     // anything changes. Starring is each member's own, so a Viewer may star.
     const changesFamilyRecord = hasSomeDefined([name, birthDate, isHidden, color, assetId]);
@@ -276,9 +272,6 @@ export class PersonService extends BaseService {
     if (color !== undefined) {
       await this.personRepository.update(personGroupId, { color });
     }
-    if (isFavorite !== undefined) {
-      await this.personRepository.setFavorite(auth.user.id, personGroupId, isFavorite);
-    }
 
     return mapPerson(await this.findOrFail(auth, personGroupId));
   }
@@ -296,7 +289,6 @@ export class PersonService extends BaseService {
           name: person.name,
           birthDate: person.birthDate,
           featureFaceAssetId: person.featureFaceAssetId,
-          isFavorite: person.isFavorite,
           color: person.color,
         });
         results.push({ id: person.id, success: true });
@@ -712,7 +704,7 @@ export class PersonService extends BaseService {
   }
 
   private findOrFail(auth: AuthDto, personGroupId: string) {
-    return findOrFail(() => this.personRepository.getByGroupId(personGroupId, auth.user.id), 'Person');
+    return findOrFail(() => this.personRepository.getByGroupId(personGroupId), 'Person');
   }
 
   // TODO return a asset face response

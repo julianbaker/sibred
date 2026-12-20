@@ -22,7 +22,6 @@ export const load = (async ({ url }) => {
   };
 
   const filter: PeopleFilter = {
-    isFavorite: getBoolean(QueryParameter.IS_FAVORITE),
     isHidden: getBoolean(QueryParameter.IS_HIDDEN),
     name: url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) ?? undefined,
   };

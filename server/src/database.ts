@@ -244,7 +244,6 @@ export type Person = {
   personGroupId: string;
   updatedAt: Date;
   updateId: string;
-  isFavorite: boolean;
   name: string;
   /** a whole day only: a family date known to the year or month shows as none */
   birthDate: string | null;

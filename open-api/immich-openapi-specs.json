@@ -12051,15 +12051,6 @@
             }
           },
           {
-            "name": "isFavorite",
-            "required": false,
-            "in": "query",
-            "description": "Filter by favorite status",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "name": "isHidden",
             "required": false,
             "in": "query",
@@ -28771,10 +28762,6 @@
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
             "type": "string"
           },
-          "isFavorite": {
-            "description": "Mark as favorite",
-            "type": "boolean"
-          },
           "isHidden": {
             "description": "Person visibility (hidden)",
             "type": "boolean"
@@ -28971,10 +28958,6 @@
             "pattern": "^#?([0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$",
             "type": "string"
           },
-          "isFavorite": {
-            "description": "Mark as favorite",
-            "type": "boolean"
-          },
           "isHidden": {
             "description": "Person visibility (hidden)",
             "type": "boolean"
@@ -29014,21 +28997,6 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
             "type": "string"
-          },
-          "isFavorite": {
-            "description": "Is favorite",
-            "type": "boolean",
-            "x-immich-history": [
-              {
-                "version": "v1.126.0",
-                "state": "Added"
-              },
-              {
-                "version": "v2",
-                "state": "Stable"
-              }
-            ],
-            "x-immich-state": "Stable"
           },
           "isHidden": {
             "description": "Is hidden",
@@ -29101,10 +29069,6 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
             "type": "string"
-          },
-          "isFavorite": {
-            "description": "Mark as favorite",
-            "type": "boolean"
           },
           "isHidden": {
             "description": "Person visibility (hidden)",

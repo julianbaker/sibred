@@ -32,7 +32,6 @@ export interface PersonSearchOptions {
   closestFaceAssetId?: string;
   /** order by similarity to this person's face instead; takes precedence over closestFaceAssetId */
   closestPersonId?: string;
-  isFavorite?: boolean;
   isHidden?: boolean;
   name?: string;
 }
@@ -80,12 +79,7 @@ export interface GetAllFacesOptions {
 
 export type UnassignFacesOptions = DeleteFacesOptions;
 
-export type GetFacesOptions = WithPersonOptions & { isVisible?: boolean };
-
-export type WithPersonOptions = {
-  /** whose stars to show: starring a person is personal, hiding is the family's */
-  viewingUserId: string;
-};
+export type GetFacesOptions = { isVisible?: boolean };
 
 /** What a person is made of when created: the rest takes the column defaults. */
 export type NewPerson = Pick<
@@ -135,19 +129,9 @@ const withoutFaces = <O>(qb: SelectQueryBuilder<DB, 'family_person', O>) =>
     .where('family_person.kind', 'is', null)
     .where('family_person.bio', 'is', null)
     .where('family_person.linkedUserId', 'is', null)
-    // nor anything a member set: hidden, a color, or a star (deleting the person would take the star with it)
+    // nor anything a member set: hidden or a color
     .where('family_person.isHidden', '=', false)
     .where('family_person.color', 'is', null)
-    .where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('family_person_favorite')
-            .select(sql.lit(1).as('one'))
-            .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId'),
-        ),
-      ),
-    )
     .where((eb) =>
       eb.not(
         eb.exists(
@@ -176,15 +160,13 @@ const withoutFaces = <O>(qb: SelectQueryBuilder<DB, 'family_person', O>) =>
       ),
     );
 
-const withPerson = ({ viewingUserId }: WithPersonOptions) => {
-  return (eb: ExpressionBuilder<DB, 'asset_face'>) =>
-    jsonObjectFrom(
-      eb
-        .selectFrom('family_person')
-        .select(personColumns(viewingUserId))
-        .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId'),
-    ).as('person');
-};
+const withPerson = (eb: ExpressionBuilder<DB, 'asset_face'>) =>
+  jsonObjectFrom(
+    eb
+      .selectFrom('family_person')
+      .select(personColumns())
+      .whereRef('family_person.personGroupId', '=', 'asset_face.personGroupId'),
+  ).as('person');
 
 const withFaceSearch = (eb: ExpressionBuilder<DB, 'asset_face'>) => {
   return jsonObjectFrom(
@@ -428,22 +410,10 @@ export class PersonRepository {
         db
           .selectFrom('family_person')
           .innerJoin('faces', 'faces.personGroupId', 'family_person.personGroupId')
-          .select(personColumns(userId))
+          .select(personColumns())
           .select('faces.faceCount')
           .where('family_person.familyId', '=', options.familyId)
           .where((eb) => eb.or([eb('family_person.name', '!=', ''), eb('faces.faceCount', '>=', minimumFaces(userId))]))
-          .$if(options.isFavorite !== undefined, (qb) =>
-            qb.where((eb) => {
-              const starred = eb.exists(
-                eb
-                  .selectFrom('family_person_favorite')
-                  .select(sql.lit(1).as('one'))
-                  .whereRef('family_person_favorite.personGroupId', '=', 'family_person.personGroupId')
-                  .where('family_person_favorite.userId', '=', userId),
-              );
-              return options.isFavorite ? starred : eb.not(starred);
-            }),
-          )
           .$if(options.isHidden !== undefined, (qb) => qb.where('family_person.isHidden', '=', options.isHidden!))
           .$if(options.name !== undefined, (qb) =>
             qb.where(sql<SqlBool>`f_unaccent("family_person"."name") %> ${unaccentWithThreshold(options.name!)}`),
@@ -455,7 +425,6 @@ export class PersonRepository {
           .selectAll('people')
           .$if(!options.withHidden && options.isHidden === undefined, (qb) => qb.where('people.isHidden', '=', false))
           .orderBy('people.isHidden', 'asc')
-          .orderBy('people.isFavorite', 'desc')
           .$if(!!options.closestPersonId || !!options.closestFaceAssetId, (qb) =>
             qb.orderBy((eb) => {
               const embedding = eb.selectFrom('face_search').select('face_search.embedding');
@@ -504,14 +473,14 @@ export class PersonRepository {
     return { ...paginationHelper(people, pagination.take), total, hidden };
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, { viewingUserId: DummyValue.UUID, isVisible: true }] })
-  getFaces(assetId: string, options: GetFacesOptions) {
-    const { viewingUserId, isVisible } = options;
+  @GenerateSql({ params: [DummyValue.UUID, { isVisible: true }] })
+  getFaces(assetId: string, options: GetFacesOptions = {}) {
+    const { isVisible } = options;
 
     return this.db
       .selectFrom('asset_face')
       .selectAll('asset_face')
-      .select(withPerson({ viewingUserId }))
+      .select(withPerson)
       .where('asset_face.assetId', '=', assetId)
       .where('asset_face.deletedAt', 'is', null)
       .$if(isVisible !== undefined, (qb) => qb.where('asset_face.isVisible', '=', isVisible!))
@@ -519,13 +488,13 @@ export class PersonRepository {
       .execute();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, { viewingUserId: DummyValue.UUID }] })
-  getFaceById(id: string, { viewingUserId }: WithPersonOptions) {
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getFaceById(id: string) {
     // TODO return null instead of find or fail
     return this.db
       .selectFrom('asset_face')
       .selectAll('asset_face')
-      .select(withPerson({ viewingUserId }))
+      .select(withPerson)
       .where('asset_face.id', '=', id)
       .where('asset_face.deletedAt', 'is', null)
       .executeTakeFirstOrThrow();
@@ -669,12 +638,12 @@ export class PersonRepository {
     return Number(result.numUpdatedRows ?? 0) > 0;
   }
 
-  /** One person as the stock screens show them, with the viewer's own star. */
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  getByGroupId(personGroupId: string, viewingUserId: string) {
+  /** One person as the stock screens show them. */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getByGroupId(personGroupId: string) {
     return this.db
       .selectFrom('family_person')
-      .select(personColumns(viewingUserId))
+      .select(personColumns())
       .where('family_person.personGroupId', '=', personGroupId)
       .executeTakeFirst();
   }
@@ -734,11 +703,11 @@ export class PersonRepository {
     });
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING, { withHidden: true }] })
-  getByName(familyId: string, viewingUserId: string, personName: string, { withHidden }: PersonNameSearchOptions) {
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.STRING, { withHidden: true }] })
+  getByName(familyId: string, personName: string, { withHidden }: PersonNameSearchOptions) {
     return this.db
       .selectFrom('family_person')
-      .select(personColumns(viewingUserId))
+      .select(personColumns())
       .where('family_person.familyId', '=', familyId)
       .where(sql<SqlBool>`f_unaccent("family_person"."name") %> ${unaccentWithThreshold(personName)}`)
       .orderBy(sql`f_unaccent("family_person"."name") <->>> f_unaccent(${personName})`)
@@ -855,25 +824,11 @@ export class PersonRepository {
 
   /** Stars (or un-stars) a person for one member; nobody else sees it. */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, true] })
-  async setFavorite(userId: string, personGroupId: string, isFavorite: boolean): Promise<void> {
-    await (isFavorite
-      ? this.db
-          .insertInto('family_person_favorite')
-          .values({ userId, personGroupId })
-          .onConflict((oc) => oc.doNothing())
-          .execute()
-      : this.db
-          .deleteFrom('family_person_favorite')
-          .where('userId', '=', userId)
-          .where('personGroupId', '=', personGroupId)
-          .execute());
-  }
-
   @GenerateSql({
-    params: [[{ assetId: DummyValue.UUID, personGroupId: DummyValue.UUID }], { viewingUserId: DummyValue.UUID }],
+    params: [[{ assetId: DummyValue.UUID, personGroupId: DummyValue.UUID }]],
   })
   @ChunkedArray()
-  getFacesByIds(ids: AssetFaceId[], { viewingUserId }: WithPersonOptions) {
+  getFacesByIds(ids: AssetFaceId[]) {
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
@@ -888,7 +843,7 @@ export class PersonRepository {
     return this.db
       .selectFrom('asset_face')
       .selectAll('asset_face')
-      .select(withPerson({ viewingUserId }))
+      .select(withPerson)
       .where('asset_face.assetId', 'in', assetIds)
       .where('asset_face.personGroupId', 'in', personGroupIds)
       .where('asset_face.deletedAt', 'is', null)
