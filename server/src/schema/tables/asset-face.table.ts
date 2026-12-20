@@ -101,6 +101,11 @@ export class AssetFaceTable {
   @Column({ type: 'boolean', default: true })
   isVisible!: Generated<boolean>;
 
+  // family fork: someone said this face is not the person it was matched to ('Not [Name]'). It stays an unnamed face,
+  // and face matching leaves it alone until someone names it by hand
+  @Column({ type: 'boolean', default: false })
+  recognitionSkipped!: Generated<boolean>;
+
   // copied from the asset by triggers, so face queries can filter on them without joining asset
   @Column({ type: 'uuid' })
   ownerId!: Generated<string>;

@@ -527,6 +527,57 @@ describe(PersonService.name, () => {
     });
   });
 
+  describe('unassignFace', () => {
+    it('should leave the face unnamed and give the person it had a new cover if needed', async () => {
+      const auth = AuthFactory.create();
+      const faceId = newUuid();
+      const personGroupId = newUuid();
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([faceId]));
+      mocks.person.unassignFace.mockResolvedValue({ personGroupId });
+      mocks.family.clearPrivateCovers.mockResolvedValue([]);
+      mocks.family.getPeopleWithoutCover.mockResolvedValue([]);
+
+      await expect(sut.unassignFace(auth, faceId)).resolves.toBeUndefined();
+
+      expect(mocks.person.unassignFace).toHaveBeenCalledWith(faceId);
+      expect(mocks.person.softDeleteAssetFaces).not.toHaveBeenCalled();
+      expect(mocks.person.deleteAssetFace).not.toHaveBeenCalled();
+      expect(mocks.family.clearPrivateCovers).toHaveBeenCalledWith(FAMILY_ID, personGroupId);
+    });
+
+    it('should repair no cover for a face that had no person', async () => {
+      const faceId = newUuid();
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([faceId]));
+      mocks.person.unassignFace.mockResolvedValue({ personGroupId: null });
+
+      await expect(sut.unassignFace(AuthFactory.create(), faceId)).resolves.toBeUndefined();
+      expect(mocks.family.clearPrivateCovers).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a face the caller cannot edit', async () => {
+      const faceId = newUuid();
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set());
+      mocks.access.family.checkFaceEditAccess.mockResolvedValue(new Set());
+
+      await expect(sut.unassignFace(AuthFactory.create(), faceId)).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.person.unassignFace).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a Viewer', FamilyRole.Viewer],
+      ['someone who is not in the family', undefined],
+    ])('should change nothing when %s takes a name off a face', async (_name, role) => {
+      const faceId = newUuid();
+      mocks.family.getMembership.mockResolvedValue(
+        role ? { familyId: FAMILY_ID, clusterGroupId: newUuid(), role } : (undefined as never),
+      );
+      mocks.access.person.checkFaceOwnerAccess.mockResolvedValue(new Set([faceId]));
+
+      await expect(sut.unassignFace(AuthFactory.create(), faceId)).rejects.toThrow();
+      expect(mocks.person.unassignFace).not.toHaveBeenCalled();
+    });
+  });
+
   describe('create', () => {
     it('should create a new person for the family, with no per-member copy', async () => {
       const auth = AuthFactory.create();
@@ -761,6 +812,7 @@ describe(PersonService.name, () => {
       expect(mocks.person.getAllFaces).toHaveBeenCalledWith({
         personGroupId: null,
         sourceType: SourceType.MachineLearning,
+        recognitionSkipped: false,
       });
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
         {
@@ -826,6 +878,7 @@ describe(PersonService.name, () => {
       expect(mocks.person.getAllFaces).toHaveBeenCalledWith({
         personGroupId: null,
         sourceType: SourceType.MachineLearning,
+        recognitionSkipped: false,
       });
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
         {
@@ -1101,7 +1154,7 @@ describe(PersonService.name, () => {
     it('should fail if face does not exist', async () => {
       expect(await sut.handleRecognizeFaces({ id: 'unknown-face' })).toBe(JobStatus.Failed);
 
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
@@ -1111,7 +1164,7 @@ describe(PersonService.name, () => {
 
       expect(await sut.handleRecognizeFaces({ id: face.id })).toBe(JobStatus.Failed);
 
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
@@ -1122,7 +1175,7 @@ describe(PersonService.name, () => {
 
       expect(await sut.handleRecognizeFaces({ id: face.id })).toBe(JobStatus.Skipped);
 
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
@@ -1150,15 +1203,8 @@ describe(PersonService.name, () => {
       await sut.handleRecognizeFaces({ id: noPerson1.id });
 
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.arrayContaining([noPerson1.id]),
-        newPersonGroupId: primaryFace.person!.personGroupId,
-      });
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.not.arrayContaining([face.id]),
-        newPersonGroupId: primaryFace.person!.personGroupId,
-      });
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledTimes(1);
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledWith(noPerson1.id, primaryFace.person!.personGroupId);
     });
 
     it('should match existing person if their birth date is unknown', async () => {
@@ -1182,15 +1228,8 @@ describe(PersonService.name, () => {
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.arrayContaining([noPerson.id]),
-        newPersonGroupId: face.person!.personGroupId,
-      });
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.not.arrayContaining([face.id]),
-        newPersonGroupId: face.person!.personGroupId,
-      });
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledTimes(1);
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledWith(noPerson.id, face.person!.personGroupId);
     });
 
     it('should match existing person if their birth date is before file creation', async () => {
@@ -1214,15 +1253,11 @@ describe(PersonService.name, () => {
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).toHaveBeenCalledTimes(1);
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.arrayContaining([noPerson.id]),
-        newPersonGroupId: faceWithBirthDate.person!.personGroupId,
-      });
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: expect.not.arrayContaining([face.id]),
-        newPersonGroupId: faceWithBirthDate.person!.personGroupId,
-      });
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledTimes(1);
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledWith(
+        noPerson.id,
+        faceWithBirthDate.person!.personGroupId,
+      );
     });
 
     it('should create a new person for the family if the face is a core point with no person', async () => {
@@ -1245,10 +1280,7 @@ describe(PersonService.name, () => {
         name: JobName.PersonGenerateThumbnail,
         data: { personGroupId: person.personGroupId },
       });
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: [noPerson1.id],
-        newPersonGroupId: person.personGroupId,
-      });
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledWith(noPerson1.id, person.personGroupId);
     });
 
     it('should join the person a match of another member belongs to, creating nothing', async () => {
@@ -1267,10 +1299,10 @@ describe(PersonService.name, () => {
       await sut.handleRecognizeFaces({ id: noPerson.id });
 
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).toHaveBeenCalledWith({
-        faceIds: [noPerson.id],
-        newPersonGroupId: otherMemberFace.person!.personGroupId,
-      });
+      expect(mocks.person.assignRecognizedFace).toHaveBeenCalledWith(
+        noPerson.id,
+        otherMemberFace.person!.personGroupId,
+      );
     });
 
     it('should skip a face of an account that is in no family', async () => {
@@ -1305,6 +1337,18 @@ describe(PersonService.name, () => {
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
     });
 
+    it('should skip a face someone marked as not its person', async () => {
+      const asset = AssetFactory.create();
+      const face = AssetFaceFactory.create({ assetId: asset.id, recognitionSkipped: true });
+      mocks.systemMetadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } });
+      mocks.person.getFaceForFacialRecognitionJob.mockResolvedValue(getForFacialRecognitionJob(face, asset));
+
+      await expect(sut.handleRecognizeFaces({ id: face.id })).resolves.toBe(JobStatus.Skipped);
+      expect(mocks.search.searchFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
+      expect(mocks.person.createPerson).not.toHaveBeenCalled();
+    });
+
     it('should not queue face with no matches', async () => {
       const asset = AssetFactory.create();
       const face = AssetFaceFactory.create({ assetId: asset.id });
@@ -1318,7 +1362,7 @@ describe(PersonService.name, () => {
       expect(mocks.job.queue).not.toHaveBeenCalled();
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(1);
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
     });
 
     it('should defer non-core faces to end of queue', async () => {
@@ -1339,7 +1383,7 @@ describe(PersonService.name, () => {
       });
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(1);
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
     });
 
     it('should not assign person to deferred non-core face with no matching person', async () => {
@@ -1357,7 +1401,7 @@ describe(PersonService.name, () => {
       expect(mocks.job.queue).not.toHaveBeenCalled();
       expect(mocks.search.searchFaces).toHaveBeenCalledTimes(2);
       expect(mocks.person.createPerson).not.toHaveBeenCalled();
-      expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.assignRecognizedFace).not.toHaveBeenCalled();
     });
   });
 

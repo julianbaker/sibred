@@ -27,6 +27,7 @@ export class AssetFaceFactory {
       imageHeight: 500,
       imageWidth: 400,
       isVisible: true,
+      recognitionSkipped: false,
       personGroupId: null,
       sourceType: SourceType.MachineLearning,
       updatedAt: newDate(),

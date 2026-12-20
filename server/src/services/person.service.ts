@@ -549,7 +549,7 @@ export class PersonService extends BaseService {
       const lastRun = new Date().toISOString();
 
       const faces = this.personRepository.getAllFaces(
-        force ? {} : { personGroupId: null, sourceType: SourceType.MachineLearning },
+        force ? {} : { personGroupId: null, sourceType: SourceType.MachineLearning, recognitionSkipped: false },
       );
       for await (const batch of batched(faces)) {
         await this.jobRepository.queueAll(
@@ -589,6 +589,11 @@ export class PersonService extends BaseService {
 
       if (face.personGroupId) {
         this.logger.debug(`Face ${id} already has a person assigned`);
+        return JobStatus.Skipped;
+      }
+
+      if (face.recognitionSkipped) {
+        this.logger.debug(`Face ${id} was marked as not its person, skipping`);
         return JobStatus.Skipped;
       }
 
@@ -660,7 +665,7 @@ export class PersonService extends BaseService {
 
       if (personGroupId) {
         this.logger.debug(`Assigning face ${id} to person ${personGroupId}`);
-        await this.personRepository.reassignFaces({ faceIds: [id], newPersonGroupId: personGroupId });
+        await this.personRepository.assignRecognizedFace(id, personGroupId);
       }
 
       return JobStatus.Success;
@@ -798,6 +803,23 @@ export class PersonService extends BaseService {
       return;
     }
     await BaseService.create(FamilyPeopleService, this).repairCovers(familyId, face.personGroupId);
+  }
+
+  /** 'Not [Name]': the face stays on the photo, unnamed, and face matching leaves it alone. */
+  async unassignFace(auth: AuthDto, id: string): Promise<void> {
+    // before anything changes: a current Admin or Member (a Viewer, or someone removed, changes nothing)
+    const { familyId } = await requireFamilyRole(this.familyRepository, auth, CONTRIBUTOR_ROLES);
+    await this.requireAccess({ auth, permission: Permission.FaceUpdate, ids: [id] });
+
+    const before = await this.personRepository.unassignFace(id);
+    if (!before) {
+      throw new BadRequestException('Face not found');
+    }
+
+    // a person whose cover was this face gets another face (or none) and a new picture
+    if (before.personGroupId) {
+      await BaseService.create(FamilyPeopleService, this).repairCovers(familyId, before.personGroupId);
+    }
   }
 
   private vacuum(...tables: (keyof DB)[]): Promise<unknown> {

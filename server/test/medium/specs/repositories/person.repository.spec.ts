@@ -79,6 +79,13 @@ const named = async (ctx: MediumTestContext, familyId: string, ownerId: string, 
   return person;
 };
 
+const faceRow = (ctx: MediumTestContext, id: string) =>
+  ctx.database
+    .selectFrom('asset_face')
+    .select(['personGroupId', 'recognitionSkipped', 'deletedAt'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
 describe(PersonRepository.name, () => {
   describe('createPerson', () => {
     it('creates the person group and the family person, in the family scope, and nothing else', async () => {
@@ -327,6 +334,77 @@ describe(PersonRepository.name, () => {
       const face = await sut.getFaceForFacialRecognitionJob(assetFace.id);
 
       expect(face?.asset).toEqual(expect.objectContaining({ ownerId: users[1].id, familyId }));
+    });
+  });
+
+  describe('unassignFace and assignRecognizedFace', () => {
+    it("keeps the face, takes the name off, and face matching can't put it back", async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const person = await named(ctx, familyId, users[0].id, 'Amy');
+      const [faceId] = await addFaces(ctx, users[0].id, person.personGroupId);
+
+      await expect(sut.unassignFace(faceId)).resolves.toEqual({ personGroupId: person.personGroupId });
+      await expect(faceRow(ctx, faceId)).resolves.toEqual({
+        personGroupId: null,
+        recognitionSkipped: true,
+        deletedAt: null,
+      });
+
+      await expect(sut.assignRecognizedFace(faceId, person.personGroupId)).resolves.toBe(false);
+      await expect(faceRow(ctx, faceId)).resolves.toEqual(expect.objectContaining({ personGroupId: null }));
+      const queued = [];
+      for await (const face of sut.getAllFaces({ personGroupId: null, recognitionSkipped: false })) {
+        queued.push(face.id);
+      }
+      expect(queued).not.toContain(faceId);
+    });
+
+    it('lets face matching take part again once the face is named by hand', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const person = await named(ctx, familyId, users[0].id, 'Amy');
+      const [faceId] = await addFaces(ctx, users[0].id, person.personGroupId);
+      await sut.unassignFace(faceId);
+
+      await sut.reassignFace(faceId, person.personGroupId);
+
+      await expect(faceRow(ctx, faceId)).resolves.toEqual(
+        expect.objectContaining({ personGroupId: person.personGroupId, recognitionSkipped: false }),
+      );
+    });
+
+    it('does not change a face someone named while face matching ran', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const [amy, ben] = [
+        await named(ctx, familyId, users[0].id, 'Amy'),
+        await named(ctx, familyId, users[0].id, 'Ben'),
+      ];
+      const [faceId] = await addFaces(ctx, users[0].id, amy.personGroupId);
+
+      await expect(sut.assignRecognizedFace(faceId, ben.personGroupId)).resolves.toBe(false);
+      await expect(faceRow(ctx, faceId)).resolves.toEqual(
+        expect.objectContaining({ personGroupId: amy.personGroupId }),
+      );
+    });
+
+    it('names an unnamed face face matching found a person for', async () => {
+      const { ctx, sut } = setup();
+      const { familyId, users } = await newFamily(ctx);
+      const person = await named(ctx, familyId, users[0].id, 'Amy');
+      const { asset } = await ctx.newAsset({ ownerId: users[0].id });
+      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id, sourceType: SourceType.MachineLearning });
+
+      await expect(sut.assignRecognizedFace(assetFace.id, person.personGroupId)).resolves.toBe(true);
+      await expect(faceRow(ctx, assetFace.id)).resolves.toEqual(
+        expect.objectContaining({ personGroupId: person.personGroupId }),
+      );
+    });
+
+    it('returns nothing for a face that does not exist', async () => {
+      const { sut } = setup();
+      await expect(sut.unassignFace('00000000-0000-4000-8000-000000000000')).resolves.toBeUndefined();
     });
   });
 

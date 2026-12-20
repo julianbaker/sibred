@@ -6825,6 +6825,51 @@
         "x-immich-state": "Stable"
       }
     },
+    "/faces/{id}/person": {
+      "delete": {
+        "description": "Take the person off a face, as when it was matched to the wrong person. The face stays as an unnamed face, and facial recognition skips it until it is assigned by hand.",
+        "operationId": "unassignFace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Remove the person from a face",
+        "tags": [
+          "Faces"
+        ],
+        "x-immich-history": [
+          {
+            "version": "v3.4.2",
+            "state": "Added"
+          }
+        ],
+        "x-immich-permission": "face.update"
+      }
+    },
     "/family": {
       "get": {
         "description": "The family the current user belongs to, with its members.",

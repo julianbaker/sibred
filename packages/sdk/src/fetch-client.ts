@@ -5765,6 +5765,17 @@ export function reassignFacesById({ id, faceDto }: {
     })));
 }
 /**
+ * Remove the person from a face
+ */
+export function unassignFace({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/faces/${encodeURIComponent(id)}/person`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
  * Get my family
  */
 export function getMyFamily(opts?: Oazapfts.RequestOpts) {

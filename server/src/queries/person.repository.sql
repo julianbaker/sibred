@@ -537,6 +537,7 @@ select
   "asset_face"."personGroupId",
   "asset_face"."sourceType",
   "asset_face"."isVisible",
+  "asset_face"."recognitionSkipped",
   (
     select
       to_json(obj)
@@ -669,9 +670,42 @@ where
 -- PersonRepository.reassignFace
 update "asset_face"
 set
+  "personGroupId" = $1,
+  "recognitionSkipped" = $2
+where
+  "asset_face"."id" = $3
+
+-- PersonRepository.unassignFace
+with
+  "before" as (
+    select
+      "id",
+      "personGroupId"
+    from
+      "asset_face"
+    where
+      "id" = $1
+    for update
+  )
+update "asset_face"
+set
+  "personGroupId" = $2,
+  "recognitionSkipped" = $3
+from
+  "before"
+where
+  "asset_face"."id" = "before"."id"
+returning
+  "before"."personGroupId"
+
+-- PersonRepository.assignRecognizedFace
+update "asset_face"
+set
   "personGroupId" = $1
 where
   "asset_face"."id" = $2
+  and "asset_face"."personGroupId" is null
+  and "asset_face"."recognitionSkipped" is false
 
 -- PersonRepository.getByGroupId
 select

@@ -57,6 +57,19 @@ export class FaceController {
     return this.service.reassignFacesById(auth, id, dto);
   }
 
+  @Delete(':id/person')
+  @Authenticated({ permission: Permission.FaceUpdate })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Endpoint({
+    summary: 'Remove the person from a face',
+    description:
+      'Take the person off a face, as when it was matched to the wrong person. The face stays as an unnamed face, and facial recognition skips it until it is assigned by hand.',
+    history: new HistoryBuilder().added('v3.4.2'),
+  })
+  unassignFace(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<void> {
+    return this.service.unassignFace(auth, id);
+  }
+
   @Delete(':id')
   @Authenticated({ permission: Permission.FaceDelete })
   @HttpCode(HttpStatus.NO_CONTENT)

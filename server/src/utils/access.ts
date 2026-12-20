@@ -73,6 +73,7 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.AssetEditCreate,
   Permission.AssetEditDelete,
   Permission.AssetFileDelete,
+  Permission.FaceUpdate,
   Permission.FaceDelete,
   Permission.PersonCreate,
   Permission.PersonReassign,
@@ -448,6 +449,7 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
       return await access.authDevice.checkOwnerAccess(auth.user.id, ids);
     }
 
+    case Permission.FaceUpdate:
     case Permission.FaceDelete: {
       return withFamilyAccess(await access.person.checkFaceOwnerAccess(auth.user.id, ids), ids, (rest) =>
         access.family.checkFaceEditAccess(auth.user.id, rest),

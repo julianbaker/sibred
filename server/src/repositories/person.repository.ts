@@ -75,6 +75,7 @@ export interface GetAllFacesOptions {
   personGroupId?: string | null;
   assetId?: string;
   sourceType?: SourceType;
+  recognitionSkipped?: boolean;
 }
 
 export type UnassignFacesOptions = DeleteFacesOptions;
@@ -329,6 +330,9 @@ export class PersonRepository {
       .$if(!!options.personGroupId, (qb) => qb.where('asset_face.personGroupId', '=', options.personGroupId!))
       .$if(!!options.sourceType, (qb) => qb.where('asset_face.sourceType', '=', options.sourceType!))
       .$if(!!options.assetId, (qb) => qb.where('asset_face.assetId', '=', options.assetId!))
+      .$if(options.recognitionSkipped !== undefined, (qb) =>
+        qb.where('asset_face.recognitionSkipped', '=', options.recognitionSkipped!),
+      )
       .where('asset_face.deletedAt', 'is', null)
       .where('asset_face.isVisible', 'is', true)
       .stream();
@@ -542,7 +546,13 @@ export class PersonRepository {
   getFaceForFacialRecognitionJob(id: string) {
     return this.db
       .selectFrom('asset_face')
-      .select(['asset_face.id', 'asset_face.personGroupId', 'asset_face.sourceType', 'asset_face.isVisible'])
+      .select([
+        'asset_face.id',
+        'asset_face.personGroupId',
+        'asset_face.sourceType',
+        'asset_face.isVisible',
+        'asset_face.recognitionSkipped',
+      ])
       .select((eb) =>
         jsonObjectFrom(
           eb
@@ -613,14 +623,50 @@ export class PersonRepository {
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  /** A face named by hand: face matching may take part again if the name is ever taken off another way. */
   async reassignFace(assetFaceId: string, newPersonGroupId: string): Promise<number> {
     const result = await this.db
       .updateTable('asset_face')
-      .set({ personGroupId: newPersonGroupId })
+      .set({ personGroupId: newPersonGroupId, recognitionSkipped: false })
       .where('asset_face.id', '=', assetFaceId)
       .executeTakeFirst();
 
     return Number(result.numChangedRows ?? 0);
+  }
+
+  /**
+  'Not [Name]': the face keeps its box but loses its person, and face matching skips it until someone names it by
+  hand. Returns the person it had, if any.
+  */
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async unassignFace(assetFaceId: string): Promise<{ personGroupId: string | null } | undefined> {
+    return this.db
+      .with('before', (qb) =>
+        qb.selectFrom('asset_face').select(['id', 'personGroupId']).where('id', '=', assetFaceId).forUpdate(),
+      )
+      .updateTable('asset_face')
+      .from('before')
+      .set({ personGroupId: null, recognitionSkipped: true })
+      .whereRef('asset_face.id', '=', 'before.id')
+      .returning('before.personGroupId')
+      .executeTakeFirst();
+  }
+
+  /**
+  A face matching found a person for. Only a face still unnamed and not skipped is changed, so a name someone gave or
+  took off while the job ran stands.
+  */
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async assignRecognizedFace(assetFaceId: string, personGroupId: string): Promise<boolean> {
+    const result = await this.db
+      .updateTable('asset_face')
+      .set({ personGroupId })
+      .where('asset_face.id', '=', assetFaceId)
+      .where('asset_face.personGroupId', 'is', null)
+      .where('asset_face.recognitionSkipped', 'is', false)
+      .executeTakeFirst();
+
+    return Number(result.numUpdatedRows ?? 0) > 0;
   }
 
   /** One person as the stock screens show them, with the viewer's own star. */
