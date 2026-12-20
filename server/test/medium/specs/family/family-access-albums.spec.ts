@@ -358,7 +358,7 @@ describe('Viewers change no album', () => {
     await expect(s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
     await expect(s.albums.removeAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
     await expect(s.albums.addUsers(f.annAuth, album.id, { albumUsers: [] } as any)).rejects.toThrow('Viewers');
-    await expect(s.albums.delete(f.annAuth, album.id)).rejects.toThrow('Viewers');
+    await expect(s.albums.delete(f.annAuth, album.id)).rejects.toThrow();
     await expect(s.familyAlbums.makePrivate(f.annAuth, album.id)).rejects.toThrow();
     // comments and likes stay open, and the album stays readable
     expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(true);
@@ -384,7 +384,7 @@ describe('Viewers change no album', () => {
 });
 
 describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () => {
-  it('makes an album of their own, adds and removes family photos in it, and never publishes or shares it', async () => {
+  it('makes an album of their own, renames it, adds and removes family photos in it, and never publishes or shares it', async () => {
     const s = setup();
     const f = await newFamily(s);
     const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
@@ -399,6 +399,9 @@ describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () 
     expect(await s.albums.removeAssets(f.viewerAuth, album.id, { ids: [asset.id] })).toEqual([
       { id: asset.id, success: true },
     ]);
+    expect(await s.albums.update(f.viewerAuth, album.id, { albumName: 'Renamed' })).toMatchObject({
+      albumName: 'Renamed',
+    });
 
     await expect(s.familyAlbums.publish(f.viewerAuth, album.id, { userIds: [] } as any)).rejects.toThrow();
     await expect(
@@ -407,9 +410,12 @@ describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () 
     // nobody else reads or adds to a Viewer's album
     expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(false);
     expect(await canDo(s, f.annAuth, Permission.AlbumAssetCreate, album.id)).toBe(false);
+
+    await s.albums.delete(f.viewerAuth, album.id);
+    await expect(s.albums.get(f.viewerAuth, album.id)).rejects.toThrow();
   });
 
-  it('adds nothing to an album that is not their own', async () => {
+  it('adds nothing to, renames and deletes no album that is not their own', async () => {
     const s = setup();
     const f = await newFamily(s);
     const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
@@ -417,6 +423,8 @@ describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () 
 
     await expect(s.albums.addAssets(f.viewerAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
     expect(await canDo(s, f.viewerAuth, Permission.AlbumAssetDelete, album.id)).toBe(false);
+    expect(await canDo(s, f.viewerAuth, Permission.AlbumUpdate, album.id)).toBe(false);
+    expect(await canDo(s, f.viewerAuth, Permission.AlbumDelete, album.id)).toBe(false);
   });
 
   it('sees and downloads their own trash but restores none of it', async () => {

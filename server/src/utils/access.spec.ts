@@ -276,7 +276,7 @@ describe('family access grants', () => {
       );
     });
 
-    it('should keep reading and downloading, but rename, delete or share no album', async () => {
+    it('should keep reading and downloading, but share no album', async () => {
       const access = newAccessRepositoryMock();
       access.family.isViewer.mockResolvedValue(true);
       access.family.checkAssetReadAccess.mockResolvedValue(ids);
@@ -286,14 +286,9 @@ describe('family access grants', () => {
       for (const permission of [Permission.AssetRead, Permission.AssetDownload]) {
         await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(ids);
       }
-      // which albums a Viewer adds to (their own unpublished ones) is covered against a database in
+      // which albums a Viewer changes (their own unpublished ones) is covered against a database in
       // family-access-albums.spec.ts
-      for (const permission of [
-        Permission.AlbumUpdate,
-        Permission.AlbumDelete,
-        Permission.AlbumShare,
-        Permission.DuplicateDelete,
-      ]) {
+      for (const permission of [Permission.AlbumShare, Permission.DuplicateDelete]) {
         await expect(checkAccess(access as never, { auth, permission, ids })).resolves.toEqual(new Set());
       }
     });

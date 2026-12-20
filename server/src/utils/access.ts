@@ -60,8 +60,8 @@ export const requireUploadAccess = (auth: AuthDto | null): AuthDto => {
 Family fork: Viewers see and download everything and change nothing. These are refused before any stock
 owner grant, so a photo a Viewer owns (uploaded before being demoted, or added as a Viewer) is not
 writable either: not restored from the trash, not cleared as a duplicate. Albums (owner 2026-12-20): a Viewer
-creates albums and adds or removes family photos in their own unpublished ones (see `AlbumAssetCreate`), but
-never publishes, renames, shares or deletes one, and edits nobody else's; comments and likes (`ActivityCreate`)
+creates albums, renames and deletes them, and adds or removes family photos in their own unpublished ones (see
+`AlbumAssetCreate`), but never publishes or shares one, and edits nobody else's; comments and likes (`ActivityCreate`)
 stay open, and a Viewer may still leave an album shared with them.
 */
 const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
@@ -86,8 +86,6 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   // renaming or deleting a tag rewrites the tags of every photo that has it, so it is a change to those photos
   Permission.TagUpdate,
   Permission.TagDelete,
-  Permission.AlbumUpdate,
-  Permission.AlbumDelete,
   Permission.AlbumShare,
   Permission.AlbumUserCreate,
   Permission.AlbumUserUpdate,
@@ -380,6 +378,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AlbumUpdate: {
       const isOwner = await access.album.checkOwnerAccess(auth.user.id, ids);
+      // family fork (owner 2026-12-20): a Viewer renames only their own albums that are not published
+      if (await access.family.isViewer(auth.user.id)) {
+        return access.family.getPrivateFamilyAlbumIds(isOwner);
+      }
       const isShared = await access.album.checkSharedAlbumAccess(
         auth.user.id,
         ids.difference(isOwner),
@@ -390,7 +392,9 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
     }
 
     case Permission.AlbumDelete: {
-      return await access.album.checkOwnerAccess(auth.user.id, ids);
+      const isOwner = await access.album.checkOwnerAccess(auth.user.id, ids);
+      // family fork (owner 2026-12-20): a Viewer deletes only their own albums that are not published
+      return (await access.family.isViewer(auth.user.id)) ? access.family.getPrivateFamilyAlbumIds(isOwner) : isOwner;
     }
 
     case Permission.AlbumShare: {
