@@ -27,10 +27,10 @@ refuses to start on this version, with a message that says to do the above.
    throwaway Postgres (the compose file in `family/rehearsal/` has one), run the steps below against it, and keep
    the numbers (photos, named people, birth dates, face assignments) to compare with the real switch. The upgrade
    logs every person it folded or left for review (`People upgrade: ...`) and every name that the copies disagreed on.
-3. **Universal Links** (only if the iPhone app should open invite links and one-time sign-in links): the server answers
-   `/.well-known/apple-app-site-association` once `IMMICH_FAMILY_IOS_APP_ID` is set. Apple's CDN fetches
-   that file from anywhere in the world, so exempt that one path from geo-blocking and bot filtering in
-   the reverse proxy.
+3. **Apple's app-site file** (optional): once `IMMICH_FAMILY_IOS_APP_ID` is set, the server answers
+   `/.well-known/apple-app-site-association` with a file that lists no paths, so every link of the server,
+   invite links included, opens in Safari. Apple's CDN fetches that file from anywhere in the world, so exempt
+   that one path from geo-blocking and bot filtering in the reverse proxy.
 4. Tell the family when the server will be briefly offline.
 
 ## The switch (about 15 minutes, twice)

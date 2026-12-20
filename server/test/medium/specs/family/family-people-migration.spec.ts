@@ -285,14 +285,21 @@ beforeAll(async () => {
       { owner: bob, starred: true },
     ],
   });
-  // an invite link and an invite request for the folded copy
+  // Ivy and Rae: a faceless copy with no birth date that would fold, but an invite link (Ivy) or an invite request
+  // (Rae) says who someone joins as, so it is never folded (B272)
+  await newGroup('ivy', { name: 'Ivy' });
+  await newFace('ivy', ids.ivy, admin);
+  await newGroup('ivy2', { name: 'Ivy' });
+  await newGroup('rae', { name: 'Rae' });
+  await newFace('rae', ids.rae, admin);
+  await newGroup('rae2', { name: 'Rae' });
   const inviteId = randomUUID();
   await run(sql`INSERT INTO "family_invite" ("id", "familyId", "tokenHash", "role", "expiresAt", "personId")
-    VALUES (${inviteId}, ${familyId}, ${Buffer.from(randomUUID())}, 'member', now() + interval '1 day', ${ids.momCopy})`);
+    VALUES (${inviteId}, ${familyId}, ${Buffer.from(randomUUID())}, 'member', now() + interval '1 day', ${ids.ivy2})`);
   ids.invite = inviteId;
   const requestId = randomUUID();
   await run(sql`INSERT INTO "family_invite_request" ("id", "familyId", "requestedById", "name", "personId")
-    VALUES (${requestId}, ${familyId}, ${ann}, 'Mom', ${ids.momCopy})`);
+    VALUES (${requestId}, ${familyId}, ${ann}, 'Rae', ${ids.rae2})`);
   ids.request = requestId;
 
   const result = await migrator().migrateTo(THIS);
@@ -358,8 +365,8 @@ describe('FamilyPeopleOnly migration', () => {
     );
     const review = report.filter((row) => row.action === 'review').map((row) => row.otherPersonGroupId);
     // 5 as before, a year and a month pair, a hidden conflict, the three pairs of three different birth dates, and
-    // the two colors that disagree
-    expect(review).toHaveLength(12);
+    // the two colors that disagree, and the invited Ivy and Rae (B272)
+    expect(review).toHaveLength(14);
     expect(review).toEqual(expect.arrayContaining([ids.sam2, ids.rel2, ids.hid2, ids.link2, ids.rexPerson]));
   });
 
@@ -422,7 +429,7 @@ describe('FamilyPeopleOnly migration', () => {
     expect(touched).toEqual(new Set([ids.dd, ids.dd2, ids.dd3]));
   });
 
-  it('repoints invite links and invite requests of a folded person to the kept one', async () => {
+  it('never folds a person an invite link or an invite request is for, and reports them for a human', async () => {
     const invite = await db
       .selectFrom('family_invite')
       .select('personId')
@@ -433,8 +440,16 @@ describe('FamilyPeopleOnly migration', () => {
       .select('personId')
       .where('id', '=', ids.request)
       .executeTakeFirstOrThrow();
-    expect(invite.personId).toBe(ids.mom);
-    expect(request.personId).toBe(ids.mom);
+    expect(invite.personId).toBe(ids.ivy2);
+    expect(request.personId).toBe(ids.rae2);
+    const people = await familyPeople();
+    expect([ids.ivy, ids.ivy2, ids.rae, ids.rae2].every((id) => people.has(id))).toBe(true);
+    const report = await db
+      .selectFrom('family_person_fold_report')
+      .selectAll()
+      .where('name', 'in', ['Ivy', 'Rae'])
+      .execute();
+    expect(report.map(({ action }) => action)).toEqual(['review', 'review']);
   });
 
   it('moves every member’s star, the folded copy’s onto the kept person, without doubles', async () => {

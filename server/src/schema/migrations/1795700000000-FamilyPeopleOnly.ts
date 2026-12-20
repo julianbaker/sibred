@@ -221,6 +221,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   // --- 5. duplicates. People with the same name are compared first by name; only a pair that is provably the same
   // record is folded: the same name and the very same FULL birth date (a bare year or month never counts, and
   // neither does a missing date once there are faces), details empty or equal, not an account's "this is me", no
+  // invite link or invite request for them (an invite says which person someone joins as: B272), no
   // relations on the copy (the family tree is never touched), the same hidden flag, and the same kind (a pet is
   // never folded into a person; the kind is the same rule as the cover choice: set by hand, else every live face is
   // a pet's). The survivor is the one with relations, then the most faces, then the oldest. A copy with no faces and
@@ -253,6 +254,8 @@ export async function up(db: Kysely<any>): Promise<void> {
     FROM "_fp_ranked" r
     JOIN "_fp_ranked" s ON s."personGroupId" = r."survivorId"
     WHERE r."rank" > 1 AND r."relations" = 0 AND r."linkedUserId" IS NULL
+      AND NOT EXISTS (SELECT 1 FROM "family_invite" i WHERE i."personId" = r."personGroupId")
+      AND NOT EXISTS (SELECT 1 FROM "family_invite_request" q WHERE q."personId" = r."personGroupId")
       AND (r."faces" = 0 OR r."fullDate")
       AND (r."birthDate" IS NULL OR r."fullDate")
       AND (r."deathDate" IS NULL OR r."deathDate" = s."deathDate")
@@ -300,13 +303,7 @@ export async function up(db: Kysely<any>): Promise<void> {
     ON CONFLICT DO NOTHING`.execute(db);
   await sql`UPDATE "asset_face" SET "personGroupId" = f."keptId" FROM "_fp_fold" f
     WHERE "asset_face"."personGroupId" = f."removedId"`.execute(db);
-  // an invite link for a folded person is now for the person they were folded into
-  await sql`UPDATE "family_invite" SET "personId" = f."keptId" FROM "_fp_fold" f WHERE "family_invite"."personId" = f."removedId"`.execute(
-    db,
-  );
-  await sql`UPDATE "family_invite_request" SET "personId" = f."keptId" FROM "_fp_fold" f WHERE "family_invite_request"."personId" = f."removedId"`.execute(
-    db,
-  );
+  // no folded person has an invite link or an invite request: they are never folded (B272)
   // every old per-member picture file is no longer wanted: the server deletes them (a job, never the migration)
   // once the new pictures are cut, and never one that a family record points to
   await sql`INSERT INTO "system_metadata" ("key", "value")
