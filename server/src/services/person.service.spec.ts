@@ -689,29 +689,17 @@ describe(PersonService.name, () => {
       ]);
     });
 
-    it('should queue all assets', async () => {
+    it('should queue all assets when forced, deleting nothing first', async () => {
       const asset = AssetFactory.create();
-      const person = PersonFactory.create();
-
       mocks.assetJob.streamForDetectFacesJob.mockReturnValue(makeStream([asset]));
-      mocks.person.getAllWithoutFaces.mockResolvedValue([person]);
-      mocks.person.delete.mockResolvedValue([person]);
 
       await sut.handleQueueDetectFaces({ force: true });
 
-      expect(mocks.person.deleteFaces).toHaveBeenCalledWith({ sourceType: SourceType.MachineLearning });
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'face_search' });
-      expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
+      expect(mocks.person.deleteFaces).not.toHaveBeenCalled();
+      expect(mocks.person.delete).not.toHaveBeenCalled();
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.assetJob.streamForDetectFacesJob).toHaveBeenCalledWith(true);
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.AssetDetectFaces,
-          data: { id: asset.id },
-        },
-      ]);
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([{ name: JobName.AssetDetectFaces, data: { id: asset.id } }]);
     });
 
     it('should refresh all assets', async () => {
@@ -731,36 +719,6 @@ describe(PersonService.name, () => {
         },
       ]);
       expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.PersonCleanup });
-    });
-
-    it('should delete existing people and faces if forced', async () => {
-      const asset = AssetFactory.create();
-      const face = AssetFaceFactory.from().person().build();
-      const person = PersonFactory.create();
-
-      mocks.person.getAll.mockReturnValue(
-        makeStream([face.person!, person].map((row) => ({ ...row, familyId: newUuid() }))),
-      );
-      mocks.person.getAllFaces.mockReturnValue(makeStream([face]));
-      mocks.assetJob.streamForDetectFacesJob.mockReturnValue(makeStream([asset]));
-      mocks.person.getAllWithoutFaces.mockResolvedValue([person]);
-      mocks.person.delete.mockResolvedValue([person]);
-      mocks.person.deleteFaces.mockResolvedValue();
-
-      await sut.handleQueueDetectFaces({ force: true });
-
-      expect(mocks.assetJob.streamForDetectFacesJob).toHaveBeenCalledWith(true);
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.AssetDetectFaces,
-          data: { id: asset.id },
-        },
-      ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
-      expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'face_search' });
     });
   });
 
@@ -826,33 +784,22 @@ describe(PersonService.name, () => {
       expect(mocks.database.vacuum).not.toHaveBeenCalled();
     });
 
-    it('should queue all assets', async () => {
+    it('should queue all faces when forced, taking no names off first', async () => {
       const face = AssetFaceFactory.create();
-      mocks.job.getJobCounts.mockResolvedValue({
-        active: 1,
-        waiting: 0,
-        completed: 0,
-        failed: 0,
-        delayed: 0,
-      });
-      mocks.person.getAll.mockReturnValue(makeStream());
+      mocks.job.getJobCounts.mockResolvedValue({ active: 1, waiting: 0, completed: 0, failed: 0, delayed: 0 });
       mocks.person.getAllFaces.mockReturnValue(makeStream([face]));
-      mocks.person.getAllWithoutFaces.mockResolvedValue([]);
 
       await sut.handleQueueRecognizeFaces({ force: true });
 
+      expect(mocks.person.unassignFaces).not.toHaveBeenCalled();
+      expect(mocks.person.delete).not.toHaveBeenCalled();
       expect(mocks.person.getAllFaces).toHaveBeenCalledWith({});
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.FacialRecognition,
-          data: { id: face.id, deferred: false },
-        },
+        { name: JobName.FacialRecognition, data: { id: face.id, deferred: false } },
       ]);
       expect(mocks.systemMetadata.set).toHaveBeenCalledWith(SystemMetadataKey.FacialRecognitionState, {
         lastRun: expect.any(String),
       });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
     });
 
     it('should run nightly if new face has been added since last run', async () => {
@@ -908,41 +855,6 @@ describe(PersonService.name, () => {
       expect(mocks.job.queueAll).not.toHaveBeenCalled();
       expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
       expect(mocks.database.vacuum).not.toHaveBeenCalled();
-    });
-
-    it('should delete existing people if forced', async () => {
-      const face = AssetFaceFactory.from().person().build();
-      const person = PersonFactory.create();
-
-      mocks.job.getJobCounts.mockResolvedValue({
-        active: 1,
-        waiting: 0,
-        completed: 0,
-        failed: 0,
-        delayed: 0,
-      });
-      mocks.person.getAll.mockReturnValue(
-        makeStream([face.person!, person].map((row) => ({ ...row, familyId: newUuid() }))),
-      );
-      mocks.person.getAllFaces.mockReturnValue(makeStream([face]));
-      mocks.person.getAllWithoutFaces.mockResolvedValue([person]);
-      mocks.person.delete.mockResolvedValue([person]);
-      mocks.person.unassignFaces.mockResolvedValue();
-
-      await sut.handleQueueRecognizeFaces({ force: true });
-
-      expect(mocks.person.deleteFaces).not.toHaveBeenCalled();
-      expect(mocks.person.unassignFaces).toHaveBeenCalledWith({ sourceType: SourceType.MachineLearning });
-      expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        {
-          name: JobName.FacialRecognition,
-          data: { id: face.id, deferred: false },
-        },
-      ]);
-      expect(mocks.person.delete).toHaveBeenCalledWith([person.personGroupId], { onlyUnneeded: true });
-      expect(mocks.storage.unlink).toHaveBeenCalledWith(person.thumbnailPath);
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'asset_face' });
-      expect(mocks.database.vacuum).toHaveBeenCalledWith({ analyze: true, table: 'family_person' });
     });
   });
 
@@ -1006,6 +918,19 @@ describe(PersonService.name, () => {
       ]);
       expect(mocks.person.reassignFace).not.toHaveBeenCalled();
       expect(mocks.person.reassignFaces).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['named', { personGroupId: '00000000-0000-4000-8000-000000000001' }],
+      ["marked 'Not [Name]'", { recognitionSkipped: true }],
+    ])('should keep a %s face the new detection no longer finds', async (_name, values) => {
+      const asset = AssetFactory.from().face(values).file({ type: AssetFileType.Preview }).exif().build();
+      mocks.machineLearning.detectFaces.mockResolvedValue({ faces: [], imageHeight: 500, imageWidth: 400 });
+      mocks.assetJob.getForDetectFacesJob.mockResolvedValue(getForDetectedFaces(asset));
+
+      await sut.handleDetectFaces({ id: asset.id });
+
+      expect(mocks.person.refreshFaces).not.toHaveBeenCalled();
     });
 
     it('should delete an existing face not among the new detected faces', async () => {

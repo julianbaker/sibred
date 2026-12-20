@@ -189,6 +189,19 @@ describe(QueueService.name, () => {
       expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.AssetDetectFacesQueueAll, data: { force: false } });
     });
 
+    it.each([QueueName.FaceDetection, QueueName.FacialRecognition])(
+      'should refuse a reset of %s, which would remove the names the family has given',
+      async (queue) => {
+        mocks.job.isActive.mockResolvedValue(false);
+        mocks.job.getJobCounts.mockResolvedValue(factory.queueStatistics());
+
+        await expect(sut.runCommandLegacy(queue, { command: QueueCommand.Start, force: true })).rejects.toThrow(
+          "Faces can't be reset",
+        );
+        expect(mocks.job.queue).not.toHaveBeenCalled();
+      },
+    );
+
     it('should handle a start facial recognition command', async () => {
       mocks.job.isActive.mockResolvedValue(false);
       mocks.job.getJobCounts.mockResolvedValue(factory.queueStatistics());

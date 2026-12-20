@@ -60,14 +60,13 @@
       missingText: $t('missing'),
       disabled: !machineLearning.duplicateDetection.enabled,
     },
+    // family fork: no Reset for faces, which would throw away the family's names (B275); Refresh and Missing keep them
     [QueueName.FaceDetection]: {
-      allText: $t('reset'),
       refreshText: $t('refresh'),
       missingText: $t('missing'),
       disabled: !machineLearning.facialRecognition.enabled,
     },
     [QueueName.FacialRecognition]: {
-      allText: $t('reset'),
       missingText: $t('missing'),
       disabled: !machineLearning.facialRecognition.enabled,
     },

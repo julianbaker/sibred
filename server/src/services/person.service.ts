@@ -371,12 +371,8 @@ export class PersonService extends BaseService {
       return JobStatus.Skipped;
     }
 
-    if (force) {
-      await this.personRepository.deleteFaces({ sourceType: SourceType.MachineLearning });
-      await this.handlePersonCleanup();
-      await this.vacuum('asset_face', 'family_person', 'face_search');
-    }
-
+    // family fork: no reset that deletes the family's faces first (B275, owner decision 2026-12-20). A forced run
+    // re-detects every photo like Refresh does, and re-detection keeps every named or 'Not [Name]' face
     for await (const assets of batched(this.assetJobRepository.streamForDetectFacesJob(force))) {
       await this.jobRepository.queueAll(
         assets.map((asset) => ({ name: JobName.AssetDetectFaces, data: { id: asset.id } })),
@@ -447,7 +443,12 @@ export class PersonService extends BaseService {
         embeddings.push({ faceId, embedding });
       }
     }
-    const faceIdsToRemove = [...mlFaceIds];
+    // family fork: a face the family named, or marked 'Not [Name]', is never removed by detection, even when a new
+    // model or threshold no longer finds it (B275)
+    const kept = new Set(
+      asset.faces.filter((face) => face.personGroupId || face.recognitionSkipped).map((face) => face.id),
+    );
+    const faceIdsToRemove = [...mlFaceIds.difference(kept)];
 
     if (facesToAdd.length > 0 || faceIdsToRemove.length > 0 || embeddings.length > 0) {
       await this.personRepository.refreshFaces(facesToAdd, faceIdsToRemove, embeddings);
@@ -533,11 +534,9 @@ export class PersonService extends BaseService {
 
       const { waiting } = await this.jobRepository.getJobCounts(QueueName.FacialRecognition);
 
-      if (force) {
-        await this.personRepository.unassignFaces({ sourceType: SourceType.MachineLearning });
-        await this.handlePersonCleanup();
-        await this.vacuum('asset_face', 'family_person');
-      } else if (waiting) {
+      // family fork: no reset that takes the family's names off faces first (B275, owner decision 2026-12-20). A forced
+      // run only queues every face again, and a face that has a person or was marked 'Not [Name]' is skipped
+      if (!force && waiting) {
         this.logger.debug(
           `Skipping facial recognition queueing because ${waiting} job${waiting > 1 ? 's are' : ' is'} already queued`,
         );

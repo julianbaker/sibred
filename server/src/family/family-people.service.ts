@@ -270,6 +270,15 @@ export class FamilyPeopleService extends BaseService {
         if (planned.error) {
           throw new BadRequestException(`These people cannot be merged: ${planned.error}`);
         }
+        // each account is someone's 'this is me': a merge may bring in at most one of them, never drop one (B274,
+        // owner decision 2026-12-20). Checked here, on the rows the merge has locked
+        const linked = [target, ...sources].filter((person) => person.linkedUserId);
+        if (linked.length > 1) {
+          const names = linked.map((person) => person.name || 'An unnamed person');
+          throw new BadRequestException(
+            `${names.slice(0, -1).join(', ')} and ${names.at(-1)} are each linked to an account, so they can't be merged`,
+          );
+        }
         merged = sources.map(({ personGroupId, name }) => ({ personGroupId, name }));
         values = this.mergedValues(auth, target, sources);
         return {

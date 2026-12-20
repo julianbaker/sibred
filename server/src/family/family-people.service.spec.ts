@@ -315,6 +315,38 @@ describe(FamilyPeopleService.name, () => {
       expect(await run('#abcdef')).not.toHaveProperty('color');
     });
 
+    it('refuses to merge two people who are each linked to an account, before anything is written', async () => {
+      const people = [
+        { ...(row(target) as object), name: 'Amy', linkedUserId: newUuid() },
+        { ...(row(source) as object), name: 'Ben', linkedUserId: newUuid() },
+      ] as never[];
+      mocks.family.mergeFamilyPeople.mockImplementation((_family, _target, ids, build) => {
+        build(people as never, [], ids);
+        return Promise.resolve({ mergedIds: [], files: [] });
+      });
+
+      await expect(sut.merge(auth, target, [source])).rejects.toThrow(
+        "Amy and Ben are each linked to an account, so they can't be merged",
+      );
+      expect(mocks.family.addHistory).not.toHaveBeenCalled();
+    });
+
+    it('merges one linked person with unlinked ones, keeping the account link', async () => {
+      const userId = newUuid();
+      const people = [
+        { ...(row(target) as object), name: 'Amy', linkedUserId: null },
+        { ...(row(source) as object), name: 'Amy', linkedUserId: userId },
+      ] as never[];
+      let values: unknown;
+      mocks.family.mergeFamilyPeople.mockImplementation((_family, _target, ids, build) => {
+        values = build(people as never, [], ids).values;
+        return Promise.resolve({ mergedIds: [source], files: [] });
+      });
+
+      await expect(sut.merge(auth, target, [source])).resolves.toEqual([source]);
+      expect(values).toEqual(expect.objectContaining({ linkedUserId: userId }));
+    });
+
     it('records no merge when no source merged', async () => {
       mocks.family.mergeFamilyPeople.mockResolvedValue({ mergedIds: [], files: [] });
       await expect(sut.merge(auth, target, [source])).resolves.toEqual([]);

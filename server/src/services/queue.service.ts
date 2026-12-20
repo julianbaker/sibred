@@ -230,10 +230,17 @@ export class QueueService extends BaseService {
       }
 
       case QueueName.FaceDetection: {
+        // family fork: no Reset for faces; it would throw away the family's names (B275, owner decision 2026-12-20)
+        if (force) {
+          throw new BadRequestException("Faces can't be reset: it would remove the names the family has given");
+        }
         return this.jobRepository.queue({ name: JobName.AssetDetectFacesQueueAll, data: { force } });
       }
 
       case QueueName.FacialRecognition: {
+        if (force) {
+          throw new BadRequestException("Faces can't be reset: it would remove the names the family has given");
+        }
         return this.jobRepository.queue({ name: JobName.FacialRecognitionQueueAll, data: { force } });
       }
 
