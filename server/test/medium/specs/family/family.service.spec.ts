@@ -1,4 +1,4 @@
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { AlbumUserRole } from 'src/enum.js';
 import { FamilyRole } from 'src/family/family.enum.js';
 import { FamilyRepository } from 'src/family/family.repository.js';
@@ -103,6 +103,35 @@ describe(FamilyService.name, () => {
   });
 
   describe('create', () => {
+    it('leaves nothing behind when its last step fails, and can be tried again', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser({ isAdmin: false });
+      const auth = factory.auth({ user: { ...user, isAdmin: true } });
+      // the history entry is the last write: make it fail after the family, its admin and the server-admin flag
+      await sql`CREATE FUNCTION fail_family_history() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced failure'; END $$`.execute(
+        ctx.database,
+      );
+      await sql`CREATE TRIGGER fail_family_history BEFORE INSERT ON family_history FOR EACH ROW EXECUTE FUNCTION fail_family_history()`.execute(
+        ctx.database,
+      );
+      try {
+        await expect(sut.create(auth, { name: 'Bakers' })).rejects.toThrow('forced failure');
+      } finally {
+        await sql`DROP TRIGGER fail_family_history ON family_history`.execute(ctx.database);
+        await sql`DROP FUNCTION fail_family_history()`.execute(ctx.database);
+      }
+
+      expect(await ctx.database.selectFrom('family').selectAll().execute()).toEqual([]);
+      expect(await ctx.database.selectFrom('family_member').selectAll().execute()).toEqual([]);
+      const { isAdmin: adminAfterFailure } = await getUser(ctx, user.id);
+      expect(adminAfterFailure).toBe(false);
+
+      // nothing blocks a retry
+      expect(await sut.create(auth, { name: 'Bakers' })).toEqual(expect.objectContaining({ name: 'Bakers' }));
+      const { isAdmin: adminAfterRetry } = await getUser(ctx, user.id);
+      expect(adminAfterRetry).toBe(true);
+    });
+
     it('makes the admin the first family admin, in their own cluster group', async () => {
       const ctx = setup();
       const { admin, family } = await newFamily(ctx);
