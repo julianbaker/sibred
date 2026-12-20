@@ -78,7 +78,8 @@ describe('/admin/users', () => {
   });
 
   describe('POST /admin/users', () => {
-    it('should accept `isAdmin`', async () => {
+    // one admin role (P174): a family Admin is the server admin, made only by changing the role in Members
+    it('should refuse `isAdmin` when a family exists', async () => {
       const { status, body } = await request(app)
         .post(`/admin/users`)
         .send({
@@ -88,25 +89,25 @@ describe('/admin/users', () => {
           name: 'Immich',
         })
         .set('Authorization', `Bearer ${admin.accessToken}`);
-      expect(body).toMatchObject({
-        email: 'user5@immich.cloud',
-        isAdmin: true,
-        shouldChangePassword: true,
-      });
-      expect(status).toBe(201);
+      expect(status).toBe(400);
+      expect(body).toEqual(
+        expect.objectContaining({ message: expect.stringContaining('changing their role in Members') }),
+      );
     });
   });
 
   describe('PUT /admin/users/:id', () => {
-    it('should allow a non-admin to become an admin', async () => {
+    it('should not allow a non-admin to become an admin here (the role is changed in Members)', async () => {
       const user = await utils.userSetup(admin.accessToken, createUserDto.create('admin2'));
       const { status, body } = await request(app)
         .put(`/admin/users/${user.userId}`)
         .send({ isAdmin: true })
         .set('Authorization', `Bearer ${admin.accessToken}`);
 
-      expect(status).toBe(200);
-      expect(body).toMatchObject({ isAdmin: true });
+      expect(status).toBe(400);
+      expect(body).toEqual(
+        expect.objectContaining({ message: expect.stringContaining('changing their role in Members') }),
+      );
     });
 
     it('ignores updates to profileImagePath', async () => {
