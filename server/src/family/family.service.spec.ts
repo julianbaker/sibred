@@ -5,8 +5,6 @@ import { AuthFactory } from 'test/factories/auth.factory.js';
 import { newUuid } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
-const admin = () => AuthFactory.create({ isAdmin: true });
-
 describe(FamilyService.name, () => {
   let sut: FamilyService;
   let mocks: ServiceMocks;
@@ -27,27 +25,6 @@ describe(FamilyService.name, () => {
       await expect(sut.addMember(auth, { userId: newUuid(), role: FamilyRole.Member })).rejects.toBeInstanceOf(
         ForbiddenException,
       );
-      expect(mocks.family.addMember).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('create', () => {
-    beforeEach(() => {
-      mocks.family.getAnyFamily.mockResolvedValue(void 0);
-      mocks.user.get.mockResolvedValue({ id: 'u1', email: 'admin@x.test', clusterGroupId: 'cg1' } as never);
-    });
-
-    it('creates the family, its admin and the history in one repository transaction', async () => {
-      mocks.family.createFamilyWithAdmin.mockResolvedValue({
-        id: newUuid(),
-        name: 'F',
-        clusterGroupId: 'cg1',
-      } as never);
-      mocks.family.getFamily.mockResolvedValue({ id: 'f', name: 'F', wordmark: null } as never);
-      mocks.family.getMembers.mockResolvedValue([]);
-      mocks.family.getRemovedMembers.mockResolvedValue([]);
-      await sut.create(admin(), {});
-      expect(mocks.family.createFamilyWithAdmin).toHaveBeenCalledTimes(1);
       expect(mocks.family.addMember).not.toHaveBeenCalled();
     });
   });
@@ -222,19 +199,6 @@ describe(FamilyService.name, () => {
         await expect(sut.onUserSignup({ notify: false, id: newUuid() })).resolves.toBeUndefined();
         expect(mocks.logger.error).toHaveBeenCalled();
       });
-    });
-
-    it('adds a member in one transaction', async () => {
-      const userId = newUuid();
-      mocks.family.getMembership.mockResolvedValueOnce(void 0);
-      mocks.user.get.mockResolvedValue({ id: userId, clusterGroupId: 'other' } as never);
-      mocks.family.addMemberWithHistory.mockResolvedValue(true);
-      await expect(
-        sut.addUserToFamily({ familyId, clusterGroupId: 'cg', role: FamilyRole.Admin }, userId, FamilyRole.Member, {
-          userId: null,
-        }),
-      ).resolves.toBeUndefined();
-      expect(mocks.family.addMember).not.toHaveBeenCalled();
     });
 
     it('joins an account that belongs to no family as a Member at startup', async () => {

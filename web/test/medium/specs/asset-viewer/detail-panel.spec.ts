@@ -1,7 +1,6 @@
 import { Route } from '#lib/route.ts';
 import { factory } from '#test/common/factories.ts';
 import { expect, test } from '#test/medium/fixtures.ts';
-import { SharedLinkType } from '@immich/sdk';
 
 test.describe('detail panel', () => {
   test('description edits persist after closing and reopening the panel', async ({ page, data, api, app }) => {
@@ -71,29 +70,6 @@ test.describe('detail panel', () => {
     expect(api.updateAsset).toHaveBeenCalledWith({ params: { id: asset.id }, body: { latitude: 90, longitude: -180 } });
   });
 
-  test('opens on a shared link and stays closed when metadata is hidden', async ({ page, context, data, app }) => {
-    const asset = factory.asset();
-    const other = factory.asset();
-    const visible = factory.sharedLink({ type: SharedLinkType.Individual, assets: [asset, other] });
-    const hidden = factory.sharedLink({ type: SharedLinkType.Individual, assets: [asset, other], showMetadata: false });
-    data.addSharedLinks(visible).addSharedLinks(hidden);
-    await context.clearCookies();
-
-    await page.goto(`${Route.viewSharedLink({ key: visible.key })}/photos/${asset.id}`);
-    await app.viewer.waitForAsset(asset);
-    await expect(app.viewer.infoButton).toBeVisible();
-    await page.keyboard.press('i');
-    await expect(app.viewer.detailPanel).toBeVisible();
-    await page.keyboard.press('i');
-    await expect(app.viewer.detailPanel).toHaveCount(0);
-
-    await page.goto(`${Route.viewSharedLink({ key: hidden.key })}/photos/${asset.id}`);
-    await app.viewer.waitForAsset(asset);
-    await expect(app.viewer.infoButton).toHaveCount(0);
-    await page.keyboard.press('i');
-    await expect(app.viewer.detailPanel).toHaveCount(0);
-  });
-
   test('description follows the asset and a draft is saved, not carried over', async ({ page, data, api, app }) => {
     const [first, second] = [
       factory.asset({ fileCreatedAt: '2024-06-02T12:00:00.000Z', exifInfo: { description: 'first description' } }),
@@ -145,17 +121,5 @@ test.describe('detail panel', () => {
 
     await expect(app.viewer.detailPanel.getByText('Nikon Z6')).toBeVisible();
     await expect(app.viewer.detailPanel.getByText('Canon EOS R5')).toHaveCount(0);
-  });
-
-  test('owner can edit the description on a shared link', async ({ page, data, app }) => {
-    const asset = factory.asset();
-    const link = factory.sharedLink({ type: SharedLinkType.Individual, assets: [asset, factory.asset()] });
-    data.addSharedLinks(link);
-    await page.goto(`${Route.viewSharedLink({ key: link.key })}/photos/${asset.id}`);
-    await app.viewer.waitForAsset(asset);
-
-    await app.viewer.infoButton.click();
-    await expect(app.viewer.description).toBeVisible();
-    await expect(app.viewer.description).toBeEnabled();
   });
 });

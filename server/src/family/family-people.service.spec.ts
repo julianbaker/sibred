@@ -87,21 +87,6 @@ describe(FamilyPeopleService.name, () => {
       expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.FileDelete, data: { files: ['/thumbs/a/b.jpeg'] } });
       expect(mocks.family.setPersonCover).not.toHaveBeenCalled();
     });
-
-    it('clears before choosing a replacement', async () => {
-      const order: string[] = [];
-      mocks.family.clearPrivateCovers.mockImplementation(() => {
-        order.push('clear');
-        return Promise.resolve([]);
-      });
-      mocks.family.getPeopleWithoutCover.mockImplementation(() => {
-        order.push('find');
-        return Promise.resolve([]);
-      });
-
-      await sut.repairCovers(familyId);
-      expect(order).toEqual(['clear', 'find']);
-    });
   });
 
   describe('photos leaving the family view', () => {

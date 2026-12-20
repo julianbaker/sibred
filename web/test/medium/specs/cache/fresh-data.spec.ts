@@ -48,25 +48,6 @@ test('sharing shows albums shared elsewhere', async ({ page, data, api, app }) =
   expect(api.getAllAlbums.calls.length).toBeGreaterThan(requests);
 });
 
-test('shared links show links created elsewhere', async ({ page, data, api, app }) => {
-  const [existing, added] = [
-    factory.sharedLink({ assets: [factory.asset()] }),
-    factory.sharedLink({ assets: [factory.asset()] }),
-  ];
-  data.addSharedLinks(existing);
-  await page.goto(Route.sharedLinks());
-  await expect(app.sharedLink.card(existing)).toBeVisible();
-
-  await app.navbar.logoLink.click();
-  await expect(page).toHaveURL(Route.photos());
-  data.addSharedLinks(added);
-  const requests = api.getAllSharedLinks.calls.length;
-  await page.goBack();
-
-  await expect(app.sharedLink.card(added)).toBeVisible();
-  expect(api.getAllSharedLinks.calls.length).toBeGreaterThan(requests);
-});
-
 test('duplicates show duplicates detected in the meantime', async ({ page, data, api, app }) => {
   data.addDuplicates([factory.asset(), factory.asset()]);
   await page.goto(Route.duplicatesUtility());

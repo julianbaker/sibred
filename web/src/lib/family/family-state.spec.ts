@@ -1,13 +1,20 @@
 import { FamilyState } from '#lib/family/family-state.svelte.ts';
 import { FamilyRole } from '@immich/sdk';
 
-const mocks = vi.hoisted(() => ({ getMyFamily: vi.fn() }));
-vi.mock('@immich/sdk', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getMyFamily: mocks.getMyFamily,
-  // the SDK's own test is "an HttpError"; here anything carrying a status stands in for one
-  isHttpError: (error: unknown) => typeof (error as { status?: unknown } | null)?.status === 'number',
-}));
+// Only the question the state asks is replaced. The SDK itself stays real, so an answer from the server turns into
+// the same `HttpError` it throws in the app (see `answerWith`).
+const mocks = vi.hoisted(() => ({ getMyFamily: vi.fn(), sdk: undefined as unknown as typeof import('@immich/sdk') }));
+vi.mock('@immich/sdk', async (importOriginal) => {
+  const sdk = await importOriginal<typeof import('@immich/sdk')>();
+  mocks.sdk = sdk;
+  return { ...sdk, getMyFamily: mocks.getMyFamily };
+});
+
+/** Makes the next question run through the real SDK, with the server answering this status. */
+const answerWith = (status: number, statusText: string) => {
+  mocks.sdk.defaults.fetch = () => Promise.resolve(Response.json({ message: statusText }, { status, statusText }));
+  mocks.getMyFamily.mockImplementationOnce(() => mocks.sdk.getMyFamily());
+};
 
 describe('FamilyState', () => {
   beforeEach(() => mocks.getMyFamily.mockReset());
@@ -76,7 +83,12 @@ describe('FamilyState', () => {
     expect(state.inFamily).toBe(false);
     expect(state.noFamily).toBe(false);
 
-    mocks.getMyFamily.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }));
+    answerWith(500, 'Internal Server Error');
+    await state.load();
+    expect(state.inFamily).toBe(false);
+    expect(state.noFamily).toBe(false);
+
+    answerWith(404, 'Not Found');
     await state.load();
     expect(state.noFamily).toBe(true);
 
