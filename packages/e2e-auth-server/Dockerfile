@@ -9,6 +9,8 @@ RUN npm install --global corepack@latest && \
 WORKDIR /usr/src/app
 
 COPY package* pnpm* .pnpmfile.cjs ./
+# the workspace patches @immich/sql-tools and @immich/ui; a frozen install fails without the patch files
+COPY patches ./patches
 COPY ./packages/e2e-auth-server/package.json ./packages/e2e-auth-server/
 
 WORKDIR /usr/src/app/packages/e2e-auth-server
