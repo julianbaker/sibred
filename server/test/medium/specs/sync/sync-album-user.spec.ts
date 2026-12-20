@@ -14,6 +14,14 @@ const setup = async (db?: Kysely<DB>) => {
   return { auth, user, session, ctx };
 };
 
+// Rows written in the same millisecond have no fixed order: the sync id is a time-based uuid, and clients acknowledge
+// by that id, not by position. Compare the rows as a set and keep one real rule: the completion event comes last.
+const expectRowsThenComplete = (response: unknown[], rows: unknown[]) => {
+  expect(response).toHaveLength(rows.length + 1);
+  expect(response.slice(0, -1)).toEqual(expect.arrayContaining(rows));
+  expect(response.at(-1)).toEqual(expect.objectContaining({ type: SyncEntityType.SyncCompleteV1 }));
+};
+
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
@@ -25,7 +33,7 @@ describe(SyncRequestType.AlbumUsersV1, () => {
     const { user } = await ctx.newUser();
     const { albumUser } = await ctx.newAlbumUser({ albumId: album.id, userId: user.id, role: AlbumUserRole.Editor });
 
-    await expect(ctx.syncStream(auth, [SyncRequestType.AlbumUsersV1])).resolves.toEqual([
+    expectRowsThenComplete(await ctx.syncStream(auth, [SyncRequestType.AlbumUsersV1]), [
       {
         ack: expect.any(String),
         data: expect.objectContaining({
@@ -43,7 +51,6 @@ describe(SyncRequestType.AlbumUsersV1, () => {
         }),
         type: SyncEntityType.AlbumUserV1,
       },
-      expect.objectContaining({ type: SyncEntityType.SyncCompleteV1 }),
     ]);
   });
 
@@ -55,7 +62,7 @@ describe(SyncRequestType.AlbumUsersV1, () => {
       const { albumUser } = await ctx.newAlbumUser({ albumId: album.id, userId: user1.id, role: AlbumUserRole.Editor });
 
       const response = await ctx.syncStream(auth, [SyncRequestType.AlbumUsersV1]);
-      expect(response).toEqual([
+      expectRowsThenComplete(response, [
         {
           ack: expect.any(String),
           data: expect.objectContaining({
@@ -73,7 +80,6 @@ describe(SyncRequestType.AlbumUsersV1, () => {
           }),
           type: SyncEntityType.AlbumUserV1,
         },
-        expect.objectContaining({ type: SyncEntityType.SyncCompleteV1 }),
       ]);
 
       await ctx.syncAckAll(auth, response);
