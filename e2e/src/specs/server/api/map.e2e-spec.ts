@@ -25,7 +25,8 @@ describe('/map', () => {
 
     const adminFiles = ['formats/heic/IMG_2682.heic', 'metadata/gps-position/thompson-springs.jpg'];
     const adminArchivedFile = 'metadata/dates/datetimeoriginal-gps.jpg';
-    const partnerFile = 'metadata/gps-position/thompson-springs.jpg';
+    // not a file the admin uploaded: the family refuses the same photo from a second member (it is a duplicate)
+    const partnerFile = 'metadata/gps-position/empty_gps.jpg';
     utils.resetEvents();
     const uploadFile = async (accessToken: string, input: string) => {
       const filepath = join(testAssetDir, input);
