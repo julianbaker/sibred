@@ -59,22 +59,11 @@ describe(TrashService.name, () => {
       expect(mocks.trash.empty).not.toHaveBeenCalled();
     });
 
-    it('should restore their own trash', async () => {
-      mocks.trash.restore.mockResolvedValue(2);
-      await expect(sut.restore(authStub.user1)).resolves.toEqual({ count: 2 });
-      expect(mocks.trash.restore).toHaveBeenCalledWith('user-id');
-    });
-
-    it('should restore their own trashed photos', async () => {
+    it('should restore nothing, not even their own trash (owner 2026-12-20)', async () => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1']));
-      mocks.trash.restoreAll.mockResolvedValue(1);
-      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-1'] })).resolves.toEqual({ count: 1 });
-      expect(mocks.trash.restoreAll).toHaveBeenCalledWith(['asset-1']);
-    });
-
-    it("should not restore someone else's photo", async () => {
-      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
-      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-2'] })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(sut.restore(authStub.user1)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(sut.restoreAssets(authStub.user1, { ids: ['asset-1'] })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mocks.trash.restore).not.toHaveBeenCalled();
       expect(mocks.trash.restoreAll).not.toHaveBeenCalled();
     });
 

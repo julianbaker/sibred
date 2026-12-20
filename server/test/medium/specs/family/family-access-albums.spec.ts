@@ -43,10 +43,12 @@ import { ActivityService } from 'src/services/activity.service.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { DownloadService } from 'src/services/download.service.js';
+import { DuplicateService } from 'src/services/duplicate.service.js';
 import { NotificationService } from 'src/services/notification.service.js';
 import { SearchService } from 'src/services/search.service.js';
 import { StackService } from 'src/services/stack.service.js';
 import { TimelineService } from 'src/services/timeline.service.js';
+import { TrashService } from 'src/services/trash.service.js';
 import { checkAccess } from 'src/utils/access.js';
 import { SyncTestContext, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
@@ -110,6 +112,8 @@ const setup = () => {
     notifications: make(NotificationService),
     assets: make(AssetService).sut as AssetService,
     activity: make(ActivityService).sut as ActivityService,
+    trash: make(TrashService).sut as TrashService,
+    duplicates: make(DuplicateService).sut as DuplicateService,
   };
 };
 
@@ -350,11 +354,12 @@ describe('Viewers change no album', () => {
     await s.family.updateMember(f.adminAuth, f.ann.id, { role: FamilyRole.Viewer });
 
     await expect(s.albums.update(f.annAuth, album.id, { albumName: 'Mine' })).rejects.toThrow();
-    await expect(s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow('Viewers');
-    await expect(s.albums.removeAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow('Viewers');
+    // a published album is the family's, so it is no longer only theirs to change
+    await expect(s.albums.addAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
+    await expect(s.albums.removeAssets(f.annAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
     await expect(s.albums.addUsers(f.annAuth, album.id, { albumUsers: [] } as any)).rejects.toThrow('Viewers');
-    await expect(s.albums.create(f.annAuth, { albumName: 'New' } as any)).rejects.toThrow('Viewers');
     await expect(s.albums.delete(f.annAuth, album.id)).rejects.toThrow('Viewers');
+    await expect(s.familyAlbums.makePrivate(f.annAuth, album.id)).rejects.toThrow();
     // comments and likes stay open, and the album stays readable
     expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(true);
     expect(await canDo(s, f.annAuth, Permission.ActivityCreate, album.id)).toBe(true);
@@ -375,6 +380,65 @@ describe('Viewers change no album', () => {
 
     await expect(s.albums.addAssets(f.bobAuth, album.id, { ids: [another.id] })).rejects.toThrow();
     await expect(s.albums.removeAssets(f.bobAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
+  });
+});
+
+describe('a Viewer’s own albums, trash and duplicates (owner 2026-12-20)', () => {
+  it('makes an album of their own, adds and removes family photos in it, and never publishes or shares it', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+
+    const album = await s.albums.create(f.viewerAuth, { albumName: 'Mine' } as any);
+    expect(await s.albums.addAssets(f.viewerAuth, album.id, { ids: [asset.id] })).toEqual([
+      { id: asset.id, success: true },
+    ]);
+    const mine = (await s.familyAlbums.getAll(f.viewerAuth)).find(({ albumId }) => albumId === album.id);
+    expect(mine).toMatchObject({ isOwner: true, published: false, canAdd: true });
+    expect(await s.familyAlbums.get(f.viewerAuth, album.id)).toMatchObject({ canAdd: true, canRemoveAny: true });
+    expect(await s.albums.removeAssets(f.viewerAuth, album.id, { ids: [asset.id] })).toEqual([
+      { id: asset.id, success: true },
+    ]);
+
+    await expect(s.familyAlbums.publish(f.viewerAuth, album.id, { userIds: [] } as any)).rejects.toThrow();
+    await expect(
+      s.albums.create(f.viewerAuth, { albumName: 'Shared', albumUsers: [{ userId: f.ann.id }] } as any),
+    ).rejects.toThrow('Viewers');
+    // nobody else reads or adds to a Viewer's album
+    expect(await canDo(s, f.annAuth, Permission.AlbumRead, album.id)).toBe(false);
+    expect(await canDo(s, f.annAuth, Permission.AlbumAssetCreate, album.id)).toBe(false);
+  });
+
+  it('adds nothing to an album that is not their own', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { album } = await s.ctx.newAlbum({ ownerId: f.ann.id });
+    const { asset } = await s.ctx.newAsset({ ownerId: f.ann.id });
+
+    await expect(s.albums.addAssets(f.viewerAuth, album.id, { ids: [asset.id] })).rejects.toThrow();
+    expect(await canDo(s, f.viewerAuth, Permission.AlbumAssetDelete, album.id)).toBe(false);
+  });
+
+  it('sees and downloads their own trash but restores none of it', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const { asset } = await s.ctx.newAsset({ ownerId: f.viewer.id, deletedAt: new Date() });
+
+    expect(await canDo(s, f.viewerAuth, Permission.AssetRead, asset.id)).toBe(true);
+    expect(await canDo(s, f.viewerAuth, Permission.AssetDownload, asset.id)).toBe(true);
+    await expect(s.trash.restoreAssets(f.viewerAuth, { ids: [asset.id] })).rejects.toThrow('Viewers');
+    await expect(s.trash.restore(f.viewerAuth)).rejects.toThrow('Viewers');
+    await expect(s.trash.empty(f.viewerAuth)).rejects.toThrow('Viewers');
+  });
+
+  it('clears no duplicate mark', async () => {
+    const s = setup();
+    const f = await newFamily(s);
+    const duplicateId = crypto.randomUUID();
+    await s.ctx.newAsset({ ownerId: f.viewer.id, duplicateId });
+    await s.ctx.newAsset({ ownerId: f.viewer.id, duplicateId });
+
+    await expect(s.duplicates.delete(f.viewerAuth, duplicateId)).rejects.toThrow('Viewers');
   });
 });
 

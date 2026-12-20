@@ -17,7 +17,7 @@ export class FamilyAlbumService extends BaseService {
   async getAll(auth: AuthDto): Promise<FamilyAlbumSummaryDto[]> {
     await requireFamilyRole(this.familyRepository, auth);
     const rows = await this.familyRepository.getAlbumFamilyStates(auth.user.id);
-    // a demoted Viewer still owns albums but writes fail, so nothing offers to add
+    // a Viewer adds only to their own unpublished albums (owner 2026-12-20), the same rule as AlbumAssetCreate
     const viewer = await this.accessRepository.family.isViewer(auth.user.id);
     return rows.map((row) => {
       const published = !!row.publishedAt;
@@ -28,7 +28,7 @@ export class FamilyAlbumService extends BaseService {
         isOwner,
         published,
         publishedAt: row.publishedAt ?? null,
-        canAdd: !viewer && (isOwner || (published && row.role === AlbumUserRole.Editor)),
+        canAdd: viewer ? isOwner && !published : isOwner || (published && row.role === AlbumUserRole.Editor),
       };
     });
   }
@@ -147,7 +147,8 @@ export class FamilyAlbumService extends BaseService {
       publishedBy: state.publishedBy,
       editorIds: published ? state.editorIds : [],
       canAdd,
-      canRemoveAny: isOwner && !(await this.accessRepository.family.isViewer(auth.user.id)),
+      // the owner removes any photo, a Viewer only while the album is theirs alone (the same rule as AlbumAssetDelete)
+      canRemoveAny: isOwner && (!published || !(await this.accessRepository.family.isViewer(auth.user.id))),
       removableAssetIds,
     };
   }

@@ -159,7 +159,7 @@
         <ActionMenuItem action={Actions.Download} />
         <ActionMenuItem action={Actions.DownloadOriginal} />
 
-        {#if !isLocked && asset.isTrashed}
+        {#if !isLocked && asset.isTrashed && (!familyState.inFamily || familyState.canContribute)}
           <RestoreAction {asset} {onAction} />
         {/if}
 

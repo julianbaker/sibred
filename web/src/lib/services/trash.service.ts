@@ -1,3 +1,4 @@
+import { familyState } from '#lib/family/family-state.svelte.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
 import { emptyTrash, restoreTrash } from '@immich/sdk';
@@ -6,17 +7,20 @@ import { mdiDeleteForeverOutline, mdiHistory } from '@mdi/js';
 import type { MessageFormatter } from 'svelte-i18n';
 
 export const getTrashActions = ($t: MessageFormatter, assetCount: number) => {
+  // family fork (owner 2026-12-20): a Viewer sees and downloads their trash but restores or empties nothing
+  const canChange = () => !familyState.inFamily || familyState.canContribute;
+
   const RestoreAll: ActionItem = {
     title: $t('restore_all'),
     icon: mdiHistory,
-    $if: () => assetCount > 0,
+    $if: () => assetCount > 0 && canChange(),
     onAction: () => handleRestoreTrash(),
   };
 
   const Empty: ActionItem = {
     title: $t('empty_trash'),
     icon: mdiDeleteForeverOutline,
-    $if: () => assetCount > 0,
+    $if: () => assetCount > 0 && canChange(),
     onAction: () => handleEmptyTrash(),
   };
 

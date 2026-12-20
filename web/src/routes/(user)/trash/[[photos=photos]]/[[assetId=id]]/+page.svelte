@@ -5,7 +5,9 @@
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import { familyState } from '#lib/family/family-state.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
@@ -80,7 +82,11 @@
 {#if assetMultiSelectManager.selectionActive}
   <AssetSelectControlBar>
     <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
-    <DeleteAssets force onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)} />
-    <RestoreAssets onRestore={(assetIds) => timelineManager.removeAssets(assetIds)} />
+    <DownloadAction />
+    <!-- family fork (owner 2026-12-20): a Viewer downloads from their trash but deletes or restores nothing -->
+    {#if !familyState.inFamily || familyState.canContribute}
+      <DeleteAssets force onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)} />
+      <RestoreAssets onRestore={(assetIds) => timelineManager.removeAssets(assetIds)} />
+    {/if}
   </AssetSelectControlBar>
 {/if}

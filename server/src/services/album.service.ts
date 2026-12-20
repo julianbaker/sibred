@@ -87,7 +87,9 @@ export class AlbumService extends BaseService {
     return {
       ...(await this.mapWithMetadata(album, auth)),
       contributorCounts:
-        isShared && !auth.sharedLink ? await this.albumRepository.getContributorCounts(album.id, auth.user.id) : undefined,
+        isShared && !auth.sharedLink
+          ? await this.albumRepository.getContributorCounts(album.id, auth.user.id)
+          : undefined,
     };
   }
 
@@ -102,8 +104,11 @@ export class AlbumService extends BaseService {
   }
 
   async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
-    await requireFamilyWriter(this.accessRepository, auth);
     const albumUsers = (dto.albumUsers || []).filter(({ userId }) => userId !== auth.user.id);
+    // family fork (owner 2026-12-20): a Viewer makes albums of their own, but shares them with nobody
+    if (albumUsers.length > 0) {
+      await requireFamilyWriter(this.accessRepository, auth);
+    }
 
     for (const { userId } of albumUsers) {
       const exists = await this.userRepository.get(userId, {});

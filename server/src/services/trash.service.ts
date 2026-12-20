@@ -16,8 +16,8 @@ export class TrashService extends BaseService {
       return { count: 0 };
     }
 
-    // family fork: a Viewer may restore their own photos (an admin may have trashed them)
-    await this.requireAccess({ auth, permission: Permission.AssetDelete, ids, viewerMayRestoreOwn: true });
+    // family fork (owner 2026-12-20): a Viewer sees and downloads their trash but restores nothing
+    await this.requireAccess({ auth, permission: Permission.AssetDelete, ids });
     await this.trashRepository.restoreAll(ids);
     await this.eventRepository.emit('AssetRestoreAll', { assetIds: ids, userId: auth.user.id });
 
@@ -27,7 +27,8 @@ export class TrashService extends BaseService {
   }
 
   async restore(auth: AuthDto): Promise<TrashResponseDto> {
-    // family fork: restores only the caller's own trash, which a Viewer may do (see restoreAssets)
+    // family fork: restores only the caller's own trash, which a Viewer may not do (see restoreAssets)
+    await requireFamilyWriter(this.accessRepository, auth);
     const count = await this.trashRepository.restore(auth.user.id);
     if (count > 0) {
       this.logger.log(`Restored ${count} asset(s) from trash`);

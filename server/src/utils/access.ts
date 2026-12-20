@@ -38,7 +38,6 @@ export type AccessRequest = {
   photo, and the nightly job would otherwise delete it for good). Only `AssetDelete` is affected, and
   only the owner check applies, so nothing else is newly allowed.
   */
-  viewerMayRestoreOwn?: boolean;
 };
 
 export type AccessPersonRequest = {
@@ -60,9 +59,10 @@ export const requireUploadAccess = (auth: AuthDto | null): AuthDto => {
 /**
 Family fork: Viewers see and download everything and change nothing. These are refused before any stock
 owner grant, so a photo a Viewer owns (uploaded before being demoted, or added as a Viewer) is not
-writable either. That includes albums: a Viewer who owns or edits one renames, deletes, shares and changes
-its photos no more than anyone else; comments and likes (`ActivityCreate`) stay open, and a Viewer may still
-leave an album shared with them.
+writable either: not restored from the trash, not cleared as a duplicate. Albums (owner 2026-12-20): a Viewer
+creates albums and adds or removes family photos in their own unpublished ones (see `AlbumAssetCreate`), but
+never publishes, renames, shares or deletes one, and edits nobody else's; comments and likes (`ActivityCreate`)
+stay open, and a Viewer may still leave an album shared with them.
 */
 const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.AssetUpdate,
@@ -89,11 +89,9 @@ const VIEWER_BLOCKED_PERMISSIONS = new Set<Permission>([
   Permission.AlbumUpdate,
   Permission.AlbumDelete,
   Permission.AlbumShare,
-  Permission.AlbumAssetCreate,
-  Permission.AlbumAssetDelete,
   Permission.AlbumUserCreate,
   Permission.AlbumUserUpdate,
-  Permission.AssetShare,
+  Permission.DuplicateDelete,
 ]);
 
 export const requireFamilyWriter = async (access: AccessRepository, auth: AuthDto) => {
@@ -107,7 +105,7 @@ export const requireAccess = async (access: AccessRepository, request: AccessReq
   if (areSetsEqual(new Set(request.ids), allowedIds)) {
     return;
   }
-  if (VIEWER_BLOCKED_PERMISSIONS.has(request.permission) && !request.viewerMayRestoreOwn) {
+  if (VIEWER_BLOCKED_PERMISSIONS.has(request.permission)) {
     await requireFamilyWriter(access, request.auth);
   }
   throw new BadRequestException(`Not found or no ${request.permission} access`);
@@ -154,7 +152,7 @@ export const checkPersonAccess = async (
 
 export const checkAccess = async (
   access: AccessRepository,
-  { ids, auth, permission, familyGrant, viewerMayRestoreOwn }: AccessRequest,
+  { ids, auth, permission, familyGrant }: AccessRequest,
 ): Promise<Set<string>> => {
   const idSet = Array.isArray(ids) ? new Set(ids) : ids;
   if (idSet.size === 0) {
@@ -162,13 +160,7 @@ export const checkAccess = async (
   }
 
   // family fork: a Viewer's writes are refused before any stock owner grant
-  const ownRestore = viewerMayRestoreOwn && permission === Permission.AssetDelete;
-  if (
-    !ownRestore &&
-    !auth.sharedLink &&
-    VIEWER_BLOCKED_PERMISSIONS.has(permission) &&
-    (await access.family.isViewer(auth.user.id))
-  ) {
+  if (!auth.sharedLink && VIEWER_BLOCKED_PERMISSIONS.has(permission) && (await access.family.isViewer(auth.user.id))) {
     return new Set<string>();
   }
 
@@ -268,8 +260,8 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
         auth.user.id,
         await access.asset.checkAlbumAccess(auth.user.id, ids.difference(isOwner)),
       );
-      // family fork: admins and members may add any family photo to an album they may edit (public links are off,
-      // see familyRefuseSharedLinks); Viewers change nothing
+      // family fork: any current member may add a family photo to an album they may edit (public links are off,
+      // see familyRefuseSharedLinks); which albums a Viewer may edit is decided by AlbumAssetCreate
       return withFamilyAccess(isOwner.union(isAlbum), ids, (rest) =>
         access.family.checkAssetShareAccess(auth.user.id, rest),
       );
@@ -373,6 +365,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AlbumAssetCreate: {
       const isOwner = await access.album.checkOwnerAccess(auth.user.id, ids);
+      // family fork (owner 2026-12-20): a Viewer changes the photos only of their own albums that are not published
+      if (await access.family.isViewer(auth.user.id)) {
+        return access.family.getPrivateFamilyAlbumIds(isOwner);
+      }
       const isShared = await access.album.checkSharedAlbumAccess(
         auth.user.id,
         ids.difference(isOwner),
@@ -423,6 +419,10 @@ const checkOtherAccess = async (access: AccessRepository, request: OtherAccessRe
 
     case Permission.AlbumAssetDelete: {
       const isOwner = await access.album.checkOwnerAccess(auth.user.id, ids);
+      // family fork (owner 2026-12-20): a Viewer changes the photos only of their own albums that are not published
+      if (await access.family.isViewer(auth.user.id)) {
+        return access.family.getPrivateFamilyAlbumIds(isOwner);
+      }
       const isShared = await access.album.checkSharedAlbumAccess(
         auth.user.id,
         ids.difference(isOwner),

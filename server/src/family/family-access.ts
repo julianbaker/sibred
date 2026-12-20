@@ -136,11 +136,14 @@ export class FamilyAccess {
     return new Set(rows.map(({ id }) => id));
   }
 
-  /** Adding the family's photos to an album the member may edit: admins and members (the album's own rules apply). */
+  /**
+  Adding the family's photos to an album the member may edit: every current member, Viewers too, since the album's
+  own rules decide who may edit it (a Viewer only their own unpublished albums, owner 2026-12-20).
+  */
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID_SET] })
   @ChunkedSet({ paramIndex: 1 })
   checkAssetShareAccess(userId: string, assetIds: Set<string>): Promise<Set<string>> {
-    return this.checkAssetAccess(userId, assetIds, EDIT_ROLES);
+    return this.checkAssetAccess(userId, assetIds, ALL_ROLES);
   }
 
   /**
