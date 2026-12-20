@@ -1,4 +1,3 @@
-import { Route } from '#lib/route.ts';
 import type { MockData } from '#test/common/data.ts';
 import type { AssetResponseDto, IntegrityReport } from '@immich/sdk';
 import { expect, type Page } from '@playwright/test';
@@ -14,7 +13,6 @@ export const createApp = (page: Page, data: MockData) => {
   const labelled = (name: string) => page.getByLabel(name, { exact: true });
 
   const viewer = createViewer(page);
-  const card = (link: { key: string }) => page.locator(`a[href="${Route.viewSharedLink(link)}"]`);
   const memoryRoot = page.getByTestId('memory-viewer');
   const memoryGallery = page.getByTestId('memory-gallery');
 
@@ -42,7 +40,6 @@ export const createApp = (page: Page, data: MockData) => {
           passwordInput: labelled('password'),
           confirmPasswordInput: labelled('confirm_password'),
           nameInput: labelled('name'),
-          adminSwitch: labelled('admin.admin_user'),
           createButton: button('create'),
           saveButton: button('save'),
         },
@@ -86,26 +83,6 @@ export const createApp = (page: Page, data: MockData) => {
       currentAssetId: () => {
         const url = new URL(page.url());
         return url.pathname.match(/\/memories\/[^/]+\/photos\/([^/]+)/)?.[1] ?? url.searchParams.get('assetId');
-      },
-    },
-
-    sharedLink: {
-      passwordInput: page.getByPlaceholder('Password'),
-      submitButton: button('submit'),
-      showPasswordButton: labelled('show_password'),
-      hidePasswordButton: labelled('hide_password'),
-      downloadButton: labelled('download'),
-      removeFromSharedLinkButton: labelled('remove_from_shared_link'),
-      notFoundHeading: page.getByRole('heading', { name: /errors\.page_not_found/ }),
-      homeLink: page.locator('a[href="/"]'),
-      heading: (name: string) => page.getByRole('heading', { name }),
-      confirmRemove: () => button('remove').click(),
-      card,
-      cover: (link: { key: string }) => card(link).getByTestId('album-image'),
-      brokenCover: (link: { key: string }) => card(link).getByTestId('broken-asset'),
-      form: {
-        showMetadataSwitch: page.getByRole('dialog').getByLabel('show_metadata', { exact: true }),
-        allowDownloadSwitch: page.getByRole('dialog').getByLabel('allow_public_user_to_download', { exact: true }),
       },
     },
 

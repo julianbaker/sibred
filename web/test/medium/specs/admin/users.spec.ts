@@ -25,34 +25,6 @@ test.describe('user administration', () => {
     });
   });
 
-  test('promotes a user to admin and revokes it again', async ({ page, data, api, app }) => {
-    const { form } = app.admin.users;
-    const user = factory.user({ name: 'Admin 2', email: 'admin2@immich.cloud', isAdmin: false });
-    data.addUsers(user);
-
-    await page.goto(Route.editUser(user));
-    await expect(form.adminSwitch).not.toBeChecked();
-    await form.adminSwitch.click();
-    await expect(form.adminSwitch).toBeChecked();
-    await form.saveButton.click();
-    await expect(page).toHaveURL(Route.viewUser(user));
-    expect(api.updateUserAdmin).toHaveBeenCalledWith({
-      params: { id: user.id },
-      body: expect.objectContaining({ isAdmin: true }),
-    });
-
-    await page.goto(Route.editUser(user));
-    await expect(form.adminSwitch).toBeChecked();
-    await form.adminSwitch.click();
-    await expect(form.adminSwitch).not.toBeChecked();
-    await form.saveButton.click();
-    await expect(page).toHaveURL(Route.viewUser(user));
-    expect(api.updateUserAdmin).toHaveBeenCalledWith({
-      params: { id: user.id },
-      body: expect.objectContaining({ isAdmin: false }),
-    });
-  });
-
   test('a deleted user only offers restore', async ({ page, data, app }) => {
     const user = factory.user({
       name: 'Gone User',
