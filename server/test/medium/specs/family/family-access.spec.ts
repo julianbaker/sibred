@@ -1,6 +1,6 @@
 import { Kysely } from 'kysely';
 import { DateTime } from 'luxon';
-import { AssetVisibility, Permission } from 'src/enum.js';
+import { AssetType, AssetVisibility, Permission } from 'src/enum.js';
 import { FamilyAlbumService } from 'src/family/family-album.service.js';
 import { getUploadRecipients } from 'src/family/family-scope.js';
 import { FamilyRole } from 'src/family/family.enum.js';
@@ -22,6 +22,7 @@ import { StackRepository } from 'src/repositories/stack.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
+import { AssetService } from 'src/services/asset.service.js';
 import { MemoryService } from 'src/services/memory.service.js';
 import { SearchService } from 'src/services/search.service.js';
 import { StackService } from 'src/services/stack.service.js';
@@ -68,6 +69,7 @@ const setup = () => {
     ctx,
     family: family.sut as FamilyService,
     albums,
+    assets: make(AssetService).sut as AssetService,
     familyAlbums: make(FamilyAlbumService).sut as FamilyAlbumService,
     stacks: make(StackService).sut as StackService,
     timeline: make(TimelineService).sut as TimelineService,
@@ -447,6 +449,50 @@ describe('family access', () => {
         }),
       );
       expect(day.id).toEqual([mine.id]);
+    });
+
+    it('counts the family’s photos, but only your own Archive and trash, and only your own bookmarks as favorites', async () => {
+      const s = setup();
+      const f = await newFamily(s);
+      const gone = { deletedAt: new Date(), status: 'trashed' as any };
+      const { asset: annOne } = await s.ctx.newAsset({ ownerId: f.ann.id });
+      const { asset: annTwo } = await s.ctx.newAsset({ ownerId: f.ann.id });
+      await s.ctx.newAsset({ ownerId: f.ann.id, type: AssetType.Video });
+      await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Archive });
+      await s.ctx.newAsset({ ownerId: f.ann.id, visibility: AssetVisibility.Locked });
+      await s.ctx.newAsset({ ownerId: f.ann.id, ...gone });
+      await s.ctx.newAsset({ ownerId: f.bob.id });
+      const { asset: bobArchived } = await s.ctx.newAsset({ ownerId: f.bob.id, visibility: AssetVisibility.Archive });
+      await s.ctx.newAsset({ ownerId: f.bob.id, ...gone });
+      await s.ctx.newAsset({ ownerId: f.outsider.id });
+      // bob bookmarks one of ann's photos and his own archived one; ann bookmarks another of hers
+      const family = s.ctx.get(FamilyRepository);
+      await family.setFavorites(f.bob.id, [annOne.id, bobArchived.id], true);
+      await family.setFavorites(f.ann.id, [annTwo.id], true);
+
+      const stats = (dto: Parameters<AssetService['getStatistics']>[1]) => s.assets.getStatistics(f.bobAuth, dto);
+
+      // the timeline is the family's: ann's and bob's photos, not the Locked or trashed ones, not the outsider's
+      expect(await stats({ visibility: AssetVisibility.Timeline })).toEqual({ images: 3, videos: 1, total: 4 });
+      // Archive and trash are yours alone
+      expect(await stats({ visibility: AssetVisibility.Archive })).toEqual({ images: 1, videos: 0, total: 1 });
+      expect(await stats({ isTrashed: true })).toEqual({ images: 1, videos: 0, total: 1 });
+      // a favorite is the caller's own bookmark, on anyone's photo
+      expect(await stats({ visibility: AssetVisibility.Timeline, isFavorite: true })).toEqual({
+        images: 1,
+        videos: 0,
+        total: 1,
+      });
+      expect(await stats({ visibility: AssetVisibility.Timeline, isFavorite: false })).toEqual({
+        images: 2,
+        videos: 1,
+        total: 3,
+      });
+      expect(await stats({ visibility: AssetVisibility.Archive, isFavorite: true })).toEqual({
+        images: 1,
+        videos: 0,
+        total: 1,
+      });
     });
 
     it('searches every member’s photos, never a Locked one of another member', async () => {
