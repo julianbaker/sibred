@@ -16,7 +16,7 @@ import {
   QueueCommandDto,
   QueueName,
   QueuesResponseLegacyDto,
-  SharedLinkCreateDto,
+  SharedLinkType,
   UpdateLibraryDto,
   UserAdminCreateDto,
   UserPreferencesUpdateDto,
@@ -27,7 +27,6 @@ import {
   createJob,
   createLibrary,
   createPerson,
-  createSharedLink,
   createStack,
   createUserAdmin,
   deleteAssets,
@@ -58,7 +57,7 @@ import {
 } from '@immich/sdk';
 import { BrowserContext } from '@playwright/test';
 import { exec, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -462,8 +461,26 @@ export const utils = {
     );
   },
 
-  createSharedLink: (accessToken: string, dto: SharedLinkCreateDto) =>
-    createSharedLink({ sharedLinkCreateDto: dto }, { headers: asBearerAuth(accessToken) }),
+  // Public links are refused over the API in a family, so one can only exist from before. This stores one directly,
+  // the way an older server did, to check that it opens nothing.
+  createLegacySharedLink: async (dto: { userId: string; albumId?: string; assetIds?: string[]; slug?: string }) => {
+    const db = await utils.connectDatabase();
+    const key = randomBytes(16);
+    const type = dto.albumId ? SharedLinkType.Album : SharedLinkType.Individual;
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO "shared_link" ("userId", "key", "type", "albumId", "slug", "allowUpload", "allowDownload", "showExif")
+       VALUES ($1, $2, $3, $4, $5, false, true, true) RETURNING "id"`,
+      [dto.userId, key, type, dto.albumId ?? null, dto.slug ?? null],
+    );
+    for (const assetId of dto.assetIds ?? []) {
+      await db.query('INSERT INTO "shared_link_asset" ("sharedLinkId", "assetId") VALUES ($1, $2)', [
+        rows[0].id,
+        assetId,
+      ]);
+    }
+
+    return { id: rows[0].id, key: key.toString('base64url'), slug: dto.slug };
+  },
 
   createLibrary: (accessToken: string, dto: CreateLibraryDto) =>
     createLibrary({ createLibraryDto: dto }, { headers: asBearerAuth(accessToken) }),

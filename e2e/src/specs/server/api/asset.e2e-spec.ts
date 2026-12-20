@@ -6,7 +6,6 @@ import {
   getAssetInfo,
   getMyUser,
   LoginResponseDto,
-  SharedLinkType,
 } from '@immich/sdk';
 import { exiftool } from 'exiftool-vendored';
 import { DateTime } from 'luxon';
@@ -173,18 +172,17 @@ describe('/asset', () => {
       });
     });
 
-    it('should work with a shared link', async () => {
-      const sharedLink = await utils.createSharedLink(user1.accessToken, {
-        type: SharedLinkType.Individual,
-        assetIds: [user1Assets[0].id],
-      });
+    it('should refuse a link made before, whatever it shares', async () => {
+      const link = await utils.createLegacySharedLink({ userId: user1.userId, assetIds: [user1Assets[0].id] });
 
-      const { status, body } = await request(app).get(`/assets/${user1Assets[0].id}?key=${sharedLink.key}`);
-      expect(status).toBe(200);
-      expect(body).toMatchObject({ id: user1Assets[0].id });
+      const { status, body } = await request(app).get(`/assets/${user1Assets[0].id}?key=${link.key}`);
+      expect(status).toBe(403);
+      expect(body).toEqual(
+        expect.objectContaining({ message: expect.stringContaining('Public sharing is turned off') }),
+      );
     });
 
-    it('should not send people data for shared links for un-authenticated users', async () => {
+    it('should send people data to a signed-in member', async () => {
       const { status, body } = await request(app)
         .get(`/assets/${user1Assets[0].id}`)
         .set('Authorization', `Bearer ${user1.accessToken}`);
@@ -203,26 +201,21 @@ describe('/asset', () => {
           },
         ],
       });
-
-      const sharedLink = await utils.createSharedLink(user1.accessToken, {
-        type: SharedLinkType.Individual,
-        assetIds: [user1Assets[0].id],
-      });
-
-      const data = await request(app).get(`/assets/${user1Assets[0].id}?key=${sharedLink.key}`);
-      expect(data.status).toBe(200);
-      expect(data.body).toMatchObject({ people: [] });
     });
   });
 
   describe('GET /assets/statistics', () => {
-    it('should return stats of all assets', async () => {
+    // the family's photos are counted together, so the numbers depend on every upload in this file; the exact rule
+    // (family total, personal Archive, own bookmarks) is checked on controlled data in family-access.spec.ts
+    it('should count the whole family’s photos, not only your own', async () => {
       const { status, body } = await request(app)
         .get('/assets/statistics')
         .set('Authorization', `Bearer ${statsUser.accessToken}`);
 
-      expect(body).toEqual({ images: 3, videos: 1, total: 4 });
       expect(status).toBe(200);
+      // statsUser uploaded 4 photos; everyone else's count too
+      expect(body.total).toBeGreaterThan(4);
+      expect(body.images + body.videos).toBe(body.total);
     });
 
     it('should return stats of all favored assets', async () => {
@@ -253,16 +246,6 @@ describe('/asset', () => {
 
       expect(status).toBe(200);
       expect(body).toEqual({ images: 0, videos: 1, total: 1 });
-    });
-
-    it('should return stats of all assets neither favored nor archived', async () => {
-      const { status, body } = await request(app)
-        .get('/assets/statistics')
-        .set('Authorization', `Bearer ${statsUser.accessToken}`)
-        .query({ isFavorite: false, visibility: AssetVisibility.Timeline });
-
-      expect(status).toBe(200);
-      expect(body).toEqual({ images: 1, videos: 0, total: 1 });
     });
   });
 
