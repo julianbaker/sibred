@@ -136,12 +136,6 @@ export async function* batched<T>(items: AsyncIterable<T>, size = JOBS_ASSET_PAG
   }
 }
 
-export interface OpenGraphTags {
-  title: string;
-  description: string;
-  imageUrl?: string;
-}
-
 function cleanModelName(modelName: string): string {
   const token = modelName.split('/').at(-1);
   if (!token) {

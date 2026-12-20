@@ -230,46 +230,4 @@ describe(SharedLinkService.name, () => {
       expect(mocks.sharedLink.update).toHaveBeenCalledWith(expect.objectContaining({ assets: [] }));
     });
   });
-
-  describe('getMetadataTags', () => {
-    it('should return null when auth is not a shared link', async () => {
-      await expect(sut.getMetadataTags(authStub.admin)).resolves.toBe(null);
-
-      expect(mocks.sharedLink.get).not.toHaveBeenCalled();
-    });
-
-    it('should return null when shared link has a password', async () => {
-      const auth = factory.auth({ user: {}, sharedLink: { password: 'password' } });
-
-      await expect(sut.getMetadataTags(auth)).resolves.toBe(null);
-
-      expect(mocks.sharedLink.get).not.toHaveBeenCalled();
-    });
-
-    it('should return metadata tags', async () => {
-      const sharedLink = SharedLinkFactory.from({ description: null })
-        .asset({}, (builder) => builder.exif())
-        .build();
-      mocks.sharedLink.get.mockResolvedValue(getForSharedLink(sharedLink));
-
-      await expect(sut.getMetadataTags(authStub.adminSharedLink)).resolves.toEqual({
-        description: '1 shared photos & videos',
-        imageUrl: `https://my.immich.app/api/assets/${sharedLink.assets[0].id}/thumbnail?key=${sharedLink.key.toString('base64url')}`,
-        title: 'Public Share',
-      });
-
-      expect(mocks.sharedLink.get).toHaveBeenCalled();
-    });
-
-    it('should return metadata tags with a default image path if the asset id is not set', async () => {
-      mocks.sharedLink.get.mockResolvedValue({ ...sharedLinkStub.individual, album: null, assets: [] });
-      await expect(sut.getMetadataTags(authStub.adminSharedLink)).resolves.toEqual({
-        description: '0 shared photos & videos',
-        imageUrl: `https://my.immich.app/feature-panel.png`,
-        title: 'Public Share',
-      });
-
-      expect(mocks.sharedLink.get).toHaveBeenCalled();
-    });
-  });
 });

@@ -16,7 +16,7 @@ import { Permission, SharedLinkType } from 'src/enum.js';
 import { familyRefuseSharedLinks } from 'src/family/family-owner-fields.js';
 import { BaseService } from 'src/services/base.service.js';
 import { asDateTimeString } from 'src/utils/date.js';
-import { OpenGraphTags, findOrFail, getExternalDomain } from 'src/utils/misc.js';
+import { findOrFail } from 'src/utils/misc.js';
 
 @Injectable()
 export class SharedLinkService extends BaseService {
@@ -215,27 +215,6 @@ export class SharedLinkService extends BaseService {
     await this.sharedLinkRepository.update(sharedLink);
 
     return results;
-  }
-
-  async getMetadataTags(auth: AuthDto, defaultDomain?: string): Promise<null | OpenGraphTags> {
-    if (!auth.sharedLink || auth.sharedLink.password) {
-      return null;
-    }
-
-    const config = await this.getConfig({ withCache: true });
-    const sharedLink = await this.findOrFail(auth.sharedLink.userId, auth.sharedLink.id);
-    const assetId = sharedLink.album?.albumThumbnailAssetId || sharedLink.assets[0]?.id;
-    const [albumMetadata] = sharedLink.album ? await this.albumRepository.getMetadataForIds([sharedLink.album.id]) : [];
-    const assetCount = sharedLink.assets.length > 0 ? sharedLink.assets.length : albumMetadata?.assetCount || 0;
-    const imagePath = assetId
-      ? `/api/assets/${assetId}/thumbnail?key=${sharedLink.key.toString('base64url')}`
-      : '/feature-panel.png';
-
-    return {
-      title: sharedLink.album ? sharedLink.album.albumName : 'Public Share',
-      description: sharedLink.description || `${assetCount} shared photos & videos`,
-      imageUrl: new URL(imagePath, getExternalDomain(config.server, defaultDomain)).href,
-    };
   }
 
   private async mapWithAlbumMetadata(sharedLink: SharedLink, { auth }: { auth: AuthDto }) {

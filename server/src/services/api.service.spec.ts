@@ -1,36 +1,35 @@
-import { ApiService, render } from 'src/services/api.service.js';
+import { NextFunction, Request, Response } from 'express';
+import { vitest } from 'vitest';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ApiService } from 'src/services/api.service.js';
+import { newConfigRepositoryMock } from 'test/repositories/config.repository.mock.js';
+
+const serve = (url: string) => {
+  const logger = { setContext: vitest.fn(), warn: vitest.fn() } as unknown as LoggingRepository;
+  const sut = new ApiService(newConfigRepositoryMock() as unknown as ConfigRepository, logger);
+  const res = { status: vitest.fn(), type: vitest.fn(), header: vitest.fn(), send: vitest.fn() };
+  res.status.mockReturnValue(res);
+  res.type.mockReturnValue(res);
+  res.header.mockReturnValue(res);
+  const request = { url, method: 'GET', accepts: () => 'text/html' } as unknown as Request;
+  sut.ssr([])(request, res as unknown as Response, vitest.fn() as NextFunction);
+  return res;
+};
 
 describe(ApiService.name, () => {
-  describe('render', () => {
-    it('should correctly render open graph tags', () => {
-      const output = render('<!-- metadata:tags -->', {
-        title: 'title',
-        description: 'description',
-        imageUrl: 'https://demo.immich.app/api/assets/123',
-      });
-      expect(output).toContain('<meta property="og:title" content="title" />');
-      expect(output).toContain('<meta property="og:description" content="description" />');
-      expect(output).toContain('<meta property="og:image" content="https://demo.immich.app/api/assets/123" />');
+  describe('ssr', () => {
+    it('should serve a page', () => {
+      const res = serve('/photos');
+      expect(res.status).toHaveBeenCalledWith(200);
     });
 
-    it('should escape html tags', () => {
-      expect(
-        render('<!-- metadata:tags -->', {
-          title: "<script>console.log('hello')</script>Test",
-          description: 'description',
-        }),
-      ).toContain(
-        '<meta property="og:title" content="&lt;script&gt;console.log(&#39;hello&#39;)&lt;/script&gt;Test" />',
-      );
-    });
-
-    it('should escape quotes', () => {
-      expect(
-        render('<!-- metadata:tags -->', {
-          title: `0;url=https://example.com" http-equiv="refresh`,
-          description: 'description',
-        }),
-      ).toContain('<meta property="og:title" content="0;url=https://example.com&quot; http-equiv=&quot;refresh" />');
-    });
+    it.each(['/share/some-key', '/s/some-slug'])(
+      'should refuse a share page (%s), even for a link made before',
+      (url) => {
+        const res = serve(url);
+        expect(res.status).toHaveBeenCalledWith(404);
+      },
+    );
   });
 });
