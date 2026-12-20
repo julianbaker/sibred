@@ -230,8 +230,8 @@ describe('family guarantees', () => {
     });
   });
 
-  describe('shared links unchanged', () => {
-    it('grants only the linked photo, never the rest of the family library', async () => {
+  describe('an old shared link', () => {
+    it('reaches only its own photo, never the rest of the family library (a second wall behind the refusal of links)', async () => {
       const setupResult = setup();
       const family = await newFamilyWithOutsider(setupResult);
       const link = await setupResult.ctx.database

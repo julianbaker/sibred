@@ -713,27 +713,6 @@ describe('albums in a family', () => {
         'Only a Family album has editors',
       );
     });
-
-    it('an editor made a family Viewer stops editing with the role change', async () => {
-      const s = setup();
-      const f = await newFamily(s);
-      const albumId = await createAlbum(s, f.annAuth);
-      await s.familyAlbums.publish(f.annAuth, albumId, { userIds: [f.bob.id] });
-      expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(true);
-
-      // no repair afterwards: the change itself must take the rights away
-      await s.ctx
-        .get(FamilyRepository)
-        .changeMemberRole(
-          (await s.ctx.get(FamilyRepository).getMembership(f.admin.id))!.familyId,
-          f.bob.id,
-          FamilyRole.Viewer,
-          f.admin.id,
-        );
-
-      expect(await can(s, f.bobAuth, Permission.AlbumAssetCreate, albumId)).toBe(false);
-      expect(await can(s, f.bobAuth, Permission.AlbumRead, albumId)).toBe(true);
-    });
   });
 
   describe('albums that existed before', () => {

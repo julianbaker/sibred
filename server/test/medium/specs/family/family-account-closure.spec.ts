@@ -344,7 +344,7 @@ describe('Delete Account closes the account after the delay and keeps the upload
     expect((await account(f.leaver.id)).name).toBe('Former member');
   });
 
-  it('drops sessions, API keys, preferences, bookmarks and person stars, and keeps likes and comments', async () => {
+  it('drops sessions, API keys, preferences and bookmarks, and keeps likes and comments', async () => {
     const s = setup();
     const f = await newFamily(s);
     expect(await count('session', f.leaver.id)).toBe(1);
