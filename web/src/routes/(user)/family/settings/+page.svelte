@@ -1,7 +1,9 @@
 <script lang="ts">
   // family fork: the family's name and the website wordmark, members, invite links and invite requests
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import AddAccountModal from '#lib/family/AddAccountModal.svelte';
   import FamilyFace from '#lib/family/FamilyFace.svelte';
+  import MemberEditModal from '#lib/family/MemberEditModal.svelte';
   import SetServerAddressButton from '#lib/family/SetServerAddressButton.svelte';
   import type { FamilyInviteRequestWithPersonDto, FamilyInviteWithPersonDto } from '#lib/family/app-login.ts';
   import { DEFAULT_WORDMARK, branding } from '#lib/family/branding.svelte.ts';
@@ -15,6 +17,7 @@
   } from '#lib/family/member-removal.ts';
   import { createServerAddress } from '#lib/family/server-address.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { handleResetPasswordUserAdmin, handleResetPinCodeUserAdmin } from '#lib/services/user-admin.service.ts';
   import { copyToClipboard } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
@@ -49,6 +52,7 @@
     Alert,
     Badge,
     Button,
+    ContextMenuButton,
     Field,
     Heading,
     Icon,
@@ -60,8 +64,16 @@
     Text,
     Textarea,
     modalManager,
+    type ActionItem,
   } from '@immich/ui';
-  import { mdiCheck } from '@mdi/js';
+  import {
+    mdiAccountPlusOutline,
+    mdiCheck,
+    mdiLockReset,
+    mdiLockSmart,
+    mdiPencilOutline,
+    mdiTrashCanOutline,
+  } from '@mdi/js';
   import { onMount } from 'svelte';
   import type { PageData } from './$types';
 
@@ -114,7 +126,7 @@
   const roleOptions = [
     { value: FamilyRole.Member, label: 'Member (can add and edit)' },
     { value: FamilyRole.Viewer, label: 'Viewer (can view and comment)' },
-    { value: FamilyRole.Admin, label: 'Admin (can manage members)' },
+    { value: FamilyRole.Admin, label: 'Admin (manages members and the server)' },
   ];
   const roleLabel: Record<FamilyRole, string> = {
     [FamilyRole.Admin]: 'Admin',
@@ -259,8 +271,9 @@
   const onRoleChange = async (userId: string, role: FamilyRole) => {
     try {
       await updateFamilyMember({ id: userId, familyMemberUpdateDto: { role } });
-      // the caller's own role may have changed: edit controls elsewhere follow it
-      await Promise.all([refresh(), familyState.refresh()]);
+      // the caller's own role may have changed, and with it Administration (an Admin is the server admin): edit
+      // controls elsewhere follow it
+      await Promise.all([refresh(), familyState.refresh(), authManager.refresh()]);
     } catch (error) {
       handleError(error, 'Could not change the role');
       await Promise.all([refresh(), familyState.refresh()]);
@@ -269,6 +282,42 @@
 
   // a remove, restore or delete is running: the buttons of the member lists wait for it
   let changingMembers = $state(false);
+
+  // Members is the one place accounts are managed (P174): each person's menu holds what Administration > Users had
+  const memberActions = (member: FamilyMemberResponseDto): ActionItem[] => {
+    const self = member.userId === authManager.user.id;
+    const account = { id: member.userId, name: member.name };
+    const items: ActionItem[] = [
+      { title: 'Edit', icon: mdiPencilOutline, onAction: () => void onEdit(member.userId) },
+      {
+        title: 'Reset Password',
+        icon: mdiLockReset,
+        $if: () => !self,
+        onAction: () => void handleResetPasswordUserAdmin(account),
+      },
+      { title: 'Reset PIN', icon: mdiLockSmart, onAction: () => void handleResetPinCodeUserAdmin(account) },
+      {
+        title: 'Remove',
+        icon: mdiTrashCanOutline,
+        color: 'danger',
+        $if: () => canRemoveMember(member, authManager.user.id),
+        onAction: () => void onRemove(member.userId, member.name),
+      },
+    ];
+    return items.filter((item) => item.$if?.() ?? true);
+  };
+
+  const onEdit = async (userId: string) => {
+    if (await modalManager.show(MemberEditModal, { userId })) {
+      await Promise.all([refresh(), userId === authManager.user.id ? authManager.refresh() : undefined]);
+    }
+  };
+
+  const onAddAccount = async () => {
+    if (await modalManager.show(AddAccountModal, {})) {
+      await Promise.all([refresh(), loadPeople()]);
+    }
+  };
 
   const onRemove = async (userId: string, name: string) => {
     const confirmed = await modalManager.showDialog({
@@ -379,7 +428,14 @@
       <!-- who is in the family: first, for everyone. Each person is a row; an admin's controls sit under the name
            on a phone and beside it on a computer -->
       <section>
-        <Heading size="small" class="mb-3">Members</Heading>
+        <div class="mb-3 flex items-center gap-3">
+          <Heading size="small">Members</Heading>
+          {#if isAdmin}
+            <Button size="small" variant="ghost" leadingIcon={mdiAccountPlusOutline} onclick={onAddAccount}>
+              Add Account
+            </Button>
+          {/if}
+        </div>
         <ul class="overflow-hidden rounded-2xl bg-gray-100 dark:bg-gray-800">
           {#each family.members as member, index (member.userId)}
             {const them = $derived(personFor.get(member.userId))}
@@ -416,26 +472,28 @@
                   {/if}
                 </div>
               </div>
-              {#if isAdmin && member.userId !== authManager.user.id}
+              {#if isAdmin}
                 <div class="flex items-center gap-2">
-                  <div class="w-40">
-                    <Select
-                      value={member.role}
-                      options={roleOptions.map(({ value }) => ({ value, label: roleLabel[value] }))}
-                      onChange={(value) => onRoleChange(member.userId, value as FamilyRole)}
-                    />
-                  </div>
-                  {#if canRemoveMember(family.members, member, authManager.user.id)}
-                    <Button
-                      size="small"
-                      color="danger"
-                      variant="ghost"
-                      disabled={changingMembers}
-                      onclick={() => onRemove(member.userId, member.name)}
-                    >
-                      Remove
-                    </Button>
+                  {#if member.userId === authManager.user.id}
+                    <Text size="small" color="muted">{roleLabel[member.role]}</Text>
+                  {:else}
+                    <div class="w-40">
+                      <Select
+                        value={member.role}
+                        options={roleOptions.map(({ value }) => ({ value, label: roleLabel[value] }))}
+                        onChange={(value) => onRoleChange(member.userId, value as FamilyRole)}
+                      />
+                    </div>
                   {/if}
+                  <ContextMenuButton
+                    translations={{ open_menu: 'More' }}
+                    aria-label="More for {member.name}"
+                    variant="ghost"
+                    shape="round"
+                    color="secondary"
+                    disabled={changingMembers}
+                    items={memberActions(member)}
+                  />
                 </div>
               {:else}
                 <Text size="small" color="muted">{roleLabel[member.role]}</Text>

@@ -43,10 +43,11 @@ export const getPagesProvider = ($t: MessageFormatter) => {
   const workflows = () => goto(Route.workflows());
   const adminPages: ActionItem[] = [
     {
-      title: $t('admin.user_management'),
-      description: $t('admin.users_page_description'),
+      // family fork: users are managed in Members, the one place for it (P174)
+      title: 'Members',
+      description: 'Add, edit and remove the people who can sign in',
       icon: mdiAccountMultipleOutline,
-      onAction: () => goto(Route.users()),
+      onAction: () => goto(Route.family()),
     },
     {
       title: $t('admin.system_settings'),

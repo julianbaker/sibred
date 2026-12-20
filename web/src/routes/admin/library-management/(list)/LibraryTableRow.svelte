@@ -37,7 +37,7 @@
     <Link href={Route.viewLibrary(library)}>{library.name}</Link>
   </TableCell>
   <TableCell class={libraryTableClasses.column2}>
-    <Link href={Route.viewUser(owner)}>{owner.name}</Link>
+    {owner.name}
   </TableCell>
   {#if stats}
     {const [diskUsage, diskUsageUnit] = $derived(getBytesWithUnit(stats.usage, 0))}

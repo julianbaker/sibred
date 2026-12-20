@@ -134,12 +134,6 @@ export const Route = {
   // tags
   tags: (params?: { path?: string }) => '/tags' + asQueryString(params),
 
-  // users
-  users: () => '/admin/users',
-  newUser: () => `/admin/users/new`,
-  viewUser: ({ id }: { id: string }) => `/admin/users/${id}`,
-  editUser: ({ id }: { id: string }) => `/admin/users/${id}/edit`,
-
   // utilities
   utilities: () => '/utilities',
   duplicatesUtility: (params?: { index?: number }) => '/utilities/duplicates' + asQueryString(params),

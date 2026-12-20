@@ -6,39 +6,17 @@ import {
 } from '#lib/family/member-removal.ts';
 
 describe(canRemoveMember.name, () => {
-  const members = [
-    { userId: 'a', role: 'admin' },
-    { userId: 'b', role: 'member' },
-    { userId: 'c', role: 'admin' },
-  ];
-
   it('never offers yourself', () => {
-    expect(canRemoveMember(members, members[0], 'a')).toBe(false);
+    expect(canRemoveMember({ userId: 'a', role: 'member' }, 'a')).toBe(false);
   });
 
-  it('offers other members and admins when there is more than one admin', () => {
-    expect(canRemoveMember(members, members[1], 'a')).toBe(true);
-    expect(canRemoveMember(members, members[2], 'a')).toBe(true);
+  it('offers other Members and Viewers', () => {
+    expect(canRemoveMember({ userId: 'b', role: 'member' }, 'a')).toBe(true);
+    expect(canRemoveMember({ userId: 'c', role: 'viewer' }, 'a')).toBe(true);
   });
 
-  it('never offers a server admin', () => {
-    const list = [
-      { userId: 'a', role: 'admin' },
-      { userId: 'b', role: 'member', isAdmin: true },
-      { userId: 'c', role: 'admin', isAdmin: true },
-    ];
-    expect(canRemoveMember(list, list[1], 'a')).toBe(false);
-    expect(canRemoveMember(list, list[2], 'a')).toBe(false);
-    expect(canRemoveMember(list, { userId: 'd', role: 'member', isAdmin: false }, 'a')).toBe(true);
-  });
-
-  it('does not offer the only admin', () => {
-    const list = [
-      { userId: 'a', role: 'member' },
-      { userId: 'b', role: 'admin' },
-    ];
-    expect(canRemoveMember(list, list[1], 'a')).toBe(false);
-    expect(canRemoveMember(list, list[0], 'b')).toBe(true);
+  it('never offers an Admin: they are made a Member first', () => {
+    expect(canRemoveMember({ userId: 'b', role: 'admin' }, 'a')).toBe(false);
   });
 });
 

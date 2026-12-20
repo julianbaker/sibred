@@ -1,16 +1,11 @@
 // family fork: what the family settings page says and allows when a member is removed, restored or deleted
 
-type MemberRole = { userId: string; role: string; isAdmin?: boolean };
+type MemberRole = { userId: string; role: string };
 
-// Remove is offered for someone else, and never for a server admin (demote them in Administration first) or the
-// family's only admin (the server refuses all three).
-export const canRemoveMember = (members: MemberRole[], member: MemberRole, selfId: string) => {
-  if (member.userId === selfId || member.isAdmin) {
-    return false;
-  }
-  const isOnlyAdmin = member.role === 'admin' && members.filter(({ role }) => role === 'admin').length === 1;
-  return !isOnlyAdmin;
-};
+// Remove is offered for someone else who isn't an Admin: an Admin is the server admin and is made a Member first (P174;
+// the server refuses both).
+export const canRemoveMember = (member: MemberRole, selfId: string) =>
+  member.userId !== selfId && member.role !== 'admin';
 
 export const removeMemberPrompt = (name: string) =>
   `${name} can't sign in anymore, and their photos stay in the family. You can restore them later.`;
