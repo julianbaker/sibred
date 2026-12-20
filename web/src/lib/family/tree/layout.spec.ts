@@ -491,6 +491,24 @@ describe('people who are related two ways', () => {
     }
   });
 
+  // the family records what is true (owner 2026-12-20), so a partner can also be a parent, a grandparent or a sibling
+  // who is an ancestor; each person still appears once
+  it('places a partner who is also a parent or grandparent once, from every side', () => {
+    const graph = buildGraph(people(['Gran', 'female'], ['Mum', 'female'], ['Dad', 'male'], ['Me', 'male']), [
+      parent('Gran', 'Mum'),
+      parent('Mum', 'Me'),
+      parent('Dad', 'Me'),
+      spouse('Dad', 'Mum'),
+      spouse('Gran', 'Dad'),
+      parent('Gran', 'Dad'),
+    ]);
+    for (const focus of ['Gran', 'Mum', 'Dad', 'Me']) {
+      const layout = layoutTree(graph, focus);
+      expectUniqueKeys(layout);
+      expectNoOverlaps(layout);
+    }
+  });
+
   it('places a partner who is a half-sibling or only a recorded sibling once', () => {
     const graph = buildGraph(
       people(

@@ -293,8 +293,13 @@ describe(validateRelation.name, () => {
     ).toBeNull();
   });
 
-  it('refuses marrying an ancestor', () => {
-    expect(check('me', RelationType.Spouse, 'gran')).toMatch('ancestor');
+  it('accepts a partner or sibling who is also an ancestor', () => {
+    expect(check('me', RelationType.Spouse, 'gran')).toBeNull();
+    expect(check('mum', RelationType.Sibling, 'me')).toBeNull();
+  });
+
+  it('still refuses making someone their own ancestor', () => {
+    expect(check('me', RelationType.Parent, 'gran')).toMatch('own ancestor');
   });
 
   // the family records what is true, so siblings of any kind may also be partners (owner 2026-12-20)

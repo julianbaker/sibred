@@ -763,15 +763,8 @@ export const validateRelation = (
     }
   }
 
-  if (
-    (type === RelationType.Sibling || type === RelationType.Spouse) &&
-    (graph.isAncestor(personId, relatedPersonId) || graph.isAncestor(relatedPersonId, personId))
-  ) {
-    return 'One of them is already an ancestor of the other';
-  }
-
-  // siblings may also be partners: the family records what is true (owner 2026-12-20). The tree shows someone who is
-  // both once, as the partner
+  // a partner or sibling may also be an ancestor or a sibling: the family records what is true, with no judgment
+  // (owner 2026-12-20). The tree shows each person once. Only the impossible is refused: being one's own ancestor
 
   return null;
 };
