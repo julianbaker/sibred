@@ -297,10 +297,24 @@ describe(validateRelation.name, () => {
     expect(check('me', RelationType.Spouse, 'gran')).toMatch('ancestor');
   });
 
-  it('refuses partners who are siblings, and siblings who are partners', () => {
-    expect(check('me', RelationType.Spouse, 'sister')).toMatch('siblings');
-    expect(check('me', RelationType.Spouse, 'halfBrother')).toMatch('siblings');
-    expect(check('wife', RelationType.Sibling, 'me')).toMatch('partners');
+  // the family records what is true, so siblings of any kind may also be partners (owner 2026-12-20)
+  it('accepts partners who are siblings of any kind, and siblings who are partners', () => {
+    expect(check('me', RelationType.Spouse, 'sister')).toBeNull();
+    expect(check('me', RelationType.Spouse, 'halfBrother')).toBeNull();
+    expect(check('me', RelationType.Spouse, 'stepSister')).toBeNull();
+    expect(check('wife', RelationType.Sibling, 'me')).toBeNull();
+  });
+
+  it('names someone who is both a sibling and a partner as the partner', () => {
+    const both = new FamilyGraph(
+      [
+        { id: 'mum', gender: 'female' as Gender },
+        { id: 'a', gender: 'male' as Gender },
+        { id: 'b', gender: 'female' as Gender },
+      ],
+      [parent('mum', 'a'), parent('mum', 'b'), rel('a', RelationType.Spouse, 'b')],
+    );
+    expect(both.relationship('a', 'b')).toEqual({ key: 'spouse', label: 'wife' });
   });
 
   it('refuses a self relation and a custom relation without a label', () => {

@@ -706,19 +706,6 @@ export class FamilyGraph {
     return this.ancestors(id).has(ancestor);
   }
 
-  /** True when they are recorded as siblings (any kind) or share a parent. */
-  areSiblings(a: string, b: string): boolean {
-    if (this.siblings.get(a)?.has(b)) {
-      return true;
-    }
-    const parentsA = this.parents.get(a);
-    return !!parentsA && parentsA.keys().some((parent) => this.parents.get(b)?.has(parent));
-  }
-
-  areSpouses(a: string, b: string): boolean {
-    return this.spouses.get(a)?.has(b) ?? false;
-  }
-
   bloodParentCount(id: string): number {
     return this.parents.get(id)?.size ?? 0;
   }
@@ -783,13 +770,8 @@ export const validateRelation = (
     return 'One of them is already an ancestor of the other';
   }
 
-  // siblings who are also partners would sit in the family tree twice
-  if (type === RelationType.Spouse && graph.areSiblings(personId, relatedPersonId)) {
-    return 'They are siblings, so they cannot also be partners';
-  }
-  if (type === RelationType.Sibling && graph.areSpouses(personId, relatedPersonId)) {
-    return 'They are partners, so they cannot also be siblings';
-  }
+  // siblings may also be partners: the family records what is true (owner 2026-12-20). The tree shows someone who is
+  // both once, as the partner
 
   return null;
 };
