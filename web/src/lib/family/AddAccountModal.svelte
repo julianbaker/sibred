@@ -1,6 +1,6 @@
 <script lang="ts">
   // family fork: Add Account on Members makes an account directly; it joins the family as a Member (P174)
-  import { createPreloadedQuery, executeMutation } from '#lib/queries/client.ts';
+  import { executeMutation, queryClient } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { getStorageQuery } from '#lib/queries/server-info.query.ts';
   import { createUserAdminMutation } from '#lib/queries/user-admin.query.ts';
@@ -13,9 +13,10 @@
   type Props = { onClose: (created?: boolean) => void };
   let { onClose }: Props = $props();
 
+  // a dialog is mounted outside the page's query provider, so it names the client
   const queries = {
-    config: createPreloadedQuery(getUserConfigQuery),
-    storage: createQuery(getStorageQuery),
+    config: createQuery(getUserConfigQuery, () => queryClient),
+    storage: createQuery(getStorageQuery, () => queryClient),
   };
   const config = $derived(queries.config.data);
 
@@ -66,10 +67,10 @@
     <Field label={$t('email')} required>
       <Input bind:value={email} type="email" />
     </Field>
-    <Field label={$t('password')} required={!config.oauth.enabled}>
+    <Field label={$t('password')} required={!config?.oauth.enabled}>
       <PasswordInput bind:value={password} autocomplete="new-password" />
     </Field>
-    <Field label={$t('confirm_password')} required={!config.oauth.enabled}>
+    <Field label={$t('confirm_password')} required={!config?.oauth.enabled}>
       <PasswordInput bind:value={passwordConfirm} autocomplete="new-password" />
       {#if passwordMismatch}
         <HelperText color="danger">{$t('password_does_not_match')}</HelperText>
@@ -78,7 +79,7 @@
     <Field label={$t('admin.require_password_change_on_login')}>
       <Switch bind:checked={shouldChangePassword} />
     </Field>
-    {#if config.notifications.smtp.enabled}
+    {#if config?.notifications.smtp.enabled}
       <Field label={$t('admin.send_welcome_email')}>
         <Switch bind:checked={notify} />
       </Field>

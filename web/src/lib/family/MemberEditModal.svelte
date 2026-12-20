@@ -1,6 +1,6 @@
 <script lang="ts">
   // family fork: a member's account details, edited from Members, the one place users are managed (P174)
-  import { executeMutation } from '#lib/queries/client.ts';
+  import { executeMutation, queryClient } from '#lib/queries/client.ts';
   import { getStorageQuery } from '#lib/queries/server-info.query.ts';
   import { getUserAdminQuery, updateUserAdminMutation } from '#lib/queries/user-admin.query.ts';
   import { ByteUnit, convertFromBytes, convertToBytes } from '#lib/utils/byte-units.ts';
@@ -13,9 +13,13 @@
   type Props = { userId: string; onClose: (changed?: boolean) => void };
   let { userId, onClose }: Props = $props();
 
+  // a dialog is mounted outside the page's query provider, so it names the client
   const queries = {
-    user: createQuery(() => ({ ...getUserAdminQuery(userId), staleTime: 0 })),
-    storage: createQuery(getStorageQuery),
+    user: createQuery(
+      () => ({ ...getUserAdminQuery(userId), staleTime: 0 }),
+      () => queryClient,
+    ),
+    storage: createQuery(getStorageQuery, () => queryClient),
   };
   const user = $derived(queries.user.data);
 
