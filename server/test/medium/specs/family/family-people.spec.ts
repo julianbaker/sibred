@@ -555,13 +555,14 @@ describe(FamilyPeopleService.name, () => {
       const { memberAuth } = await newFamily(setupResult);
       const gran = await sut.create(memberAuth, { name: 'Gran' });
       const kid = await sut.addRelative(memberAuth, gran.id, { kind: 'child', newName: 'Kid' });
+      const bob = await sut.create(memberAuth, { name: 'Bob' });
       const relationsBefore = await sut.getRelations(memberAuth);
       const peopleBefore = await familyPeopleCount(ctx);
 
-      // a new parent of Gran recorded as the partner of Gran's own child: an ancestor can't be a partner
+      // Gran as the child of Bob is fine, but also as the child of her own child would make her her own ancestor
       await expect(
-        sut.addRelative(memberAuth, gran.id, { kind: 'parent', newName: 'Great Gran', alsoWith: kid.personId }),
-      ).rejects.toThrow();
+        sut.addRelative(memberAuth, bob.id, { kind: 'child', existingId: gran.id, alsoWith: kid.personId }),
+      ).rejects.toThrow('own ancestor');
       expect(await sut.getRelations(memberAuth)).toEqual(relationsBefore);
       expect(await familyPeopleCount(ctx)).toEqual(peopleBefore);
     });
